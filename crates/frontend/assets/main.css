@@ -3,6 +3,7 @@
 :root,
 html[data-theme="light"] {
     color-scheme: light;
+    --color-selection: #f6cb91;
 
     --color-primary: #9c4408;
     --color-primary-hover: #843506;
@@ -98,6 +99,7 @@ html[data-theme="light"] {
 
 html[data-theme="dark"] {
     color-scheme: dark;
+    --color-selection: #854620;
 
     --color-primary: #f59e0b;
     --color-primary-hover: #f7ae3a;
@@ -234,7 +236,7 @@ a:hover {
 }
 
 ::selection {
-    background: var(--color-primary-light);
+    background-color: var(--color-selection);
     color: var(--color-text-primary);
 }
 
@@ -820,6 +822,9 @@ html[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
 }
 
 .form-input {
+    box-sizing: border-box;
+    min-height: 46px;
+    caret-color: var(--color-text-primary);
     padding: 11px var(--space-4x);
     border: 1.5px solid var(--color-border);
     border-radius: var(--radius-md);
@@ -843,7 +848,7 @@ html[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
 .form-input:focus {
     outline: none;
     border-color: var(--color-primary);
-    box-shadow: 0 0 0 4px var(--color-primary-glow);
+    box-shadow: 0 0 0 2px var(--color-primary-glow);
     background-color: var(--color-bg-primary);
 }
 
@@ -853,6 +858,24 @@ html[data-theme="dark"] .btn-secondary:hover:not(:disabled) {
 
 .form-input.invalid:focus {
     box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.12);
+}
+
+/* Chromium paints autofilled controls on a native background. Keep the
+   field, caret and selected text on the same theme as the visibility toggle. */
+@media (forced-colors: none) {
+    input.form-input:is(:autofill, :-webkit-autofill) {
+        transition-property: border-color;
+        -webkit-text-fill-color: var(--color-text-primary);
+        box-shadow: inset 0 0 0 100vmax var(--color-bg-secondary);
+    }
+    input.form-input:is(:autofill, :-webkit-autofill):focus {
+        outline: 2px solid var(--color-primary-glow);
+        outline-offset: 0;
+    }
+}
+@media (forced-colors: active) {
+    ::selection { background-color: Highlight; color: HighlightText; }
+    .form-input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 
 /* Sapid owns progress geometry; strength colors follow the application theme. */
