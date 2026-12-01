@@ -687,7 +687,7 @@ mod tests {
         let holder = core_id("ak:did_core:web:holder");
         let resolver = relay_resolver(&config);
         let mut wrong_kind = delivery.clone();
-        wrong_kind.invite_event.kind = EventKind::ViewCreate;
+        wrong_kind.invite_event.kind = EventKind::StrandCreate;
         reseal_delivery_original(&mut wrong_kind);
         assert_target_rejected(
             &wrong_kind,
