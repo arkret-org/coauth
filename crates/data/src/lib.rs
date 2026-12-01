@@ -121,6 +121,8 @@ pub fn new_id(
     Ulid::from(uuid::Uuid::from_bytes(bytes))
 }
 
+pub use coauth_data_model::{CapabilityActionId, CapabilityRiskTier, capability_action_risk_tier};
+
 pub use self::account::{
     AccountContactPoint, AccountIdentityBinding, ContactChannel, IdentityProviderType,
 };
@@ -147,7 +149,6 @@ pub use self::accountability::{
     AccountabilitySubjectRevocation,
 };
 pub use self::audit::{AccountSecurityEvent, AdminOperation, AdminOperationLog, SecurityEventType};
-pub use coauth_data_model::{CapabilityActionId, CapabilityRiskTier, capability_action_risk_tier};
 pub use self::clock::{Clock, SystemClock};
 pub use self::did_binding::{
     VerifiedDidBindingInvalidation, VerifiedDidBindingKeyColumns, VerifiedDidBindingRepository,
