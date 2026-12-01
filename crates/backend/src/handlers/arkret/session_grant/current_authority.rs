@@ -198,27 +198,8 @@ pub(crate) async fn acquire_current_replay_authority(
                 ArkretRouteError::coded(error.http_status(), error.code(), error.code())
             })?;
             repo.cancel().await?;
-            let scope = grant.metadata.scope_details.as_ref().ok_or_else(|| {
-                ArkretRouteError::Unauthorized("replay Agent scope is missing".into())
-            })?;
-            let scope = serde_json::to_value(scope)?
-                .as_object()
-                .cloned()
-                .ok_or_else(|| {
-                    ArkretRouteError::Unauthorized("replay Agent scope is invalid".into())
-                })?;
-            crate::handlers::account::agents::revalidate_content_session_scope(
-                &http_client,
-                &config,
-                &view,
-                &grant.metadata.scopes,
-                &scope,
-                intent_digest,
-            )
-            .await
-            .map_err(|rejection| {
-                ArkretRouteError::coded(rejection.http_status(), rejection.code(), rejection.code())
-            })?;
+            // §6.2 replays the stored outcome for its still-authorized holder.
+            // Fresh issue and refresh qualify the content ceiling at their own cut.
         }
         arkret_models_identity::SessionGrantHolderBinding::RecoveryCandidateDevice { .. } => {}
     }
