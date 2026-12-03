@@ -1212,6 +1212,14 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
         let activity: chrono::DateTime<Utc> =
             serde_json::from_value(first["activity_at"].clone()).unwrap();
         let rolled_back = coauth_data::clock::MockClock::new(activity - Duration::seconds(1));
+        struct FixedInstant(chrono::DateTime<Utc>);
+        impl coauth_data::clock::Clock for FixedInstant {
+            fn now(&self) -> chrono::DateTime<Utc> {
+                self.0
+            }
+        }
+        // The general-purpose MockClock stores whole seconds.
+        let deadline = FixedInstant(grant.expires_at);
         let mut next: SessionBudgetOperation = serde_json::from_value(operation.clone()).unwrap();
         next.event_id =
             arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [41; 32]);
@@ -1223,6 +1231,13 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
                     .await
                     .unwrap(),
                 SessionBudgetCheck::Unknown
+            ));
+            assert!(matches!(
+                repo.oauth_session_grant()
+                    .session_budget(&deadline, &grant, &next, confirm)
+                    .await
+                    .unwrap(),
+                SessionBudgetCheck::Inactive
             ));
         }
         repo.save().await.unwrap();
