@@ -89,7 +89,7 @@ Both directions use the same `Authorization: Bearer` credential for this Station
 | Coauth → Coland | `/_coland/account-authority/events/admit` | Admit the device authorization event at pairing completion |
 | Coauth → Coland | `/_coland/account-authority/current-device/check` | Check current device authorization, generation and possession |
 | Coauth → Coland | `/_coland/account-authority/agent-participation/read` | Read Agent participation |
-| Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | Read Agent session authority |
+| Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | Qualify Agent scope using the reserved session start on issue and the original session start on refresh |
 | Coauth → Coland | `/_coland/gate/account/project` | Project the verified account |
 | Coauth → Coland | `/_coland/accounts/{account_principal_id}/localparts` | Set the primary localpart |
 

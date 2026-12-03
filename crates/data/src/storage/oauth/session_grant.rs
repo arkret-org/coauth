@@ -341,6 +341,9 @@ repository_impl! {
             operation_id: Ulid,
         ) -> Result<SessionGrantOperation, Self::Error>;
 
+        /// Discard a definitively refused Agent issue before proof consumption.
+        async fn discard_unissued_agent_operation(&mut self, operation_id: Ulid) -> Result<(), Self::Error>;
+
         /// Persist an external one-shot authorization checkpoint before later commit.
         async fn checkpoint_authorization(
             &mut self,
@@ -376,6 +379,9 @@ repository_impl! {
             authorization: SessionGrantProofAuthorization<'_>,
             selector: SessionGrantRevokeSelector<'_>,
         ) -> Result<SessionGrantRevokeOutcome, Self::Error>;
+
+        /// Read the immutable start of the presented grant lineage.
+        async fn original_session_start(&mut self, grant_row: Ulid) -> Result<Option<DateTime<Utc>>, Self::Error>;
 
         /// Resolve the live credential in the original membership for a delayed confirmation.
         async fn budget_successor(&mut self, grant: &SessionGrant) -> Result<Option<SessionGrant>, Self::Error>;

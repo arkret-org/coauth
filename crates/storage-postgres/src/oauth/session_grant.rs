@@ -1079,6 +1079,25 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         load_operation_for_update(self.conn, operation_id).await
     }
 
+    async fn discard_unissued_agent_operation(
+        &mut self,
+        operation_id: Ulid,
+    ) -> Result<(), Self::Error> {
+        use oauth_session_grant_operations as ops;
+        diesel::delete(
+            ops::table
+                .find(Uuid::from(operation_id))
+                .filter(ops::operation_kind.eq("issue"))
+                .filter(ops::proof_kind.eq("agent_key_proof"))
+                .filter(ops::state.eq("reserved"))
+                .filter(ops::result_grant_id.is_null())
+                .filter(ops::proof_authorization_checkpoint.is_null()),
+        )
+        .execute(self.conn)
+        .await?;
+        Ok(())
+    }
+
     #[tracing::instrument(name = "db.oauth_session_grant.reserve_operation", skip_all, err)]
     async fn reserve_operation(
         &mut self,
@@ -1353,7 +1372,15 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 "INSERT INTO oauth_session_budget_lineages(root_row,started_at) VALUES ($1,$2)",
             )
             .bind::<diesel::sql_types::Uuid, _>(Uuid::from(id))
-            .bind::<diesel::sql_types::Timestamptz, _>(now)
+            .bind::<diesel::sql_types::Timestamptz, _>(
+                if operation.proof_kind == Some(SessionGrantProofKind::AgentKeyProof) {
+                    operation
+                        .grant_not_before
+                        .ok_or_else(DatabaseError::invalid_operation)?
+                } else {
+                    now
+                },
+            )
             .execute(conn)
             .await?;
             diesel::sql_query(
@@ -1723,6 +1750,22 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         grant_id: &SessionGrantId,
     ) -> Result<Option<SessionGrant>, Self::Error> {
         load_grant_by_protocol_id(self.conn, issuer_id, grant_id).await
+    }
+
+    async fn original_session_start(
+        &mut self,
+        grant_row: Ulid,
+    ) -> Result<Option<DateTime<Utc>>, Self::Error> {
+        #[derive(diesel::QueryableByName)]
+        struct Anchors {
+            #[diesel(sql_type = diesel::sql_types::Timestamptz)]
+            started_at: DateTime<Utc>,
+        }
+        let row = diesel::sql_query("SELECT l.started_at
+            FROM oauth_session_budget_members m JOIN oauth_session_budget_lineages l ON l.root_row=m.root_row
+            WHERE m.grant_row=$1")
+            .bind::<diesel::sql_types::Uuid,_>(Uuid::from(grant_row)).get_result::<Anchors>(self.conn).await.optional()?;
+        Ok(row.map(|a| a.started_at))
     }
 
     async fn budget_successor(

@@ -26,6 +26,7 @@ pub use session_proof::{
     validate_agent_session_refresh_proof,
 };
 pub(crate) use session_proof::{
-    apply_agent_participation_overlay, resolve_retained_agent_pairing,
-    revalidate_content_session_scope, validate_authoritative_agent_session_evidence,
+    apply_agent_participation_overlay, authenticate_agent_issue_proof,
+    resolve_retained_agent_pairing, revalidate_content_session_scope,
+    validate_authoritative_agent_session_evidence,
 };

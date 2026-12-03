@@ -532,6 +532,19 @@ pub async fn refresh_session_grant(
             .as_object()
             .cloned()
             .ok_or_else(|| refresh_proof_invalid("Agent scope metadata is invalid"))?;
+        let issuance_budget = repo
+            .oauth_session_grant()
+            .original_session_start(prior_grant.id)
+            .await?
+            .map(|started_at| {
+                arkret_deployment_contracts::agent_session_authority::AgentIssuanceBudget {
+                    grant_id: prior_grant.grant_id.clone(),
+                    audience_id: prior_grant.audience_id.clone(),
+                    started_at,
+                    checked_at: clock.now(),
+                    expires_at: prior_grant.expires_at,
+                }
+            });
         crate::handlers::account::agents::revalidate_content_session_scope(
             &http_client,
             &arkret_config,
@@ -539,6 +552,7 @@ pub async fn refresh_session_grant(
             &scopes,
             &scope_details,
             request_digest.clone(),
+            issuance_budget,
         )
         .await
         .map_err(|rejection| {

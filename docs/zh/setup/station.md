@@ -78,7 +78,7 @@ Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Author
 | Coauth → Coland | `/_coland/account-authority/events/admit` | 接纳完成配对的设备授权事件 |
 | Coauth → Coland | `/_coland/account-authority/current-device/check` | 核验当前设备授权、代次和持有证明 |
 | Coauth → Coland | `/_coland/account-authority/agent-participation/read` | 读取 Agent 参与状态 |
-| Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | 读取 Agent 会话权限范围 |
+| Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | 按当前授权核定 Agent 会话范围；首次签发使用已持久化的预留起点，刷新使用原会话起点 |
 | Coauth → Coland | `/_coland/gate/account/project` | 同步账号投影 |
 | Coauth → Coland | `/_coland/accounts/{account_principal_id}/localparts` | 同步主 localpart |
 

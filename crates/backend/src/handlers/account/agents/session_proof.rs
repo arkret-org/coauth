@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use arkret_deployment_contracts::agent_session_authority::AgentIssuanceBudget;
 use arkret_identifiers::{DidCoreId, new_prefixed_uuid7};
 use coauth_config::ArkretConfig;
 use coauth_data::RepositoryAccess;
@@ -318,18 +319,15 @@ pub(super) fn reject_additional_session_disclosure(
     Ok(())
 }
 
-pub async fn validate_agent_session_proof(
+pub(crate) async fn authenticate_agent_issue_proof(
     repo: &mut coauth_data::BoxRepository,
-    rng: &mut (dyn rand_core::RngCore + Send),
     clock: &dyn coauth_data::Clock,
     url_builder: &coauth_data::UrlBuilder,
     arkret_config: &ArkretConfig,
     encrypter: &coauth_keyring::Encrypter,
     authoritative_agent: &arkret_models_collaboration::agent_operations::AgentView,
     body: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
-    consume_challenge: bool,
-    http_client: &reqwest::Client,
-) -> Result<AgentSessionAuthorization, AgentSessionProofError> {
+) -> Result<(coauth_data::agent_key::AgentKeyAuthorization, String), AgentAuthRejection> {
     reject_additional_session_disclosure(body.requested_scope_disclosure.as_ref())?;
     let now = clock.now();
     let proof = &body.proof;
@@ -345,13 +343,13 @@ pub async fn validate_agent_session_proof(
             verification_method,
             "agent_key_proof rejected: verification method principal mismatch"
         );
-        return Err(error.into());
+        return Err(error);
     }
     // expiry / audience.
     let expires_at = proof.expires_at;
     if proof.validate_at(now).is_err() {
         tracing::warn!(agent_id, verification_method, %expires_at, %now, "agent_key_proof rejected: invalid proof structure or time window");
-        return Err(AgentAuthRejection::ProofInvalid.into());
+        return Err(AgentAuthRejection::ProofInvalid);
     }
     if !is_allowed_session_grant_audience(
         url_builder,
@@ -360,7 +358,7 @@ pub async fn validate_agent_session_proof(
         proof.audience_id.as_str(),
     ) {
         tracing::warn!(agent_id, verification_method, audience_id = %proof.audience_id, "agent_key_proof rejected: audience is not configured");
-        return Err(AgentAuthRejection::ProofInvalid.into());
+        return Err(AgentAuthRejection::ProofInvalid);
     }
     if !proof
         .request_canonical_digest
@@ -368,7 +366,7 @@ pub async fn validate_agent_session_proof(
         .starts_with("sha256:")
     {
         tracing::warn!(agent_id, verification_method, request_canonical_digest = %proof.request_canonical_digest, "agent_key_proof rejected: malformed request digest");
-        return Err(AgentAuthRejection::ProofInvalid.into());
+        return Err(AgentAuthRejection::ProofInvalid);
     }
     let request_digest = canonical_session_grant_request_digest_without_signature(body)?;
     if request_digest != proof.request_canonical_digest.as_str() {
@@ -379,7 +377,7 @@ pub async fn validate_agent_session_proof(
             presented_request_digest = %proof.request_canonical_digest,
             "agent_key_proof rejected: request canonical digest mismatch"
         );
-        return Err(AgentAuthRejection::ProofInvalid.into());
+        return Err(AgentAuthRejection::ProofInvalid);
     }
 
     // The key MUST be authorized by an accepted, unrevoked (and unexpired,
@@ -405,7 +403,7 @@ pub async fn validate_agent_session_proof(
         proof.audience_id.as_str(),
     ) {
         tracing::warn!(agent_id, verification_method, authorization_ref, audience_id = %proof.audience_id, "agent_key_proof rejected: authorization binding mismatch");
-        return Err(error.into());
+        return Err(error);
     }
     let agent_key_scope = validate_authoritative_agent_session_evidence(
         &authorization,
@@ -433,7 +431,7 @@ pub async fn validate_agent_session_proof(
             request_canonical_digest = %proof.request_canonical_digest,
             "agent_key_proof rejected: detached runtime signature mismatch"
         );
-        return Err(error.into());
+        return Err(error);
     }
     tracing::debug!(
         agent_id,
@@ -442,35 +440,36 @@ pub async fn validate_agent_session_proof(
         "agent_key_proof debug: detached runtime signature accepted"
     );
 
-    if consume_challenge {
-        // Replay defense: consume the challenge exactly once. A replayed challenge
-        // (or one already consumed within the grace window) fails closed.
-        let prune_after = expires_at + AGENT_PROOF_REPLAY_GRACE;
-        let won = repo
-            .agent_key_authorization()
-            .consume_proof_challenge(
-                rng,
-                clock,
-                NewAgentSessionProofReplay {
-                    agent_id: agent_id.to_owned(),
-                    authorization_ref: authorization_ref.to_owned(),
-                    verification_method: verification_method.to_owned(),
-                    challenge: proof.challenge.clone(),
-                    request_canonical_digest: proof.request_canonical_digest.as_str().to_owned(),
-                    audience_id: proof.audience_id.to_string(),
-                    proof_expires_at: expires_at,
-                    prune_after,
-                },
-            )
-            .await
-            .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-        if !won {
-            return Err(AgentAuthRejection::ProofInvalid.into());
-        }
-    }
+    Ok((authorization, agent_key_scope))
+}
 
-    // Fresh preflight also qualifies content before its reservation commits.
-    // Completed issuance replay returns from the issuer ledger before this validator.
+pub async fn validate_agent_session_proof(
+    repo: &mut coauth_data::BoxRepository,
+    rng: &mut (dyn rand_core::RngCore + Send),
+    clock: &dyn coauth_data::Clock,
+    url_builder: &coauth_data::UrlBuilder,
+    arkret_config: &ArkretConfig,
+    encrypter: &coauth_keyring::Encrypter,
+    authoritative_agent: &arkret_models_collaboration::agent_operations::AgentView,
+    body: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    reservation: &coauth_data::SessionGrantOperation,
+    http_client: &reqwest::Client,
+) -> Result<AgentSessionAuthorization, AgentSessionProofError> {
+    let (authorization, agent_key_scope) = authenticate_agent_issue_proof(
+        repo,
+        clock,
+        url_builder,
+        arkret_config,
+        encrypter,
+        authoritative_agent,
+        body,
+    )
+    .await?;
+    let proof = &body.proof;
+    let expires_at = proof.expires_at;
+    let agent_id = body.principal_id.as_str();
+    let verification_method = proof.verification_method.as_str();
+    let authorization_ref = body.agent_key_authorization_ref.as_str();
     let scope_request = AgentScopeRequestInput {
         realm_ids: body
             .agent_scope_request
@@ -524,6 +523,20 @@ pub async fn validate_agent_session_proof(
             body.canonical_request_digest()
                 .map_err(|_| AgentAuthRejection::ProofInvalid)?,
             body.approval_evidence_refs.as_deref().unwrap_or(&[]),
+            Some(AgentIssuanceBudget {
+                grant_id: reservation
+                    .reserved_grant_id
+                    .clone()
+                    .ok_or(AgentAuthRejection::PolicyUnavailable)?,
+                audience_id: body.proof.audience_id.clone(),
+                started_at: reservation
+                    .grant_not_before
+                    .ok_or(AgentAuthRejection::PolicyUnavailable)?,
+                checked_at: clock.now(),
+                expires_at: reservation
+                    .grant_expires_at
+                    .ok_or(AgentAuthRejection::PolicyUnavailable)?,
+            }),
         )
         .await?;
         if outcome.approval_required {
@@ -539,11 +552,6 @@ pub async fn validate_agent_session_proof(
                 || !outcome.policy_refs.is_empty()
             {
                 return Err(AgentAuthRejection::PolicyUnavailable.into());
-            }
-            if consume_challenge {
-                // A source change after durable reservation is a refusal, never
-                // a new approval request attached to that reserved operation.
-                return Err(AgentAuthRejection::CapabilityDenied.into());
             }
             let details =
                 arkret_wire::AgentHumanApprovalProblemExtensions::new(new_prefixed_uuid7(""))
@@ -588,6 +596,33 @@ pub async fn validate_agent_session_proof(
     } else {
         AGENT_SESSION_MAX_TTL
     };
+
+    {
+        // Replay defense: consume the challenge exactly once. A replayed challenge
+        // (or one already consumed within the grace window) fails closed.
+        let prune_after = expires_at + AGENT_PROOF_REPLAY_GRACE;
+        let won = repo
+            .agent_key_authorization()
+            .consume_proof_challenge(
+                rng,
+                clock,
+                NewAgentSessionProofReplay {
+                    agent_id: agent_id.to_owned(),
+                    authorization_ref: authorization_ref.to_owned(),
+                    verification_method: verification_method.to_owned(),
+                    challenge: proof.challenge.clone(),
+                    request_canonical_digest: proof.request_canonical_digest.as_str().to_owned(),
+                    audience_id: proof.audience_id.to_string(),
+                    proof_expires_at: expires_at,
+                    prune_after,
+                },
+            )
+            .await
+            .map_err(|_| AgentAuthRejection::ProofInvalid)?;
+        if !won {
+            return Err(AgentAuthRejection::ProofInvalid.into());
+        }
+    }
 
     Ok(AgentSessionAuthorization {
         agent_id: body.principal_id.clone(),
@@ -1174,6 +1209,7 @@ async fn station_content_authority(
     resource_scope: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
     intent_digest: arkret_identifiers::Hash,
     approval_evidence_refs: &[arkret_identifiers::EventId],
+    issuance_budget: Option<AgentIssuanceBudget>,
 ) -> Result<
     (
         arkret_deployment_contracts::agent_session_authority::AgentSessionAuthorityRequest,
@@ -1212,6 +1248,7 @@ async fn station_content_authority(
         agent_key_authorization_ref: source.event_id.clone(),
         verification_method: payload.verification_method,
         intent_digest,
+        issuance_budget,
         requested_scope: requested_scope.to_vec(),
         resource_scope,
         approval_evidence_refs: approval_evidence_refs.to_vec(),
@@ -1253,6 +1290,7 @@ async fn station_content_scope(
     requested_scope: &[String],
     resource_scope: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
     intent_digest: arkret_identifiers::Hash,
+    issuance_budget: Option<AgentIssuanceBudget>,
 ) -> Result<EffectiveAgentSessionScope, AgentAuthRejection> {
     let (request, outcome) = station_content_authority(
         http,
@@ -1262,6 +1300,7 @@ async fn station_content_scope(
         resource_scope,
         intent_digest,
         &[],
+        issuance_budget,
     )
     .await?;
     qualify_station_content_scope(outcome, &request)
@@ -1324,6 +1363,7 @@ pub(crate) async fn revalidate_content_session_scope(
     scopes: &[String],
     details: &serde_json::Map<String, Value>,
     intent_digest: arkret_identifiers::Hash,
+    issuance_budget: Option<AgentIssuanceBudget>,
 ) -> Result<(), AgentAuthRejection> {
     let resources:arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope=
         serde_json::from_value(serde_json::json!({
@@ -1341,8 +1381,16 @@ pub(crate) async fn revalidate_content_session_scope(
             Err(AgentAuthRejection::CapabilityDenied)
         };
     }
-    let current =
-        station_content_scope(http, config, view, scopes, resources, intent_digest).await?;
+    let current = station_content_scope(
+        http,
+        config,
+        view,
+        scopes,
+        resources,
+        intent_digest,
+        issuance_budget,
+    )
+    .await?;
     if current.granted_scope.iter().collect::<BTreeSet<_>>()
         != scopes.iter().collect::<BTreeSet<_>>()
     {

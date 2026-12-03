@@ -1203,7 +1203,7 @@ async fn validate_agent_before_reservation(
     holder_jkt: &str,
 ) -> Result<(), ArkretRouteError> {
     use crate::handlers::account::agents::{
-        AgentSessionProofError, enforce_authoritative_agent_lifecycle, validate_agent_session_proof,
+        authenticate_agent_issue_proof, enforce_authoritative_agent_lifecycle,
     };
     let config = depot.arkret_config()?;
     let keyring = depot.keyring()?;
@@ -1229,26 +1229,18 @@ async fn validate_agent_before_reservation(
     )
     .await
     .map_err(reject)?;
-    match validate_agent_session_proof(
+    authenticate_agent_issue_proof(
         repo,
-        &mut crate::handlers::make_rng(),
         &*clock,
         &urls,
         &config,
         &depot.encrypter()?,
         &view,
         body,
-        false,
-        &depot.http_client()?,
     )
     .await
-    {
-        Ok(_) => Ok(()),
-        Err(AgentSessionProofError::Rejection(error)) => Err(reject(error)),
-        Err(AgentSessionProofError::HumanApprovalRequired(approval)) => {
-            Err(ArkretRouteError::HumanApprovalRequired(approval))
-        }
-    }
+    .map(|_| ())
+    .map_err(reject)
 }
 
 /// AKP-0008 §4.6 agent runtime authentication branch. Validates the
@@ -1335,18 +1327,31 @@ async fn issue_agent_key_proof_session_grant(
         &depot.encrypter()?,
         &authoritative_agent,
         body,
-        true,
+        &operation,
         &http_client,
     )
     .await
     {
         Ok(authorization) => authorization,
         Err(AgentSessionProofError::Rejection(rejection)) => {
-            repo.cancel().await.ok();
+            if matches!(
+                rejection,
+                crate::handlers::account::agents::AgentAuthRejection::PolicyUnavailable
+            ) {
+                repo.cancel().await.ok();
+            } else {
+                repo.oauth_session_grant()
+                    .discard_unissued_agent_operation(operation.id)
+                    .await?;
+                repo.save().await?;
+            }
             return Err(agent_session_rejection(rejection));
         }
         Err(AgentSessionProofError::HumanApprovalRequired(approval)) => {
-            repo.cancel().await.ok();
+            repo.oauth_session_grant()
+                .discard_unissued_agent_operation(operation.id)
+                .await?;
+            repo.save().await?;
             return Err(ArkretRouteError::HumanApprovalRequired(approval));
         }
     };
