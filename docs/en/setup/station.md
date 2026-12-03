@@ -79,6 +79,8 @@ Both directions use the same `Authorization: Bearer` credential for this Station
 | --- | --- | --- |
 | Coland → Coauth | `/_coauth/internal/session-grants/introspect` | Inspect a session grant |
 | Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | Terminate the authentication session |
+| Coland → Coauth | `/_coauth/internal/session-budgets/check` | Read original session and confirmed activity times for one Realm operation |
+| Coland → Coauth | `/_coauth/internal/session-budgets/confirm` | Confirm a committed qualifying operation idempotently |
 | Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | Issue a controller account attestation |
 | Coland → Coauth | `/_coauth/internal/device-pairing/stages` | Stage a pairing request |
 | Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | Resolve a pairing token |

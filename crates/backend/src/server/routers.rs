@@ -301,6 +301,13 @@ fn account_api_subrouters() -> (Router, Router) {
             Router::with_path("internal/device-pairing/status-queries")
                 .post(arkret::private_device_pairing_status_adapter),
         )
+        .push(
+            Router::with_path("internal/session-budgets/check").post(arkret::check_session_budget),
+        )
+        .push(
+            Router::with_path("internal/session-budgets/confirm")
+                .post(arkret::confirm_session_activity),
+        )
         .push(Router::with_path("internal/auth-sessions/logout").post(arkret::logout_auth_session))
         .push(
             Router::with_path("internal/session-grants/introspect")

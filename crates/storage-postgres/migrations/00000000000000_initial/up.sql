@@ -2032,3 +2032,22 @@ ALTER TABLE ONLY public.webauthn_ceremonies
 
 ALTER TABLE ONLY public.user_session_authentications
     ADD CONSTRAINT user_session_authentications_webauthn_credential_id_fkey FOREIGN KEY (webauthn_credential_id) REFERENCES public.webauthn_credentials(id) ON DELETE SET NULL;
+
+-- Lifecycle facts survive garbage collection of expired predecessor credentials.
+CREATE TABLE oauth_session_budget_lineages (
+    root_row uuid PRIMARY KEY,
+    started_at timestamptz NOT NULL,
+    activity_at timestamptz,
+    CHECK (activity_at IS NULL OR activity_at >= started_at)
+);
+CREATE TABLE oauth_session_budget_members (
+    grant_row uuid PRIMARY KEY REFERENCES oauth_session_grants(id) ON DELETE CASCADE,
+    root_row uuid NOT NULL REFERENCES oauth_session_budget_lineages(root_row) ON DELETE CASCADE
+);
+CREATE INDEX oauth_session_budget_lineage ON oauth_session_budget_members(root_row);
+CREATE TABLE oauth_session_budget_confirmations (
+    audience_id text NOT NULL,
+    root_row uuid NOT NULL REFERENCES oauth_session_budget_lineages(root_row) ON DELETE CASCADE,
+    event_id text NOT NULL,
+    PRIMARY KEY (audience_id, event_id)
+);

@@ -149,11 +149,22 @@ pub async fn introspect_session_grant(
     })?;
 
     let caller = require_session_grant_caller(req, depot, true).await?;
+    let mut repo = depot.read_repo().await?;
+    let result = inspect_input(depot, &mut repo, &caller, body).await?;
+    repo.cancel().await?;
+    Ok(Json(result))
+}
+
+pub(super) async fn inspect_input(
+    depot: &Depot,
+    repo: &mut coauth_data::BoxRepository,
+    caller: &SessionGrantCaller,
+    body: SessionGrantValidationInput,
+) -> Result<SessionGrantValidationResponseBody, ArkretRouteError> {
     let clock = crate::handlers::make_clock();
     let arkret_config = depot.arkret_config()?;
     let http_client = depot.http_client()?;
     let keyring = depot.keyring()?;
-    let mut repo = depot.read_repo().await?;
 
     let issuer_id = crate::services::station_trust::owning_station_id_for(&arkret_config);
     let (grant, requested_audience, presented_proof) = match body {
@@ -174,14 +185,13 @@ pub async fn introspect_session_grant(
     };
 
     let Some(grant) = grant else {
-        repo.cancel().await?;
-        return Ok(Json(SessionGrantValidationResponseBody {
+        return Ok(SessionGrantValidationResponseBody {
             active: false,
             status: SessionGrantAdminIntrospectionStatus::NotFound,
             proof_required: false,
             one_time_use_consumed: false,
             grant: None,
-        }));
+        });
     };
 
     // SEC-SG-ENUM: a Station caller may only introspect grants for an
@@ -193,14 +203,13 @@ pub async fn introspect_session_grant(
             .iter()
             .any(|audience_id| audience_id == grant.audience_id.as_str())
     {
-        repo.cancel().await?;
-        return Ok(Json(SessionGrantValidationResponseBody {
+        return Ok(SessionGrantValidationResponseBody {
             active: false,
             status: SessionGrantAdminIntrospectionStatus::AudienceMismatch,
             proof_required: false,
             one_time_use_consumed: false,
             grant: None,
-        }));
+        });
     }
 
     let browser_session = if let Some(browser_session_id) = grant.browser_session_id {
@@ -298,7 +307,7 @@ pub async fn introspect_session_grant(
                     .and_then(|state| state.authorized_verification_method.as_ref())
                 && let Ok(retained) =
                     crate::handlers::account::agents::resolve_retained_agent_pairing(
-                        &mut repo,
+                        repo,
                         view,
                         reference,
                         grant.subject_id.as_str(),
@@ -329,13 +338,12 @@ pub async fn introspect_session_grant(
         .transpose()?;
 
     // Exact issuer lookup is read-only; only the atomic refresh endpoint supersedes a predecessor.
-    repo.cancel().await?;
 
-    Ok(Json(SessionGrantValidationResponseBody {
+    Ok(SessionGrantValidationResponseBody {
         active,
         status,
         proof_required,
         one_time_use_consumed: false,
         grant: grant_record,
-    }))
+    })
 }

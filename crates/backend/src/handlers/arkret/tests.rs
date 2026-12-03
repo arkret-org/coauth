@@ -1160,6 +1160,87 @@ async fn session_grant_http_list_and_filter_work() {
 }
 
 #[tokio::test]
+async fn session_budget_tracks_only_first_confirmed_business_outcome() {
+    use arkret_models_collaboration::session_grants::SessionBudgetOperation;
+    setup();
+    let pool = coauth_storage_postgres::test_utils::setup_test_pool()
+        .await
+        .expect("PostgreSQL required");
+    let mut state = TestState::from_pool(pool.clone()).await.unwrap();
+    let (_, grant, material, _) = seed_persisted_session_grant(&mut state).await;
+    let operation = serde_json::json!({
+        "grant": grant.metadata.grant_ref(), "audience_id": grant.audience_id, "account_id": grant.metadata.account_id,
+        "event_id": arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[42;32]), "event_kind":"ak.message.create"
+    });
+    let send = |path, body| {
+        Request::post(path)
+            .bearer(INTERNAL_AUTHORITY_SHARED_SECRET)
+            .json(body)
+    };
+    let check = state
+        .request(send(SessionBudgetOperation::CHECK_PATH, operation.clone()))
+        .await;
+    check.assert_status(StatusCode::OK);
+    let before: serde_json::Value = check.json();
+    assert_eq!(before["status"], "current");
+    assert_eq!(before["activity_at"], before["started_at"]);
+    let received = state
+        .request(send(
+            SessionBudgetOperation::CONFIRM_PATH,
+            operation.clone(),
+        ))
+        .await;
+    received.assert_status(StatusCode::OK);
+    let first: serde_json::Value = received.json();
+    assert_eq!(first["status"], "current");
+    assert_eq!(first["started_at"], before["started_at"]);
+    let retry = state
+        .request(send(
+            SessionBudgetOperation::CONFIRM_PATH,
+            operation.clone(),
+        ))
+        .await;
+    let replay: serde_json::Value = retry.json();
+    assert_eq!(replay["activity_at"], first["activity_at"]);
+    let mut wrong = operation.clone();
+    wrong["audience_id"] = "ak:did_core:web:other.example".into();
+    state
+        .request(send(SessionBudgetOperation::CHECK_PATH, wrong))
+        .await
+        .assert_status(StatusCode::FORBIDDEN);
+    state
+        .request(Request::post(SessionBudgetOperation::CONFIRM_PATH).json(&operation))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    let mut unqualified = operation.clone();
+    unqualified["event_kind"] = "ak.read_cursor.advance".into();
+    state
+        .request(send(SessionBudgetOperation::CONFIRM_PATH, unqualified))
+        .await
+        .assert_status(StatusCode::BAD_REQUEST);
+    state
+        .request(send(
+            "/_coauth/internal/auth-sessions/logout",
+            serde_json::json!({
+                "session_grant": material.session_grant,
+                "reason_code": "account_logout",
+            }),
+        ))
+        .await
+        .assert_status(StatusCode::OK);
+    let mut late = operation;
+    late["event_id"] = serde_json::json!(arkret_wire::EventId::from_digest(
+        arkret_canonical::DigestSuite::Sha256,
+        [43; 32],
+    ));
+    let terminal = state
+        .request(send(SessionBudgetOperation::CONFIRM_PATH, late))
+        .await;
+    terminal.assert_status(StatusCode::OK);
+    assert_eq!(terminal.json::<serde_json::Value>()["status"], "inactive");
+}
+
+#[tokio::test]
 async fn session_grant_http_introspection_returns_minimal_metadata() {
     setup();
     let pool = coauth_storage_postgres::test_utils::setup_test_pool()

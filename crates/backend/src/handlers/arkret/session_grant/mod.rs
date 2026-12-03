@@ -1,3 +1,5 @@
+mod budget;
+pub use budget::{check_session_budget, confirm_session_activity};
 mod current_authority;
 mod device_revocation_gate;
 mod introspection;

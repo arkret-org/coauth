@@ -377,6 +377,14 @@ repository_impl! {
             selector: SessionGrantRevokeSelector<'_>,
         ) -> Result<SessionGrantRevokeOutcome, Self::Error>;
 
+        /// Resolve the live credential in the original membership for a delayed confirmation.
+        async fn budget_successor(&mut self, grant: &SessionGrant) -> Result<Option<SessionGrant>, Self::Error>;
+
+        /// Read or advance the issuer's activity scalar after authenticated live-grant validation.
+        async fn session_budget(&mut self, clock: &dyn Clock, grant: &SessionGrant,
+            operation: &arkret_models_collaboration::session_grants::SessionBudgetOperation, confirm: bool,
+        ) -> Result<arkret_models_collaboration::session_grants::SessionBudgetCheck, Self::Error>;
+
         /// Look up a session grant by id.
         async fn lookup(&mut self, id: Ulid) -> Result<Option<SessionGrant>, Self::Error>;
 
