@@ -14,7 +14,8 @@ pub async fn logout_auth_session(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<Json<AuthenticationSessionTerminationResponseBody>, ArkretRouteError> {
-    let caller_service_id = require_auth_session_logout_service_caller(req, depot)?;
+    let (_, caller_service_id) = authenticated_station(&depot.arkret_config()?, req)
+        .ok_or_else(|| ArkretRouteError::Unauthorized("invalid service bearer".to_owned()))?;
 
     let body: AuthenticationSessionTerminationInput = req
         .parse_json()
@@ -23,42 +24,10 @@ pub async fn logout_auth_session(
     Ok(Json(
         terminate_auth_side_session_by_session_grant(
             depot,
-            &caller_service_id,
+            caller_service_id.as_str(),
             &body.session_grant,
         )
         .await?,
-    ))
-}
-
-fn require_auth_session_logout_service_caller(
-    req: &Request,
-    depot: &Depot,
-) -> Result<String, ArkretRouteError> {
-    let header = req
-        .headers()
-        .get(http::header::AUTHORIZATION)
-        .ok_or_else(|| ArkretRouteError::Unauthorized("missing authorization header".to_owned()))?;
-    let value = header
-        .to_str()
-        .map_err(|_| ArkretRouteError::Unauthorized("invalid authorization header".to_owned()))?;
-    let token = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "))
-        .ok_or_else(|| ArkretRouteError::Unauthorized("invalid authorization header".to_owned()))?
-        .trim();
-    if token.is_empty() {
-        return Err(ArkretRouteError::Unauthorized(
-            "empty service bearer".to_owned(),
-        ));
-    }
-
-    let arkret_config = depot.arkret_config()?;
-    if let Some(caller) = super::super::station_internal_channel_caller(&arkret_config, token) {
-        return Ok(caller);
-    }
-
-    Err(ArkretRouteError::Unauthorized(
-        "invalid service bearer".to_owned(),
     ))
 }
 

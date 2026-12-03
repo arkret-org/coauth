@@ -348,17 +348,8 @@ pub(crate) async fn require_session_grant_caller(
 ) -> Result<SessionGrantCaller, ArkretRouteError> {
     use coauth_data::{RepositoryAccess, TokenType};
 
-    let auth_header = req
-        .headers()
-        .get(http::header::AUTHORIZATION)
-        .ok_or_else(|| ArkretRouteError::Unauthorized("missing authorization header".to_owned()))?;
-    let auth_str = auth_header
-        .to_str()
-        .map_err(|_| ArkretRouteError::Unauthorized("invalid authorization header".to_owned()))?;
-    let token = auth_str
-        .strip_prefix("Bearer ")
-        .or_else(|| auth_str.strip_prefix("bearer "))
-        .ok_or_else(|| ArkretRouteError::Unauthorized("invalid authorization header".to_owned()))?;
+    let token = request_bearer(req)
+        .ok_or_else(|| ArkretRouteError::Unauthorized("invalid bearer authorization".to_owned()))?;
 
     // Internal-channel fallback: only the private introspection route may
     // authenticate with `arkret.stations[].internal_authority_shared_secret`.
@@ -370,8 +361,8 @@ pub(crate) async fn require_session_grant_caller(
     let static_bearer_audience = allow_internal_channel
         .then(|| station_internal_channel_caller(&arkret_config, token))
         .flatten();
-    if let Some(static_bearer_audience) = static_bearer_audience {
-        return Ok(SessionGrantCaller::station(vec![static_bearer_audience]));
+    if let Some((_, audience)) = static_bearer_audience {
+        return Ok(SessionGrantCaller::station(vec![audience.to_string()]));
     }
 
     let now = crate::handlers::make_clock().now();
@@ -481,6 +472,29 @@ pub(crate) fn station_internal_authority_shared_secret_matches(
     station_internal_channel_caller(arkret_config, token).is_some()
 }
 
+fn request_bearer(req: &Request) -> Option<&str> {
+    let header = req
+        .headers()
+        .get(http::header::AUTHORIZATION)?
+        .to_str()
+        .ok()?;
+    header
+        .strip_prefix("Bearer ")
+        .or_else(|| header.strip_prefix("bearer "))
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+}
+
+fn authenticated_station<'a>(
+    config: &'a ArkretConfig,
+    req: &Request,
+) -> Option<(
+    &'a coauth_config::StationConfig,
+    arkret_identifiers::DidCoreId,
+)> {
+    station_internal_channel_caller(config, request_bearer(req)?)
+}
+
 /// Callers authenticated on the deployment-internal channel
 /// (`sync/service-http-binding.md` §2.2.3) by `credential`.
 ///
@@ -488,10 +502,13 @@ pub(crate) fn station_internal_authority_shared_secret_matches(
 /// channel credential matches, never a request header or body field.
 /// Configuration validation rejects duplicate credentials, and this helper
 /// independently rejects an ambiguous match rather than choosing the first.
-pub(crate) fn station_internal_channel_caller(
-    arkret_config: &ArkretConfig,
+pub(crate) fn station_internal_channel_caller<'a>(
+    arkret_config: &'a ArkretConfig,
     token: &str,
-) -> Option<String> {
+) -> Option<(
+    &'a coauth_config::StationConfig,
+    arkret_identifiers::DidCoreId,
+)> {
     if token.trim().is_empty() || arkret_config.trust_domain.is_none() {
         return None;
     }
@@ -507,8 +524,9 @@ pub(crate) fn station_internal_channel_caller(
                         crate::util::constant_time_token_eq(configured, token)
                     })
         })
-        .filter_map(station_trust::effective_audience_shared)
-        .map(|audience| audience.to_string());
+        .filter_map(|station| {
+            station_trust::effective_audience_shared(station).map(|id| (station, id))
+        });
     let caller = matches.next()?;
     if matches.next().is_some() {
         return None;

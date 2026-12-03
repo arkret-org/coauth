@@ -533,6 +533,16 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     drop(conn);
     // Deliberately leave the subsequent account projection unavailable. Both
     // native identity effects must remain committed and never be reminted.
+    let unavailable_projection = Mock::given(method("POST"))
+        .and(path(arkret_deployment_contracts::ACCOUNT_PROJECTION_PATH))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer registration-internal-channel",
+        ))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(2)
+        .mount_as_scoped(&peer)
+        .await;
     let first = state
         .request(authenticated_request(
             REGISTER_PATH,
@@ -570,8 +580,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     assert_eq!(table_count(&state, "identity_binding_challenges").await, 1);
 
     // Restore the standard downstream dependencies after the durable PCR fault.
-    state.arkret_config.stations[0].embedded_webvh_registration_bearer =
-        Some("registration-projection-bearer".to_owned());
+    drop(unavailable_projection);
     accept_current_registration_station(&state).await;
     let register: arkret_models_collaboration::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(body.clone()).unwrap();
@@ -588,7 +597,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .and(path(arkret_deployment_contracts::ACCOUNT_PROJECTION_PATH))
         .and(wiremock::matchers::header(
             "authorization",
-            "Bearer registration-projection-bearer",
+            "Bearer registration-internal-channel",
         ))
         .and(move |request: &wiremock::Request| {
             let projection: arkret_deployment_contracts::AccountProjectionRequestBody =
@@ -610,7 +619,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .and(path(localparts_path))
         .and(wiremock::matchers::header(
             "authorization",
-            "Bearer registration-projection-bearer",
+            "Bearer registration-internal-channel",
         ))
         .and(wiremock::matchers::body_json(
             serde_json::json!({"localpart":"registerhttp", "is_primary":true}),
@@ -640,6 +649,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         ))
         .await;
     completed.assert_status(StatusCode::OK);
+    let requests_at_completion = peer.received_requests().await.unwrap().len();
     let outcome: arkret_models_collaboration::account_operations::AccountRegisterResponseBody =
         completed.json();
     outcome.validate_against_request(&register).unwrap();
@@ -785,7 +795,11 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         assert_eq!(pcr_bodies[0], pcr_bodies[1]);
         assert_eq!(pcr_bodies[1], pcr_bodies[2]);
     }
-    assert_eq!(peer.received_requests().await.unwrap().len(), 9);
+    assert_eq!(
+        peer.received_requests().await.unwrap().len(),
+        requests_at_completion,
+        "replaying a completed registration must not call the Station"
+    );
     peer.verify().await;
 }
 

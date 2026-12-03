@@ -242,7 +242,7 @@ pub(crate) async fn ensure_coland_account_registered(
     http_client: &reqwest::Client,
     principal_endpoint: Option<&str>,
     principal: &VerifiedPrincipalIdentity,
-    operation_bearer: Option<&str>,
+    channel_credential: Option<&str>,
     display_name: Option<&str>,
     device_id: Option<&str>,
     primary_localpart: &str,
@@ -254,11 +254,11 @@ pub(crate) async fn ensure_coland_account_registered(
     if primary_localpart.is_empty() {
         return Err("principal account primary localpart is required".to_owned());
     }
-    let bearer = operation_bearer
+    let bearer = channel_credential
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
-            "canonical principal account registration requires embedded_webvh_registration_bearer"
+            "canonical principal account registration requires internal_authority_shared_secret"
                 .to_owned()
         })?;
     let endpoint = coland_account_register_endpoint(principal_endpoint)?;
@@ -1651,7 +1651,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn coland_account_register_requires_operation_bearer() {
+    async fn coland_account_register_requires_channel_credential() {
         let server = MockServer::start().await;
         let error = ensure_coland_account_registered(
             &reqwest::Client::new(),
@@ -1665,7 +1665,7 @@ mod tests {
         .await
         .expect_err("missing deployment bearer must fail closed");
 
-        assert!(error.contains("embedded_webvh_registration_bearer"));
+        assert!(error.contains("internal_authority_shared_secret"));
     }
 
     /// The typed mapping of shared validation-core failures must reproduce

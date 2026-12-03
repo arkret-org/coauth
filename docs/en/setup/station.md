@@ -17,7 +17,6 @@ arkret:
       endpoint: https://coland.example.com/
       trust_domain: ak:trust_domain:coland.example.com
       internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
-      embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
 ```
 
 - `name`: operator-facing identifier for the Station.
@@ -25,8 +24,8 @@ arkret:
 - `trust_domain` and `internal_authority_shared_secret{_file}`: explicit
   deployment boundaries for the fixed internal channel. A file is read only
   once during startup.
-- `embedded_webvh_registration_bearer`: deployment credential used by coauth
-  for private Station-to-component calls. It is not a public service-role credential.
+
+The optional `embedded_webvh_registration_bearer` may accompany a forwarded client-signed DID operation. The private calls below use the internal channel credential.
 
 ## Automatic verified durable binding
 
@@ -72,46 +71,29 @@ must not be entered into public service registration, advertised as a service
 DID, or used as a peer/federation identity. Restore and rotate this key through
 the Station deployment's private key-management procedure.
 
-## Server-to-server trust boundary (deployment-internal)
+## Private service calls
 
-As the Station's private account-authentication component, coauth performs two
-server-to-server reads/writes
-against the Station that have **no principal session** and therefore
-cannot use the principal-authenticated `/_arkret/self/*` protocol surface.
-These are deployment-internal S2S contracts on the Station's own
-negative-space root, per `service-http-binding.md` §2.1.4(b) — they are **not**
-v1 protocol operations:
+Both directions use the same `Authorization: Bearer` credential for this Station. Set Coland's `COLAND_INTERNAL_AUTHORITY_SHARED_SECRET` to the secret on the corresponding Station entry. Coland derives the fixed paths from `COLAND_ACCOUNT_AUTHORITY_URL`. Coauth uses the verified Station endpoint. Loading the configuration does not wait for the other process.
 
-| coauth call | Station endpoint | Operation id | When |
-| --- | --- | --- | --- |
-| Device signing-key directory lookup | `POST /_coland/gate/account/device-signing-keys/query` | `org.arkret.coland.gate.account.device_signing_keys.query` | Verifying a device holder proof during session-grant refresh / soft-logout restore |
-| Collaboration capability fanout | `POST /_coland/root/authz/capability-fanout` | `org.arkret.coland.root.authz.capability_fanout.submit` | Materialising a coauth-issued `ak.capability.grant` / `ak.capability.revoke` |
+| Caller → receiver | POST path | Purpose |
+| --- | --- | --- |
+| Coland → Coauth | `/_coauth/internal/session-grants/introspect` | Inspect a session grant |
+| Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | Terminate the authentication session |
+| Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | Issue a controller account attestation |
+| Coland → Coauth | `/_coauth/internal/device-pairing/stages` | Stage a pairing request |
+| Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | Resolve a pairing token |
+| Coland → Coauth | `/_coauth/internal/device-pairing/status-queries` | Read pairing status |
+| Coauth → Coland | `/_coland/account-authority/principal-genesis/admit` | Admit principal genesis |
+| Coauth → Coland | `/_coland/account-authority/events/admit` | Admit the device authorization event at pairing completion |
+| Coauth → Coland | `/_coland/account-authority/current-device/check` | Check current device authorization, generation and possession |
+| Coauth → Coland | `/_coland/account-authority/agent-participation/read` | Read Agent participation |
+| Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | Read Agent session authority |
+| Coauth → Coland | `/_coland/gate/account/project` | Project the verified account |
+| Coauth → Coland | `/_coland/accounts/{account_principal_id}/localparts` | Set the primary localpart |
 
-Both edges are authenticated with the shared bearer configured on the matching
-`stations` entry:
+The internal Bearer identifies the calling Station binding. Each operation retains its grant audience, device possession and signed-object checks where applicable. Introspection also accepts appropriately scoped access tokens.
 
-Runtime authorization uses only the fully verified durable Station binding. An
-endpoint change is updated with CAS only when the same service core proves
-continuous, non-rollback WebVH history; a new core/genesis requires the
-explicit replace command above. The shared secret authenticates only the
-configuration slot corresponding to that binding and cannot establish or
-replace the pin.
-
-```yaml
-arkret:
-  stations:
-    - name: coland
-      # ...
-      embedded_webvh_registration_bearer: "<shared S2S secret>"
-```
-
-Operationally this means the bearer is a **trust-boundary secret**: it grants
-coauth (the authentication TCB) directory-read and capability-fanout authority
-against the Station. Rotate it on the same cadence as other
-inter-service credentials, and ensure the coauth↔Station hop is
-confined to the trusted deployment network. The Station treats these
-endpoints as deployment-local product surface and never exposes them on its
-`/_arkret/*` protocol root.
+Upgrade the two components together so both ends of account projection and primary localpart writes switch to the existing internal credential. Device refresh uses current-device/check. Coland separately exposes a device signing-key directory. The previously documented capability fanout has no production route.
 
 ## Discovery
 

@@ -193,7 +193,7 @@ pub async fn private_stage_device_pairing_adapter(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
-    authenticate_private_pairing_adapter(req, depot)?;
+    authenticated_pairing_station(req, &depot.arkret_config()?)?;
     let body: DevicePairingStageRequestBody =
         req.parse_json().await.map_err(|_| internal_not_found())?;
     let idempotency_key = super::required_header(req, "idempotency-key")?;
@@ -210,7 +210,8 @@ pub async fn private_resolve_device_pairing_adapter(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
-    authenticate_private_pairing_adapter(req, depot)?;
+    let config = depot.arkret_config()?;
+    let station = authenticated_pairing_station(req, &config)?;
     let body: DevicePairingResolveRequestBody =
         req.parse_json().await.map_err(|_| internal_not_found())?;
     let (request_id, pairing_code) = parse_device_pairing_token(body.pairing_token.as_str())?;
@@ -227,13 +228,8 @@ pub async fn private_resolve_device_pairing_adapter(
                 && record.expires_at > now
         })
         .ok_or_else(internal_not_found)?;
-    let station_origin = depot
-        .arkret_config()?
-        .owning_station()
-        .map(|station| station.endpoint.origin().ascii_serialization())
-        .ok_or_else(internal_not_found)?;
     let outcome = DevicePairingBootstrap {
-        arkret_base_url: station_origin,
+        arkret_base_url: station.endpoint.origin().ascii_serialization(),
         device_pairing_request_id: record.device_pairing_request_id,
         pairing_code: record.pairing_code,
         new_device_public_key: record.new_device_public_key,
@@ -256,7 +252,7 @@ pub async fn private_device_pairing_status_adapter(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
-    authenticate_private_pairing_adapter(req, depot)?;
+    authenticated_pairing_station(req, &depot.arkret_config()?)?;
     let body: DevicePairingStatusRequestBody =
         req.parse_json().await.map_err(|_| internal_not_found())?;
     let now = arkret_canonical::normalize_timestamp_canonical(crate::handlers::make_clock().now());
@@ -293,22 +289,14 @@ pub async fn private_device_pairing_status_adapter(
     Ok(ArkretCanonicalJson(bytes))
 }
 
-fn authenticate_private_pairing_adapter(
+fn authenticated_pairing_station<'a>(
     req: &Request,
-    depot: &Depot,
-) -> Result<(), ArkretRouteError> {
-    let token = req
-        .headers()
-        .get(http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| {
-            value
-                .strip_prefix("Bearer ")
-                .or_else(|| value.strip_prefix("bearer "))
-        })
-        .ok_or_else(internal_not_found)?;
-    crate::handlers::arkret::station_internal_channel_caller(&depot.arkret_config()?, token)
-        .map(|_| ())
+    config: &'a coauth_config::ArkretConfig,
+) -> Result<&'a coauth_config::StationConfig, ArkretRouteError> {
+    let (caller, _) = super::authenticated_station(config, req).ok_or_else(internal_not_found)?;
+    config
+        .owning_station()
+        .filter(|owner| owner.name == caller.name)
         .ok_or_else(internal_not_found)
 }
 
@@ -1386,6 +1374,32 @@ mod tests {
         mint_nonce, mint_pairing_code, parse_device_pairing_token, valid_stage_idempotency_key,
     };
 
+    #[test]
+    fn private_pairing_uses_the_owning_stations_channel() {
+        let mut config =
+            super::super::tests::config_with_internal_authority_shared_secret("owner-key");
+        let mut other = config.stations[0].clone();
+        config.owning_station = Some(config.stations[0].name.clone());
+        other.name = "pairing-other".to_owned();
+        other.endpoint = "https://pairing-other.test/".parse().unwrap();
+        other.internal_authority_shared_secret = Some("other-key".to_owned().into());
+        crate::services::station_trust::shared()
+            .insert_for_test(&other.endpoint, "ak:did_core:web:pairing-other.test");
+        config.stations.push(other);
+        let request = |token| {
+            salvo::test::TestClient::get("http://localhost/")
+                .add_header("authorization", format!("Bearer {token}"), true)
+                .build()
+        };
+        assert_eq!(
+            super::authenticated_pairing_station(&request("owner-key"), &config)
+                .unwrap()
+                .name,
+            config.stations[0].name
+        );
+        assert!(super::authenticated_pairing_station(&request("other-key"), &config).is_err());
+    }
+
     struct ZeroRng;
 
     impl RngCore for ZeroRng {
@@ -1472,7 +1486,7 @@ mod tests {
             .split_once("fn duplicate_conflict")
             .unwrap()
             .0;
-        assert!(private_adapters.contains("authenticate_private_pairing_adapter"));
+        assert!(private_adapters.contains("authenticated_pairing_station"));
         for forbidden in [
             "ServiceOperationId",
             "arkret-operation",

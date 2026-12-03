@@ -327,21 +327,9 @@ fn authenticate_internal_channel_caller(
     request: &ControllerAccountGateIssuanceInput,
 ) -> Result<(), ArkretRouteError> {
     let config = depot.arkret_config()?;
-    let credential = req
-        .headers()
-        .get(http::header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| {
-            value
-                .strip_prefix("Bearer ")
-                .or_else(|| value.strip_prefix("bearer "))
-        })
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(not_found)?;
-    let authenticated_caller =
-        super::station_internal_channel_caller(&config, credential).ok_or_else(not_found)?;
-    if authenticated_caller != request.agent_authority_id.as_str() {
+    let (_, authenticated_caller) =
+        super::authenticated_station(&config, req).ok_or_else(not_found)?;
+    if authenticated_caller != request.agent_authority_id {
         return Err(not_found());
     }
     Ok(())
@@ -596,6 +584,7 @@ mod controller_gate_http_regression {
             Some(TOKEN.to_owned().into());
         assert_eq!(
             crate::handlers::arkret::station_internal_channel_caller(&state.arkret_config, TOKEN)
+                .map(|(_, id)| id.to_string())
                 .as_deref(),
             Some(authority.as_str())
         );

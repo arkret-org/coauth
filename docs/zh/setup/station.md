@@ -15,15 +15,14 @@ arkret:
       endpoint: https://coland.example.com/
       trust_domain: ak:trust_domain:coland.example.com
       internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
-      embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
 ```
 
 - `name`：面向运维的 Station 标识。
 - `endpoint`：通过 Arkret/OIDC discovery 发布的基础 URL。
 - `trust_domain` 与 `internal_authority_shared_secret{_file}`：部署内固定通道的
   显式边界；文件在启动时只读取一次。
-- `embedded_webvh_registration_bearer`：coauth 执行部署私有 Station-to-component
-  调用的凭据；它不是公开服务角色凭据。
+
+可选的 `embedded_webvh_registration_bearer` 供转发客户签署的 DID operation 时使用。以下私有接口共用内部通道凭据。
 
 ## 自动验证与耐久绑定
 
@@ -61,37 +60,29 @@ peer discovery 暴露。客户端只从所属 Station 的
 发布，也不得用于 peer/federation 身份。恢复与轮换通过 Station 部署的私有密钥管理
 流程完成。
 
-## 服务间信任边界（部署内 S2S）
+## 部署内服务调用
 
-coauth 作为 Station 的私有账号认证组件，向 Station 发起两类**无 principal session**的
-服务对服务读写，因此无法走需要 principal 鉴权的 `/_arkret/self/*` 协议面。它们是
-落在 Station 自有 negative-space root 上的部署内 S2S 契约，依据
-`service-http-binding.md` §2.1.4(b) —— **不是** v1 协议 operation：
+Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Authorization: Bearer` 凭据。Coland 的 `COLAND_INTERNAL_AUTHORITY_SHARED_SECRET` 与对应 Station 条目的密钥相同。Coland 从 `COLAND_ACCOUNT_AUTHORITY_URL` 派生固定路径，Coauth 从已验证 Station 的 `endpoint` 发起反向调用。配置加载无需等待对端就绪。
 
-| coauth 调用 | Station 端点 | Operation id | 时机 |
-| --- | --- | --- | --- |
-| 设备验签公钥目录查询 | `POST /_coland/gate/account/device-signing-keys/query` | `org.arkret.coland.gate.account.device_signing_keys.query` | 在 session-grant 刷新 / soft-logout 恢复时验证设备 holder proof |
-| 协作 capability fanout | `POST /_coland/root/authz/capability-fanout` | `org.arkret.coland.root.authz.capability_fanout.submit` | 物化 coauth 签发的 `ak.capability.grant` / `ak.capability.revoke` |
+| 调用方向 | POST 路径 | 用途 |
+| --- | --- | --- |
+| Coland → Coauth | `/_coauth/internal/session-grants/introspect` | 查询会话 grant 状态 |
+| Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | 终止认证侧会话 |
+| Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | 签发控制者账号状态证明 |
+| Coland → Coauth | `/_coauth/internal/device-pairing/stages` | 暂存设备配对请求 |
+| Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | 解析配对 token |
+| Coland → Coauth | `/_coauth/internal/device-pairing/status-queries` | 查询配对结果 |
+| Coauth → Coland | `/_coland/account-authority/principal-genesis/admit` | 接纳主体控制记录创世请求 |
+| Coauth → Coland | `/_coland/account-authority/events/admit` | 接纳完成配对的设备授权事件 |
+| Coauth → Coland | `/_coland/account-authority/current-device/check` | 核验当前设备授权、代次和持有证明 |
+| Coauth → Coland | `/_coland/account-authority/agent-participation/read` | 读取 Agent 参与状态 |
+| Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | 读取 Agent 会话权限范围 |
+| Coauth → Coland | `/_coland/gate/account/project` | 同步账号投影 |
+| Coauth → Coland | `/_coland/accounts/{account_principal_id}/localparts` | 同步主 localpart |
 
-两条边都用对应 `stations` 条目上配置的共享 bearer 鉴权：
+内部 Bearer 标识调用方所属的 Station。Grant 的 audience、设备持有证明和业务对象签名仍按各自接口校验。introspection 也支持具备相应 scope 的访问令牌。
 
-运行时只使用已经完整验证并耐久保存的 Station binding。endpoint 变化只有在同一
-service core 证明连续、非回退的 WebVH history 后才会自动 CAS 更新；新 core/genesis
-必须执行上面的显式 replace。shared secret 只认证该 binding 对应的配置槽，不能建立
-或替换 pin。
-
-```yaml
-arkret:
-  stations:
-    - name: coland
-      # ...
-      embedded_webvh_registration_bearer: "<共享 S2S 密钥>"
-```
-
-运维上该 bearer 是**信任边界密钥**：它赋予 coauth(认证 TCB)对 Station 的
-目录读取与 capability fanout 权限。请按其它服务间凭据的同等节奏轮换，并确保
-coauth↔Station 这一跳限于受信部署网络内。Station 把这些端点视作
-部署内产品面，绝不暴露在其 `/_arkret/*` 协议根上。
+升级时配套更新两端，使账号投影及主 localpart 写入同时切换到已有内部通道密钥。设备刷新使用 current-device/check。Coland 的设备公钥目录仍可单独查询，Coauth 的当前调用清单见上表。原先列出的 capability fanout 没有对应的生产路由。
 
 ## Discovery
 

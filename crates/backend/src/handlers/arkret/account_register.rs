@@ -637,7 +637,7 @@ pub async fn account_register_endpoint(
         &depot.http_client()?,
         Some(station.endpoint.as_str()),
         &verified_principal,
-        station.bearer.as_deref(),
+        station.internal_authority_shared_secret.as_deref(),
         browser_session.user.display_name.as_deref(),
         Some(identity_creation.initial_session.device_id.as_str()),
         browser_session.user.localpart.as_str(),

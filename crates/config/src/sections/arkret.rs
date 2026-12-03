@@ -617,14 +617,8 @@ pub struct StationConfig {
     /// Base URL of the Station integration point.
     pub endpoint: Url,
 
-    /// Optional shared per-edge secret for only the registered
-    /// deployment-internal
-    /// Account Authority / Station operations: session-grant introspection,
-    /// Auth-side logout, controller grant gating, and device-revocation
-    /// gating. Standard Agent resource and command operations use RFC 9421
-    /// service signatures instead. It is presented as an HTTP Bearer token,
-    /// defines the internal authority peer, and must be unique across Station
-    /// entries.
+    /// Shared Bearer for the fixed deployment-private calls in both directions
+    /// between this Station and its Account Authority. Each Station has its own secret.
     #[schemars(with = "InternalAuthoritySharedSecretRaw")]
     #[serde_as(as = "serde_with::TryFromInto<InternalAuthoritySharedSecretRaw>")]
     #[serde(flatten)]

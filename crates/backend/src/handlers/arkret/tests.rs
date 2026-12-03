@@ -395,7 +395,7 @@ fn service_and_user_identifiers_follow_arkret_shape() {
     );
 }
 
-fn config_with_internal_authority_shared_secret(bearer: &str) -> ArkretConfig {
+pub(super) fn config_with_internal_authority_shared_secret(bearer: &str) -> ArkretConfig {
     let config = ArkretConfig {
         runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
             "did:webvh:z2dmjYwAPJzv5CZsnAzt8auVZRn1GfuxhpK2t3Q3K3rj4B1x:local.host:webvh:coauth",
@@ -472,7 +472,7 @@ fn station_internal_authority_shared_secret_ignores_unset_field() {
 fn internal_authority_peer_requires_verified_identity_and_domains() {
     let mut config = config_with_internal_authority_shared_secret("channel-key");
     assert_eq!(
-        station_internal_channel_caller(&config, "channel-key"),
+        station_internal_channel_caller(&config, "channel-key").map(|(_, id)| id.to_string()),
         Some("ak:did_core:web:session-grant-static.test".to_owned())
     );
 
