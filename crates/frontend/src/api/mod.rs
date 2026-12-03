@@ -13,7 +13,7 @@ fn make_client() -> Client {
 /// Try to extract an error message from a non-2xx response body.
 async fn extract_error(response: reqwest::Response) -> String {
     let status = response.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED
+    if status == reqwest::StatusCode::FORBIDDEN
         && response
             .url()
             .query_pairs()
