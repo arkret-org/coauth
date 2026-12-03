@@ -804,6 +804,15 @@ pub fn encode(value: &str) -> String {
         .collect()
 }
 pub fn auth_success() -> Outcome {
+    if get_query("manage_app_sessions").as_deref() == Some("1")
+        && crate::post_auth_continuation::current().is_none()
+        && let Some(principal) = get_query("principal_id")
+    {
+        // Return to a fixed local route. The portal verifies the new login.
+        crate::post_auth_continuation::clear();
+        go(&format!("/sessions?principal_id={}", encode(&principal)))?;
+        return Ok(None);
+    }
     let action =
         crate::post_auth_continuation::current().or_else(crate::post_auth_continuation::load);
     let url = match action {

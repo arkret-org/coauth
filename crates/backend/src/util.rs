@@ -416,6 +416,14 @@ pub fn site_config_from_config(
         session_expiration,
         login_with_email_allowed: account_config.login_with_email_allowed,
         admin_portal_url: account_config.admin_portal_url.clone(),
+        bound_sessions_available: {
+            use coauth_config::http::Resource;
+            http_config.listeners.iter().any(|listener| {
+                let resources = &listener.resources;
+                resources.iter().any(|r| matches!(r, Resource::Human))
+                    && resources.iter().any(|r| matches!(r, Resource::RestApi))
+            })
+        },
         plan_management_iframe_uri: experimental_config.plan_management_iframe_uri.clone(),
         session_limit: experimental_config
             .session_limit

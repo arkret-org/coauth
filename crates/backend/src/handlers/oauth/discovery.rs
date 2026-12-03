@@ -19,6 +19,12 @@ struct DiscoveryDocument {
     #[serde(flatten)]
     standard: ProviderMetadata,
 
+    #[serde(
+        rename = "org.coauth.bound_sessions_uri",
+        skip_serializing_if = "Option::is_none"
+    )]
+    bound_sessions_uri: Option<url::Url>,
+
     // Account management actions supported by this server.
     account_management_uri: url::Url,
     account_management_actions_supported: Vec<String>,
@@ -295,6 +301,9 @@ fn build_response(depot: &Depot) -> Json<DiscoveryDocument> {
 
     Json(DiscoveryDocument {
         standard,
+        bound_sessions_uri: site_config
+            .bound_sessions_available
+            .then(|| url_builder.absolute_url("/sessions")),
         account_management_uri: url_builder.account_management_uri(),
         account_management_actions_supported: vec![
             "profile".to_owned(),
@@ -355,6 +364,24 @@ mod tests {
             },
         );
         depot
+    }
+
+    #[test]
+    fn bound_sessions_link_requires_account_resources() {
+        let mut depot = test_depot();
+        let advertised = |depot: &Depot| serde_json::to_value(build_response(depot).0).unwrap();
+        assert_eq!(
+            advertised(&depot)["org.coauth.bound_sessions_uri"],
+            "https://example.com/sessions"
+        );
+        let mut site = crate::handlers::test_utils::test_site_config();
+        site.bound_sessions_available = false;
+        depot.insert("site_config", site);
+        assert!(
+            advertised(&depot)
+                .get("org.coauth.bound_sessions_uri")
+                .is_none()
+        );
     }
 
     #[tokio::test]

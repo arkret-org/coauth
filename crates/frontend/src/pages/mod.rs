@@ -346,6 +346,9 @@ pub fn app(scope: &Scope) -> View {
         }
     };
     let path = crate::config::get_config().route_path(&path).to_owned();
+    if path == "/sessions" && get_query("principal_id").is_some() {
+        return layout(scope, sessions::list(scope, false), false);
+    }
     let account = matches!(
         path.as_str(),
         "/" | "/settings"

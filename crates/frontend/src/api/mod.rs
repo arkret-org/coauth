@@ -13,6 +13,14 @@ fn make_client() -> Client {
 /// Try to extract an error message from a non-2xx response body.
 async fn extract_error(response: reqwest::Response) -> String {
     let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED
+        && response
+            .url()
+            .query_pairs()
+            .any(|(key, _)| key == "principal_id")
+    {
+        return crate::translations::t("ui-session-account-mismatch");
+    }
     match response.json::<Value>().await {
         Ok(body) => {
             if let Some(err) = body.get("error").and_then(|v| v.as_str()) {

@@ -130,9 +130,13 @@ fn browser_session_node(session: &coauth_data::BrowserSession) -> BrowserSession
     }
 }
 
-fn app_session_node(detail: &OAuthSessionDetailData) -> AppSessionData {
+fn app_session_node(detail: &OAuthSessionDetailData, browser: Ulid) -> AppSessionData {
     let session = &detail.session;
     AppSessionData::OAuthSession(OAuthSessionData {
+        finished_at: session
+            .finished_at()
+            .map(arkret_canonical::format_timestamp_canonical),
+        authorized_from_current_browser: session.user_session_id.map(|source| source == browser),
         id: NodeType::OAuthSession.serialize(session.id),
         scope: Some(session.scope.to_string()),
         client: detail.client.as_ref().map(|client| OAuthClientData {
@@ -176,6 +180,17 @@ pub async fn get_viewer(
         super::RequestingEntity::BrowserSession(session) => {
             let user = &session.user;
 
+            let principal_id =
+                arkret::published_principal_id_for_user(&mut repo, &arkret_config, user).await?;
+
+            if let Some(expected) = req.query::<String>("principal_id")
+                && !principal_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == expected)
+            {
+                return Err(RouteError::Unauthorized);
+            }
+
             // Load viewer profile from service
             let profile = load_viewer_profile(&mut repo, station.as_ref(), user)
                 .await
@@ -204,9 +219,6 @@ pub async fn get_viewer(
             let total = email_edges.len() as i32;
 
             let has_password = profile.has_password;
-            let principal_id =
-                arkret::published_principal_id_for_user(&mut repo, &arkret_config, user).await?;
-
             let sessions =
                 load_viewer_session_connections(&mut repo, user, &session_page(req)?).await?;
 
@@ -271,7 +283,7 @@ pub async fn get_viewer(
                         .iter()
                         .map(|edge| AppSessionEdge {
                             cursor: NodeType::OAuthSession.serialize(edge.cursor),
-                            node: app_session_node(&edge.node),
+                            node: app_session_node(&edge.node, session.id),
                         })
                         .collect(),
                 }),

@@ -375,6 +375,8 @@ pub enum AppSession {
 #[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
 pub struct OAuthSession {
     pub id: String,
+    pub finished_at: Option<String>,
+    pub authorized_from_current_browser: Option<bool>,
     pub scope: Option<String>,
     pub client: Option<OAuthClient>,
     pub user_agent: Option<UserAgent>,

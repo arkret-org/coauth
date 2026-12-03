@@ -112,6 +112,9 @@ pub struct SiteConfig {
     /// URL of the external admin portal shown to eligible users.
     pub admin_portal_url: Option<Url>,
 
+    /// The public account UI and its self-service API are both routed.
+    pub bound_sessions_available: bool,
+
     /// coauth extension: the iframe URL to show in the plan tab of the UI
     pub plan_management_iframe_uri: Option<String>,
 

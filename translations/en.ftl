@@ -282,7 +282,7 @@ ui-linked-providers = Linked providers
 ui-user-verified = User verified
 ui-passkey-name = Passkey name
 ui-save-name = Save name
-ui-show-inactive-90-days = Show inactive (90+ days)
+ui-toggle-ended-sessions = Show or hide ended sessions
 ui-browser-sessions = Browser sessions
 ui-no-sessions = No sessions
 ui-there-are-no-matching-sessions-to-display = There are no matching sessions to display.
@@ -509,3 +509,10 @@ ui-days-ago =
         [one] { $count_display } day ago
        *[other] { $count_display } days ago
     }
+ui-session-account-mismatch = Sign in to the provider with the account you opened these settings for.
+ui-selected-app-session-effect = Ending this app login invalidates its OAuth tokens. Other app logins, this browser login and your Inkson device login stay active.
+ui-session-rename-failed = The app login could not be renamed.
+ui-authorizing-browser = Authorized from
+ui-this-browser-login = This browser login
+ui-another-browser-login = Another browser login
+ui-session-ended-at = Ended

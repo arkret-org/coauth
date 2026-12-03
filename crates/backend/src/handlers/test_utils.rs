@@ -188,6 +188,7 @@ pub fn test_site_config() -> SiteConfig {
         session_expiration: None,
         login_with_email_allowed: true,
         admin_portal_url: None,
+        bound_sessions_available: true,
         plan_management_iframe_uri: None,
         session_limit: None,
         phone_verification_enabled: true,

@@ -43,6 +43,8 @@ pub struct AuthenticationData {
 #[derive(Serialize, ToSchema)]
 pub struct OAuthSessionDetail {
     pub id: String,
+    pub finished_at: Option<String>,
+    pub authorized_from_current_browser: Option<bool>,
     pub scope: Option<String>,
     pub display_name: Option<String>,
     pub client: Option<OAuthClientBrief>,
@@ -61,9 +63,19 @@ pub struct OAuthClientBrief {
     pub logo_uri: Option<String>,
 }
 
-fn oauth_session_detail_response(detail: OAuthSessionDetailData) -> OAuthSessionDetail {
+fn oauth_session_detail_response(
+    detail: OAuthSessionDetailData,
+    browser: Option<ulid::Ulid>,
+) -> OAuthSessionDetail {
     let session = detail.session;
     OAuthSessionDetail {
+        finished_at: session
+            .finished_at()
+            .map(arkret_canonical::format_timestamp_canonical),
+        authorized_from_current_browser: session
+            .user_session_id
+            .zip(browser)
+            .map(|(source, current)| source == current),
         id: NodeType::OAuthSession.serialize(session.id),
         scope: Some(session.scope.to_string()),
         display_name: session.human_name.clone(),
@@ -103,8 +115,7 @@ pub async fn list_oauth_sessions(
     depot: &Depot,
 ) -> Result<Json<OAuthSessionList>, RouteError> {
     let clock = make_clock();
-    let (requester, repo) =
-        crate::handlers::account::authenticated_requester(req, depot, &clock).await?;
+    let (requester, repo) = session_requester(req, depot, &clock).await?;
 
     let limit = req.query::<usize>("limit").unwrap_or(50).clamp(1, 100);
     let mut pagination = Pagination::first(limit);
@@ -123,13 +134,41 @@ pub async fn list_oauth_sessions(
         sessions: data
             .sessions
             .into_iter()
-            .map(oauth_session_detail_response)
+            .map(|detail| {
+                oauth_session_detail_response(detail, requester.browser_session().map(|s| s.id))
+            })
             .collect(),
         next_cursor: data
             .next_cursor
             .map(|id| NodeType::OAuthSession.serialize(id)),
         has_more: data.has_more,
     }))
+}
+
+/// A portal opened for an Inkson principal may only use that principal's
+/// provider browser login. The hint restricts the authenticated requester.
+async fn session_requester(
+    req: &mut Request,
+    depot: &Depot,
+    clock: &impl coauth_data::Clock,
+) -> Result<(super::Requester, coauth_data::BoxRepository), RouteError> {
+    let (requester, mut repo) = super::authenticated_requester(req, depot, clock).await?;
+    if let Some(expected) = req.query::<String>("principal_id") {
+        let user = &requester
+            .browser_session()
+            .ok_or(RouteError::Unauthorized)?
+            .user;
+        let principal = crate::handlers::arkret::published_principal_id_for_user(
+            &mut repo,
+            &depot.arkret_config()?,
+            user,
+        )
+        .await?;
+        if !principal.is_some_and(|id| id.as_str() == expected) {
+            return Err(RouteError::Unauthorized);
+        }
+    }
+    Ok((requester, repo))
 }
 
 // ── GET /_coauth/self/sessions/:id ───────────────────────────────────
@@ -145,8 +184,7 @@ pub async fn get_session(
 
     let clock = make_clock();
 
-    let (requester, repo) =
-        crate::handlers::account::authenticated_requester(req, depot, &clock).await?;
+    let (requester, repo) = session_requester(req, depot, &clock).await?;
 
     let (node_type, ulid) = NodeType::deserialize(&id)?;
 
@@ -178,7 +216,10 @@ pub async fn get_session(
             let detail = load_oauth_session_detail(repo, &requester, ulid)
                 .await
                 .map_err(map_account_session_error)?;
-            SessionDetailOutcome::OAuthSession(oauth_session_detail_response(detail))
+            SessionDetailOutcome::OAuthSession(oauth_session_detail_response(
+                detail,
+                requester.browser_session().map(|s| s.id),
+            ))
         }
         _ => return Err(RouteError::BadRequest("not a session id".into())),
     };
@@ -205,8 +246,7 @@ pub async fn end_browser_session(
 
     let clock = make_clock();
 
-    let (requester, repo) =
-        crate::handlers::account::authenticated_requester(req, depot, &clock).await?;
+    let (requester, repo) = super::authenticated_requester(req, depot, &clock).await?;
 
     end_browser_session_service(repo, &requester, &clock, ulid)
         .await
@@ -230,8 +270,7 @@ pub async fn end_oauth_session(
     let clock = make_clock();
     let mut rng = make_rng();
 
-    let (requester, repo) =
-        crate::handlers::account::authenticated_requester(req, depot, &clock).await?;
+    let (requester, repo) = session_requester(req, depot, &clock).await?;
 
     end_oauth_session_service(repo, &requester, &mut rng, &clock, ulid)
         .await
@@ -270,8 +309,7 @@ pub async fn set_oauth_session_name(
     let station = depot.station()?;
     let clock = make_clock();
 
-    let (requester, repo) =
-        crate::handlers::account::authenticated_requester(req, depot, &clock).await?;
+    let (requester, repo) = session_requester(req, depot, &clock).await?;
 
     set_oauth_session_human_name(
         repo,
