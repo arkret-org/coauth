@@ -1184,14 +1184,19 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
     let before: serde_json::Value = check.json();
     assert_eq!(before["status"], "current");
     assert_eq!(before["activity_at"], before["started_at"]);
-    let received = state
-        .request(send(
+    // Two simultaneous deliveries of the same committed operation share one receipt.
+    let confirm = || {
+        state.request(send(
             SessionBudgetOperation::CONFIRM_PATH,
             operation.clone(),
         ))
-        .await;
+    };
+    let (received, concurrent) = tokio::join!(confirm(), confirm());
     received.assert_status(StatusCode::OK);
+    concurrent.assert_status(StatusCode::OK);
     let first: serde_json::Value = received.json();
+    let duplicate: serde_json::Value = concurrent.json();
+    assert_eq!(duplicate["activity_at"], first["activity_at"]);
     assert_eq!(first["status"], "current");
     assert_eq!(first["started_at"], before["started_at"]);
     let retry = state
@@ -1202,6 +1207,31 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
         .await;
     let replay: serde_json::Value = retry.json();
     assert_eq!(replay["activity_at"], first["activity_at"]);
+    {
+        use arkret_models_collaboration::session_grants::SessionBudgetCheck;
+        let activity: chrono::DateTime<Utc> =
+            serde_json::from_value(first["activity_at"].clone()).unwrap();
+        let rolled_back = coauth_data::clock::MockClock::new(activity - Duration::seconds(1));
+        let mut next: SessionBudgetOperation = serde_json::from_value(operation.clone()).unwrap();
+        next.event_id =
+            arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [41; 32]);
+        let mut repo = state.repository().await.unwrap();
+        for confirm in [false, true] {
+            assert!(matches!(
+                repo.oauth_session_grant()
+                    .session_budget(&rolled_back, &grant, &next, confirm,)
+                    .await
+                    .unwrap(),
+                SessionBudgetCheck::Unknown
+            ));
+        }
+        repo.save().await.unwrap();
+    }
+    let after_rollback = state
+        .request(send(SessionBudgetOperation::CHECK_PATH, operation.clone()))
+        .await;
+    let after_rollback: serde_json::Value = after_rollback.json();
+    assert_eq!(after_rollback["activity_at"], first["activity_at"]);
     let mut wrong = operation.clone();
     wrong["audience_id"] = "ak:did_core:web:other.example".into();
     state

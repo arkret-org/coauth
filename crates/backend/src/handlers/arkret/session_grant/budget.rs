@@ -79,10 +79,22 @@ async fn process(
         proof: None,
     });
     let caller = SessionGrantCaller::station(vec![station.to_string()]);
-    let validation = super::introspection::inspect_input(depot, &mut repo, &caller, input).await?;
+    let validation = super::introspection::inspect_input(
+        depot,
+        &mut repo,
+        &caller,
+        input,
+        super::introspection::Inspection::SessionBudget,
+    )
+    .await?;
     if confirm
         && validation.status
             == arkret_models_identity::SessionGrantAdminIntrospectionStatus::Superseded
+    {
+        return Ok(Json(SessionBudgetCheck::Unknown));
+    }
+    if validation.status
+        == arkret_models_identity::SessionGrantAdminIntrospectionStatus::InvalidProof
     {
         return Ok(Json(SessionBudgetCheck::Unknown));
     }

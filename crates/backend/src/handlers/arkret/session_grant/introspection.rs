@@ -150,9 +150,60 @@ pub async fn introspect_session_grant(
 
     let caller = require_session_grant_caller(req, depot, true).await?;
     let mut repo = depot.read_repo().await?;
-    let result = inspect_input(depot, &mut repo, &caller, body).await?;
+    let result = inspect_input(depot, &mut repo, &caller, body, Inspection::Public).await?;
     repo.cancel().await?;
     Ok(Json(result))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Inspection {
+    Public,
+    SessionBudget,
+}
+
+impl Inspection {
+    fn agent_fact<T>(
+        self,
+        result: Result<T, crate::handlers::account::agents::AgentAuthRejection>,
+    ) -> Result<Option<T>, ArkretRouteError> {
+        match result {
+            Err(crate::handlers::account::agents::AgentAuthRejection::PolicyUnavailable)
+                if self == Self::SessionBudget =>
+            {
+                Err(ArkretRouteError::Coded {
+                    status: http::StatusCode::SERVICE_UNAVAILABLE,
+                    code: "temporarily_unavailable",
+                    message: "agent authority evidence unavailable".into(),
+                })
+            }
+            other => Ok(other.ok()),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn session_budget_preserves_retryable_agent_authority_failure() {
+    use crate::handlers::account::agents::AgentAuthRejection;
+    assert!(matches!(
+        Inspection::SessionBudget.agent_fact::<()>(Err(AgentAuthRejection::PolicyUnavailable)),
+        Err(ArkretRouteError::Coded {
+            status: http::StatusCode::SERVICE_UNAVAILABLE,
+            ..
+        })
+    ));
+    assert_eq!(
+        Inspection::SessionBudget
+            .agent_fact::<()>(Err(AgentAuthRejection::AgentDeactivated))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        Inspection::Public
+            .agent_fact::<()>(Err(AgentAuthRejection::PolicyUnavailable))
+            .unwrap(),
+        None
+    );
 }
 
 pub(super) async fn inspect_input(
@@ -160,6 +211,7 @@ pub(super) async fn inspect_input(
     repo: &mut coauth_data::BoxRepository,
     caller: &SessionGrantCaller,
     body: SessionGrantValidationInput,
+    inspection: Inspection,
 ) -> Result<SessionGrantValidationResponseBody, ArkretRouteError> {
     let clock = crate::handlers::make_clock();
     let arkret_config = depot.arkret_config()?;
@@ -286,15 +338,15 @@ pub(super) async fn inspect_input(
         let is_agent_grant = payload.proof_kind
             == Some(arkret_models_identity::SessionGrantProofKind::AgentKeyProof);
         if is_agent_grant {
-            let current_view =
+            let current_view = inspection.agent_fact(
                 crate::handlers::account::agents::enforce_authoritative_agent_lifecycle(
                     &http_client,
                     &arkret_config,
                     &keyring,
                     grant.subject_id.as_str(),
                 )
-                .await
-                .ok();
+                .await,
+            )?;
             let authorization_ref = payload
                 .scope_details
                 .as_ref()
@@ -305,7 +357,7 @@ pub(super) async fn inspect_input(
                     .key_state
                     .as_ref()
                     .and_then(|state| state.authorized_verification_method.as_ref())
-                && let Ok(retained) =
+                && let Some(retained) = inspection.agent_fact(
                     crate::handlers::account::agents::resolve_retained_agent_pairing(
                         repo,
                         view,
@@ -313,7 +365,8 @@ pub(super) async fn inspect_input(
                         grant.subject_id.as_str(),
                         method.as_str(),
                     )
-                    .await
+                    .await,
+                )?
             {
                 key_alive = crate::handlers::account::agents::validate_authoritative_agent_session_evidence(
                             &retained,view,&payload.scopes,&depot.encrypter()?,&arkret_config,clock.now(),

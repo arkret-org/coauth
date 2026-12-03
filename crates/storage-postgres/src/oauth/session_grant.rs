@@ -1780,6 +1780,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             if confirm && live.lifecycle_state == SessionGrantLifecycleState::Superseded {
                 return Ok(SessionBudgetCheck::Unknown);
             }
+            if live.lifecycle_state == SessionGrantLifecycleState::Active
+                && live.revoked_at.is_none() && now < live.metadata.not_before {
+                return Ok(SessionBudgetCheck::Unknown);
+            }
             if !live.is_active(clock) || live.metadata.account_id != operation.account_id ||
                 live.audience_id != operation.audience_id || live.issuer_id != operation.grant.issuer_id {
                 return Ok(SessionBudgetCheck::Inactive);
