@@ -1811,7 +1811,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                     activity_at=now;
                 }
             }
-            Ok(SessionBudgetCheck::Current { operation:operation.clone(), started_at:anchor.started_at,
+            Ok(SessionBudgetCheck::Current { operation:Box::new(operation.clone()), started_at:anchor.started_at,
                 activity_at,checked_at:now,expires_at:grant.expires_at })
         }).await
     }
