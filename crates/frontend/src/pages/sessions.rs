@@ -463,7 +463,7 @@ pub fn detail(scope: &Scope, encoded_id: String) -> View {
                 )],
                 crate::translations::t("ui-save"),
                 "btn btn-primary",
-                state,
+                Action::new(scope),
                 move |values| {
                     let path =
                         bound_path(&format!("/self/oauth-sessions/{}/name", encode(&request)));
