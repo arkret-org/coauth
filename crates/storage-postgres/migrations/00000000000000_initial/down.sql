@@ -1,4 +1,4 @@
-DROP TABLE IF EXISTS oauth_session_budget_confirmations, oauth_session_budget_members, oauth_session_budget_lineages;
+DROP TABLE IF EXISTS oauth_session_budget_members, oauth_session_budget_lineages;
 
 -- Squashed initial migration. This drops all tables. Only use in development.
 DROP TABLE IF EXISTS account_claims CASCADE;

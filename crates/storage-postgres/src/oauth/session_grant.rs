@@ -1768,95 +1768,56 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         Ok(row.map(|a| a.started_at))
     }
 
-    async fn budget_successor(
-        &mut self,
-        grant: &SessionGrant,
-    ) -> Result<Option<SessionGrant>, Self::Error> {
-        #[derive(diesel::QueryableByName)]
-        struct Current {
-            #[diesel(sql_type = diesel::sql_types::Uuid)]
-            grant_id: Uuid,
-        }
-        let current = diesel::sql_query(
-            "SELECT g.grant_id FROM oauth_session_budget_members old
-            JOIN oauth_session_budget_members member ON member.root_row=old.root_row
-            JOIN oauth_session_grants g ON g.id=member.grant_row
-            WHERE old.grant_row=$1 AND g.lifecycle_state='active'",
-        )
-        .bind::<diesel::sql_types::Uuid, _>(Uuid::from(grant.id))
-        .get_result::<Current>(self.conn)
-        .await
-        .optional()?;
-        let Some(current) = current else {
-            return Ok(None);
-        };
-        let id = session_grant_id_from_uuid(current.grant_id)
-            .map_err(|_| DatabaseError::invalid_operation())?;
-        load_grant_by_protocol_id(self.conn, &grant.issuer_id, &id).await
-    }
-
     async fn session_budget(
         &mut self,
         clock: &dyn Clock,
         grant: &SessionGrant,
         operation: &arkret_models_collaboration::session_grants::SessionBudgetOperation,
-        confirm: bool,
     ) -> Result<arkret_models_collaboration::session_grants::SessionBudgetCheck, Self::Error> {
         use arkret_models_collaboration::session_grants::SessionBudgetCheck;
-        use diesel::sql_types::{Text, Timestamptz, Uuid as SqlUuid};
-        #[derive(diesel::QueryableByName)]
-        struct Anchors {
-            #[diesel(sql_type = SqlUuid)]
-            root_row: Uuid,
-            #[diesel(sql_type = Timestamptz)]
-            started_at: DateTime<Utc>,
-            #[diesel(sql_type = Timestamptz)]
-            activity_at: DateTime<Utc>,
-        }
         horme::transaction(self.conn, async move |conn| {
-            lock_session_grant_subject(conn,&grant.issuer_id,&grant.subject_id).await?;
-            let Some(live) = load_grant_by_protocol_id_for_update(conn, &grant.issuer_id, &grant.grant_id).await? else {
+            lock_session_grant_subject(conn, &grant.issuer_id, &grant.subject_id).await?;
+            let Some(live) =
+                load_grant_by_protocol_id_for_update(conn, &grant.issuer_id, &grant.grant_id)
+                    .await?
+            else {
                 return Ok(SessionBudgetCheck::Inactive);
             };
             let now = DateTime::from_timestamp_micros(clock.now().timestamp_micros())
                 .ok_or_else(DatabaseError::invalid_operation)?;
-            if confirm && live.lifecycle_state == SessionGrantLifecycleState::Superseded {
-                return Ok(SessionBudgetCheck::Unknown);
-            }
             if live.lifecycle_state == SessionGrantLifecycleState::Active
-                && live.revoked_at.is_none() && now < live.metadata.not_before {
+                && live.revoked_at.is_none()
+                && now < live.metadata.not_before
+            {
                 return Ok(SessionBudgetCheck::Unknown);
             }
-            if !live.is_active(clock) || live.metadata.account_id != operation.account_id ||
-                live.audience_id != operation.audience_id || live.issuer_id != operation.grant.issuer_id {
+            if !live.is_active(clock)
+                || live.metadata.account_id != operation.account_id
+                || live.audience_id != operation.audience_id
+                || live.issuer_id != operation.grant.issuer_id
+            {
                 return Ok(SessionBudgetCheck::Inactive);
             }
-            let anchor = diesel::sql_query("SELECT root.root_row, root.started_at,
-                COALESCE(root.activity_at,root.started_at) AS activity_at FROM oauth_session_budget_members m
-                JOIN oauth_session_budget_lineages root ON root.root_row=m.root_row
-                JOIN oauth_session_budget_members original ON original.root_row=root.root_row
-                JOIN oauth_session_grants presented ON presented.id=original.grant_row
-                WHERE m.grant_row=$1 AND presented.issuer_id=$2 AND presented.grant_id=$3 FOR UPDATE OF root")
-                .bind::<SqlUuid,_>(Uuid::from(grant.id)).bind::<Text,_>(operation.grant.issuer_id.as_str())
-                .bind::<SqlUuid,_>(operation.grant.id.uuid()).get_result::<Anchors>(conn).await.optional()?;
-            let Some(anchor) = anchor else { return Ok(SessionBudgetCheck::Unknown) };
-            if now < anchor.activity_at || (!confirm && live.grant_id != operation.grant.id) {
+            if live.grant_id != operation.grant.id {
+                return Ok(SessionBudgetCheck::Inactive);
+            }
+            let Some(started_at) = PgOAuthSessionGrantRepository::new(conn)
+                .original_session_start(live.id)
+                .await?
+            else {
+                return Ok(SessionBudgetCheck::Unknown);
+            };
+            if now < started_at {
                 return Ok(SessionBudgetCheck::Unknown);
             }
-            let mut activity_at=anchor.activity_at;
-            if confirm && operation.qualifies_as_activity() {
-                let inserted = diesel::sql_query("INSERT INTO oauth_session_budget_confirmations(root_row,event_id,audience_id)
-                    VALUES ($1,$2,$3) ON CONFLICT DO NOTHING").bind::<SqlUuid,_>(anchor.root_row)
-                    .bind::<Text,_>(operation.event_id.as_str()).bind::<Text,_>(operation.audience_id.as_str()).execute(conn).await?;
-                if inserted == 1 {
-                    diesel::sql_query("UPDATE oauth_session_budget_lineages SET activity_at=$2 WHERE root_row=$1")
-                        .bind::<SqlUuid,_>(anchor.root_row).bind::<Timestamptz,_>(now).execute(conn).await?;
-                    activity_at=now;
-                }
-            }
-            Ok(SessionBudgetCheck::Current { operation:operation.clone(), started_at:anchor.started_at,
-                activity_at,checked_at:now,expires_at:grant.expires_at })
-        }).await
+            Ok(SessionBudgetCheck::Current {
+                operation: operation.clone(),
+                started_at,
+                checked_at: now,
+                expires_at: live.expires_at,
+            })
+        })
+        .await
     }
 
     #[tracing::instrument(name = "db.oauth_session_grant.lookup_by_secret", skip_all, err)]

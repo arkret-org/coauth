@@ -68,8 +68,7 @@ Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Author
 | --- | --- | --- |
 | Coland → Coauth | `/_coauth/internal/session-grants/introspect` | 查询会话 grant 状态 |
 | Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | 终止认证侧会话 |
-| Coland → Coauth | `/_coauth/internal/session-budgets/check` | 查询本次 Realm 操作的原会话起点和最近确认活动 |
-| Coland → Coauth | `/_coauth/internal/session-budgets/confirm` | 幂等确认已提交的合格业务 |
+| Coland → Coauth | `/_coauth/internal/session-budgets/check` | 查询本次 Realm 操作的原会话起点 |
 | Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | 签发控制者账号状态证明 |
 | Coland → Coauth | `/_coauth/internal/device-pairing/stages` | 暂存设备配对请求 |
 | Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | 解析配对 token |

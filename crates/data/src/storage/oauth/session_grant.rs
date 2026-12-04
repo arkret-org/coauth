@@ -383,12 +383,9 @@ repository_impl! {
         /// Read the immutable start of the presented grant lineage.
         async fn original_session_start(&mut self, grant_row: Ulid) -> Result<Option<DateTime<Utc>>, Self::Error>;
 
-        /// Resolve the live credential in the original membership for a delayed confirmation.
-        async fn budget_successor(&mut self, grant: &SessionGrant) -> Result<Option<SessionGrant>, Self::Error>;
-
-        /// Read or advance the issuer's activity scalar after authenticated live-grant validation.
+        /// Read the original start bound to a live session grant.
         async fn session_budget(&mut self, clock: &dyn Clock, grant: &SessionGrant,
-            operation: &arkret_models_collaboration::session_grants::SessionBudgetOperation, confirm: bool,
+            operation: &arkret_models_collaboration::session_grants::SessionBudgetOperation,
         ) -> Result<arkret_models_collaboration::session_grants::SessionBudgetCheck, Self::Error>;
 
         /// Look up a session grant by id.

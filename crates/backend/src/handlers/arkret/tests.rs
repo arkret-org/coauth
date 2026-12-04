@@ -1160,7 +1160,7 @@ async fn session_grant_http_list_and_filter_work() {
 }
 
 #[tokio::test]
-async fn session_budget_tracks_only_first_confirmed_business_outcome() {
+async fn session_budget_returns_original_start_only_for_live_grant() {
     use arkret_models_collaboration::session_grants::SessionBudgetOperation;
     setup();
     let pool = coauth_storage_postgres::test_utils::setup_test_pool()
@@ -1177,41 +1177,25 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
             .bearer(INTERNAL_AUTHORITY_SHARED_SECRET)
             .json(body)
     };
+    state
+        .request(send(
+            "/_coauth/internal/session-budgets/confirm",
+            operation.clone(),
+        ))
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
     let check = state
         .request(send(SessionBudgetOperation::CHECK_PATH, operation.clone()))
         .await;
     check.assert_status(StatusCode::OK);
     let before: serde_json::Value = check.json();
     assert_eq!(before["status"], "current");
-    assert_eq!(before["activity_at"], before["started_at"]);
-    // Two simultaneous deliveries of the same committed operation share one receipt.
-    let confirm = || {
-        state.request(send(
-            SessionBudgetOperation::CONFIRM_PATH,
-            operation.clone(),
-        ))
-    };
-    let (received, concurrent) = tokio::join!(confirm(), confirm());
-    received.assert_status(StatusCode::OK);
-    concurrent.assert_status(StatusCode::OK);
-    let first: serde_json::Value = received.json();
-    let duplicate: serde_json::Value = concurrent.json();
-    assert_eq!(duplicate["activity_at"], first["activity_at"]);
-    assert_eq!(first["status"], "current");
-    assert_eq!(first["started_at"], before["started_at"]);
-    let retry = state
-        .request(send(
-            SessionBudgetOperation::CONFIRM_PATH,
-            operation.clone(),
-        ))
-        .await;
-    let replay: serde_json::Value = retry.json();
-    assert_eq!(replay["activity_at"], first["activity_at"]);
+    assert!(before.get("activity_at").is_none());
     {
         use arkret_models_collaboration::session_grants::SessionBudgetCheck;
-        let activity: chrono::DateTime<Utc> =
-            serde_json::from_value(first["activity_at"].clone()).unwrap();
-        let rolled_back = coauth_data::clock::MockClock::new(activity - Duration::seconds(1));
+        let started_at: chrono::DateTime<Utc> =
+            serde_json::from_value(before["started_at"].clone()).unwrap();
+        let rolled_back = coauth_data::clock::MockClock::new(started_at - Duration::seconds(1));
         struct FixedInstant(chrono::DateTime<Utc>);
         impl coauth_data::clock::Clock for FixedInstant {
             fn now(&self) -> chrono::DateTime<Utc> {
@@ -1224,17 +1208,17 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
         next.event_id =
             arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [41; 32]);
         let mut repo = state.repository().await.unwrap();
-        for confirm in [false, true] {
+        {
             assert!(matches!(
                 repo.oauth_session_grant()
-                    .session_budget(&rolled_back, &grant, &next, confirm,)
+                    .session_budget(&rolled_back, &grant, &next)
                     .await
                     .unwrap(),
                 SessionBudgetCheck::Unknown
             ));
             assert!(matches!(
                 repo.oauth_session_grant()
-                    .session_budget(&deadline, &grant, &next, confirm)
+                    .session_budget(&deadline, &grant, &next)
                     .await
                     .unwrap(),
                 SessionBudgetCheck::Inactive
@@ -1246,7 +1230,7 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
         .request(send(SessionBudgetOperation::CHECK_PATH, operation.clone()))
         .await;
     let after_rollback: serde_json::Value = after_rollback.json();
-    assert_eq!(after_rollback["activity_at"], first["activity_at"]);
+    assert_eq!(after_rollback["started_at"], before["started_at"]);
     let mut wrong = operation.clone();
     wrong["audience_id"] = "ak:did_core:web:other.example".into();
     state
@@ -1254,15 +1238,9 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
         .await
         .assert_status(StatusCode::FORBIDDEN);
     state
-        .request(Request::post(SessionBudgetOperation::CONFIRM_PATH).json(&operation))
+        .request(Request::post(SessionBudgetOperation::CHECK_PATH).json(&operation))
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
-    let mut unqualified = operation.clone();
-    unqualified["event_kind"] = "ak.read_cursor.advance".into();
-    state
-        .request(send(SessionBudgetOperation::CONFIRM_PATH, unqualified))
-        .await
-        .assert_status(StatusCode::BAD_REQUEST);
     state
         .request(send(
             "/_coauth/internal/auth-sessions/logout",
@@ -1279,7 +1257,7 @@ async fn session_budget_tracks_only_first_confirmed_business_outcome() {
         [43; 32],
     ));
     let terminal = state
-        .request(send(SessionBudgetOperation::CONFIRM_PATH, late))
+        .request(send(SessionBudgetOperation::CHECK_PATH, late))
         .await;
     terminal.assert_status(StatusCode::OK);
     assert_eq!(terminal.json::<serde_json::Value>()["status"], "inactive");
