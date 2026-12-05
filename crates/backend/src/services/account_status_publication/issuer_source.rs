@@ -174,7 +174,7 @@ struct RetainedAccountStatusIssuerSource {
 }
 
 impl PreparedAccountStatusIssuerSource {
-    pub(super) fn verification_method(&self) -> &DidUrl {
+    pub(crate) fn verification_method(&self) -> &DidUrl {
         &self.verification_method
     }
 

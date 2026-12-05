@@ -232,6 +232,11 @@ fn account_api_subrouters() -> (Router, Router) {
                 .post(arkret::refresh_session_grant),
         )
         .push(
+            Router::with_path("gate/account/recovery-policy-approvals")
+                .options(oidc_preflight_handler)
+                .post(arkret::issue_recovery_policy_approval),
+        )
+        .push(
             Router::with_path("gate/account/session-grants/revoke")
                 .options(oidc_preflight_handler)
                 .post(arkret::revoke_session_grant_endpoint),

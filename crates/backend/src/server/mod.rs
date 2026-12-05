@@ -473,6 +473,7 @@ mod tests {
             "/_arkret/gate/account/did-binding-challenges",
             "/_arkret/gate/account/erasure-requests",
             "/_arkret/gate/account/register",
+            "/_arkret/gate/account/recovery-policy-approvals",
             "/_arkret/gate/account/session-grants",
             "/_arkret/gate/account/session-grants/refresh",
             "/_arkret/gate/account/session-grants/revoke",
