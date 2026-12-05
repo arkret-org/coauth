@@ -1,6 +1,6 @@
 # coauth
 
-> **Normative protocol source**: [arkret-spec v1](../arkret-spec/spec/v1/)
+> **Normative protocol source**: [arkret v1](../arkret/spec/v1/)
 
 ## Pre-commit hook setup
 
@@ -72,7 +72,7 @@ of in-flight proofs and sessions issued under the prior value.
 ## Current protocol behavior
 
 The canonical wire behavior lives in the v1 spec artifacts and prose under
-[`../arkret-spec/spec/v1/`](../arkret-spec/spec/v1/).
+[`../arkret/spec/v1/`](../arkret/spec/v1/).
 
 - **3PID OOB invite has two wire modes.** Either `offline_token`
   (`token_commitment` + `token_salt_id` + `token_entropy_bits ≥ 128`,
@@ -87,7 +87,7 @@ The canonical wire behavior lives in the v1 spec artifacts and prose under
 ## Cross-project task tracking
 
 Per-project task lists are maintained outside this repository. Protocol
-work that affects wire shape is tracked in [`../arkret-spec/spec/v1/`](../arkret-spec/spec/v1/).
+work that affects wire shape is tracked in [`../arkret/spec/v1/`](../arkret/spec/v1/).
 
 ## Integration model
 

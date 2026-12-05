@@ -19,7 +19,7 @@ fn authority_fixture() -> (
 ) {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../arkret-spec/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
+        "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
     )))
     .unwrap();
     let kat = &fixture["single_submit_recovery_kat"];
@@ -41,7 +41,7 @@ fn authority_fixture() -> (
 fn fixture_principal_control_realm() -> arkret_wire::RealmId {
     let value: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../../arkret-spec/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
+        "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
     )))
     .unwrap();
     serde_json::from_value(value["single_submit_recovery_kat"]["receipt"]["recovery_unit"]["events"][0]["event"]["realm_id"].clone()).unwrap()

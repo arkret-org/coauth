@@ -480,7 +480,7 @@ mod tests {
     }
 
     fn spec_root() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../arkret-spec")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../arkret")
     }
 
     fn inventory_document(value: &str) -> DidDocument {

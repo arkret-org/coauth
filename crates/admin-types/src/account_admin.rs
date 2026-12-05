@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 /// Lifecycle bucket for a coauth account. Wire format is the canonical
 /// account-lifecycle `status` axis from
-/// `arkret-spec/spec/v1/zh/identity/account-lifecycle.md`:
+/// `arkret/spec/v1/zh/identity/account-lifecycle.md`:
 /// `active` / `soft_logged_out` / `locked` / `suspended` / `deactivated` /
 /// `erasure_pending`.
 ///

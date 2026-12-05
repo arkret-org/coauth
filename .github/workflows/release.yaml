@@ -128,11 +128,11 @@ jobs:
           path: arkret-org/floria
           ref: 74cdcef3be19397ff7b813779c3e1ec734ed487b
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout arkret-spec
+      - name: Checkout arkret
         uses: actions/checkout@v6
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-org/arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret-org/arkret
           ref: fa57d06e1aec58970e588d503621e65ba3445a32
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout bridges
@@ -276,11 +276,11 @@ jobs:
           path: arkret-org/floria
           ref: 74cdcef3be19397ff7b813779c3e1ec734ed487b
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout arkret-spec
+      - name: Checkout arkret
         uses: actions/checkout@v6
         with:
-          repository: ${{ github.repository_owner }}/arkret-spec
-          path: arkret-org/arkret-spec
+          repository: ${{ github.repository_owner }}/arkret
+          path: arkret-org/arkret
           ref: fa57d06e1aec58970e588d503621e65ba3445a32
           token: ${{ secrets.CI_REPO_TOKEN || github.token }}
       - name: Checkout bridges

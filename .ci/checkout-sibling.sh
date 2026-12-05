@@ -14,7 +14,11 @@ checkout_exact() {
   local repository="$1" destination="$2" revision="$3" url actual_root actual_remote
   [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected an immutable commit for $repository" >&2; return 1; }
   [[ ! -L "$destination" ]] || { echo "Dependency destination cannot be a symlink" >&2; return 1; }
-  url="${server}/${owner}/${repository}.git"
+  local remote_name="$repository"
+  if [[ "$repository" == arkret && "${GITEA_ACTIONS:-}" == true ]]; then
+    remote_name=arkret-spec
+  fi
+  url="${server}/${owner}/${remote_name}.git"
   if [ -e "$destination" ]; then
     actual_root="$(git -C "$destination" rev-parse --show-toplevel)" || return 1
     actual_root="$(cd "$actual_root" && pwd -P)" || return 1
@@ -45,7 +49,7 @@ revision_for() {
 const fs = require('node:fs');
 const [filename, name] = process.argv.slice(2);
 const sources = JSON.parse(fs.readFileSync(filename, 'utf8'));
-const aliases = {'arkret-rust-sdk': 'sdk', 'arkret-spec': 'spec'};
+const aliases = {'arkret-rust-sdk': 'sdk', 'arkret': 'spec'};
 const revision = sources[name] ?? sources[aliases[name]];
 if (typeof revision !== 'string' || !/^[0-9a-f]{40}$/.test(revision)) {
   throw new Error(`No immutable source registered for ${name}`);
@@ -60,7 +64,7 @@ checkout_exact "$repo" "$dest" "$revision"
 
 # Use this source manifest, not the historical helper embedded in Coland P.
 if [[ "$repo" == coland ]]; then
-  for sibling in arkret-rust-sdk floria arkret-spec garth bridges; do
+  for sibling in arkret-rust-sdk floria arkret garth bridges; do
     bash "$script_dir/checkout-sibling.sh" "$sibling" "$(dirname -- "$dest")/$sibling"
   done
 fi

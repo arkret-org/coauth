@@ -6,15 +6,15 @@ and the sign-off / security expectations for patches.
 
 ## Project values
 
-- **Spec-faithful.** coauth implements the relevant slice of arkret-spec
+- **Spec-faithful.** coauth implements the relevant slice of arkret
   exactly. Behaviour that drifts from the spec is a bug, even when the spec
   is awkward — fix the spec first.
 - **Conformance over convenience.** Every wire-level change is validated
-  against the OIDC conformance suite and against `arkret-spec`'s JSON
+  against the OIDC conformance suite and against `arkret`'s JSON
   schemas before it merges.
 - **No quiet failures.** Authentication errors must be explicit; never log
   a credential or proxy a request without trace context.
-- **Boring crypto.** Pin algorithms in `arkret-spec`; do not invent.
+- **Boring crypto.** Pin algorithms in `arkret`; do not invent.
 
 ## Local development
 

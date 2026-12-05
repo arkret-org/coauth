@@ -632,7 +632,7 @@ fn next_retry_delay(
         return None;
     }
 
-    // Not a spec curve: `arkret-spec` has no clause for out-of-band email/SMS
+    // Not a spec curve: `arkret` has no clause for out-of-band email/SMS
     // delivery. The recovery ladder carries one extra step because a recovery
     // mail's usefulness outlives a verification code's five-minute window.
     let ladder = if request.template_key == TEMPLATE_EMAIL_RECOVERY {

@@ -1,7 +1,7 @@
 # Arkret surface rules
 
 Constraints that apply across the `/_arkret/*` surfaces. The full
-operation catalogue lives in the matching `arkret-spec/spec/v1/`
+operation catalogue lives in the matching `arkret/spec/v1/`
 revision; this page records the rules `coauth` enforces locally.
 
 ## Third-party invites

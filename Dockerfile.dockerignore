@@ -19,7 +19,7 @@ artifacts/
 **/*.log
 
 # Repository-root evidence may contain private test custody. Formal Spec
-# artifacts under arkret-spec/spec/v1/artifacts remain source inputs.
+# artifacts under arkret/spec/v1/artifacts remain source inputs.
 coauth/artifacts/
 coland/artifacts/
 cotest/artifacts/

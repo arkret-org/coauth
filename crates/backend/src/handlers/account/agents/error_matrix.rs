@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use crate::AppError;
 
 // ─────────────────────────────────────────────────────────────────────────
-// R3 spec-sync (2026-05-27, arkret-spec b47ff6ec) — agent auth error matrix.
+// R3 spec-sync (2026-05-27, arkret b47ff6ec) — agent auth error matrix.
 //
 // AUTH-1: `ak.gate.account.command.pair_agent_key.v1` error matrix. Before invoking the
 // proof         validator, fail-closed DID match →
@@ -35,7 +35,7 @@ use crate::AppError;
 /// Wire-level rejection reasons for the `ak.gate.account.command.pair_agent_key.v1`
 /// operation and the agent branch of `ak.gate.account.command.issue_session_grant.v1`.
 /// Each variant renders to a canonical error code from
-/// `arkret-spec/v1/artifacts/error-code-registry.json` v2026-05-27.
+/// `arkret/v1/artifacts/error-code-registry.json` v2026-05-27.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentAuthRejection {
     /// `verification_method_principal_mismatch` — the proof's

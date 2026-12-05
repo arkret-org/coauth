@@ -1,7 +1,7 @@
 # Arkret 接口规则
 
 适用于全部 `/_arkret/*` 接口的约束。完整操作目录以对应的
-`arkret-spec/spec/v1/` 修订为准；本页记录 `coauth` 在本地强制执行的
+`arkret/spec/v1/` 修订为准；本页记录 `coauth` 在本地强制执行的
 规则。
 
 ## 第三方邀请

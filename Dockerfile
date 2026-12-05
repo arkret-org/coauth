@@ -62,7 +62,7 @@ COPY ./coland/ /coland
 COPY ./cotest/ /cotest
 COPY ./garth/ /garth
 COPY ./floria/ /floria
-COPY ./arkret-spec/ /arkret-spec
+COPY ./arkret/ /arkret
 COPY ./bridges/ /bridges
 
 # cargo-chef computes a recipe keyed by workspace manifests so frontend
@@ -81,7 +81,7 @@ COPY ./coland/ /coland
 COPY ./cotest/ /cotest
 COPY ./garth/ /garth
 COPY ./floria/ /floria
-COPY ./arkret-spec/ /arkret-spec
+COPY ./arkret/ /arkret
 COPY ./bridges/ /bridges
 
 RUN --network=default \
@@ -158,7 +158,7 @@ COPY ./coland/ /coland
 COPY ./cotest/ /cotest
 COPY ./garth/ /garth
 COPY ./floria/ /floria
-COPY ./arkret-spec/ /arkret-spec
+COPY ./arkret/ /arkret
 COPY ./bridges/ /bridges
 
 # cargo-chef keeps the dependency build layer keyed to Cargo manifests so
@@ -180,7 +180,7 @@ COPY ./coland/ /coland
 COPY ./cotest/ /cotest
 COPY ./garth/ /garth
 COPY ./floria/ /floria
-COPY ./arkret-spec/ /arkret-spec
+COPY ./arkret/ /arkret
 COPY ./bridges/ /bridges
 
 RUN --network=default \

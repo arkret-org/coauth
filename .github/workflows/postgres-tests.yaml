@@ -63,7 +63,7 @@ jobs:
           bash .ci/checkout-sibling.sh coland ../coland
           bash .ci/checkout-sibling.sh cotest ../cotest
           bash .ci/checkout-sibling.sh garth ../garth
-          bash .ci/checkout-sibling.sh arkret-spec ../arkret-spec
+          bash .ci/checkout-sibling.sh arkret ../arkret
           bash .ci/checkout-sibling.sh floria ../floria
 
       - name: Set up stable Rust

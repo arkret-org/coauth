@@ -1,7 +1,7 @@
 # Handle-claim ledger (issuer-internal)
 
 coauth is a **handle-claim issuer**, not a handle **directory**. This page
-records the R3.2 (arkret-spec @ `b56cab1`) scope decision for the
+records the R3.2 (arkret @ `b56cab1`) scope decision for the
 `ak.find.directory.read.list_handles_for_subject.v1` directory operation.
 
 ## Decision: coauth does NOT implement `ak.find.directory.read.list_handles_for_subject.v1`
@@ -64,5 +64,5 @@ Per the R3.2 issuer hardening:
 > claims surface already covers operator audit needs; add it only if a
 > concrete operator workflow requires it.
 
-[op]: https://github.com/arkret-org/arkret-spec
+[op]: https://github.com/arkret-org/arkret
 [src]: ../../../crates/backend/src/handlers/arkret/handle_claim.rs

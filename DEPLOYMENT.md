@@ -1,6 +1,6 @@
 # coauth — Deployment Guide
 
-> Normative protocol source: [arkret-spec v1](../arkret-spec/spec/v1/)
+> Normative protocol source: [arkret v1](../arkret/spec/v1/)
 
 ## Overview
 

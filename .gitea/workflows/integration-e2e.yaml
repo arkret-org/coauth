@@ -32,7 +32,7 @@ jobs:
         env:
           CI_REPO_TOKEN: ${{ secrets.CI_REPO_TOKEN || github.token }}
         run: |
-          for repository in arkret-rust-sdk arkret-spec coland cotest garth chime inkson floria; do
+          for repository in arkret-rust-sdk arkret coland cotest garth chime inkson floria; do
             bash .ci/checkout-sibling.sh "$repository" "../$repository"
           done
 

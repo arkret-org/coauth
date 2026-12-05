@@ -2,7 +2,7 @@
 //! productivity / policy profiles.
 //!
 //! Source of truth:
-//! `arkret-spec/spec/v1/artifacts/registry/capability-action-registry.json`.
+//! `arkret/spec/v1/artifacts/registry/capability-action-registry.json`.
 //! These actions intentionally use the exact registry action string; admin
 //! tooling MUST NOT grant umbrella strings such as `ak.pin.*`.
 

@@ -357,7 +357,7 @@ Sample output
 
 ## Realm classification — Principal Control vs Collaboration
 
-AKP-0007 (arkret-spec commit `44abbd6`) made the distinction between two
+AKP-0007 (arkret commit `44abbd6`) made the distinction between two
 realm classes explicit. Every admin route belongs to one of them:
 
 - **Principal Control Realm** — identity, device, handle, claim, DID

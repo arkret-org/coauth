@@ -197,15 +197,15 @@ third-party use:
 | 9 | `arkret_models_identity::agent_signer_evidence::AgentAuthorizedSigningKey` 及其 `from_event` | **已闭合** | `crates/models-identity/src/agent_signer_evidence.rs`：`AgentAuthorizedSigningKey` L235、`from_event(&Event) -> Result<Self>` L250、伴随 `AgentSigningPublicKey` L222。恢复自 `11fc225b` / `eccd53f1`。消费者：coauth `session_proof.rs:624`、`key_pair/tests.rs:574`；coland `evidence.rs:1129`、`pairing.rs:649`、`sync/signal.rs:676/695` |
 | 10 | `agent_operations::agent_key_pairing_request_binding_digest` | **已闭合** | `agent_operations.rs:386`（8 参数：operation_id / controller_principal_id / agent_id / pairing_request_id / approval_request_id / pairing_expires_at / audience / runtime_key_binding_digest），常量 `AGENT_KEY_PAIRING_REQUEST_BINDING_KIND` L28。coauth `key_pair.rs:284` |
 | 11 | `session_grant_bodies::session_grant_refresh_request_digest` | **已闭合** | `crates/models-collaboration/src/session_grant_bodies.rs:247`，6 参数 `(grant_jwt, predecessor_session_grant_id, principal_id, device_id, audience_id, holder_jkt)`，与 coauth `refresh.rs:89-96` 的调用逐参对齐。Agent 侧的 `agent_session_refresh_request_digest` 在同文件 L209 |
-| 12 | `SchemaId::CONTROLLER_ACCOUNT_GATE_ATTESTATION_V1` | **已闭合（常量 + DTO 都在）** | 常量 `crates/wire/src/generated/schema_ids.rs:868`；对应可调用 DTO `ControllerAccountGateAttestation`（`crates/models-identity/src/agent_signer_evidence.rs:112`），不是「已注册但不可调用」。Spec 侧登记见 `arkret-spec/spec/v1/artifacts/registry/contract-registry.json:3537`。coauth `controller_gate.rs:146` 已改用生成常量。见下方冲突第 2 条 |
+| 12 | `SchemaId::CONTROLLER_ACCOUNT_GATE_ATTESTATION_V1` | **已闭合（常量 + DTO 都在）** | 常量 `crates/wire/src/generated/schema_ids.rs:868`；对应可调用 DTO `ControllerAccountGateAttestation`（`crates/models-identity/src/agent_signer_evidence.rs:112`），不是「已注册但不可调用」。Spec 侧登记见 `arkret/spec/v1/artifacts/registry/contract-registry.json:3537`。coauth `controller_gate.rs:146` 已改用生成常量。见下方冲突第 2 条 |
 
 ### SDK / spec 冲突（4 条）复核
 
 | # | 原冲突 | 现状 | 证据 |
 | --- | --- | --- | --- |
-| C1 | `SessionGrantDeviceBinding` 声明成 `authorization_ref: CommittedEventRef`，而 gate receipt 不携带 RealmCommit 见证 | **已闭合，按 coauth 主张裁决** | `arkret-spec/spec/v1/artifacts/schemas/device-revocation-state.schema.json#/$defs/device_revocation_gate_decision_receipt` 只出 `target_device_authorize_event_id` + `target_device_generation_ref`，不出 RealmCommit 见证。SDK 已改回 `authorization_event_id: EventId`（`crates/models-identity/src/session_credential.rs:76`），并把「receipt 不带 RealmCommit 见证、所以这里不是 `CommittedEventRef`」写进 L60-68 的规范性 doc |
-| C2 | `ak.schema.controller_account_gate_attestation.v1` 未登记 | **已闭合** | Spec 已登记：`arkret-spec/spec/v1/artifacts/registry/contract-registry.json:3537-3541`（`schema_id` + `fragment: #/$defs/controller_account_gate_attestation`），同处 L3544 另登记 `ak.schema.controller_account_gate_attestation_issue_response_body.v1`。SDK 生成常量 `crates/wire/src/generated/schema_ids.rs:868` |
-| C3 | `RealmOrganizationControlScope::NotaryControl` 与 spec 的 `realm_authority` 不一致 | **已闭合** | SDK enum 现为 `OfficialBadge / RealmAdmin / RealmAuthority / ModerationPolicy / RetentionPolicy / DirectoryListing / PlaintextVisibleService`（`crates/models-collaboration/src/events_payloads/realm.rs:574-582`），`NotaryControl` 全库零命中；spec `arkret-spec/spec/v1/artifacts/schemas/event-payload.schema.json:7334` 为 `"realm_authority"`，两侧一致 |
+| C1 | `SessionGrantDeviceBinding` 声明成 `authorization_ref: CommittedEventRef`，而 gate receipt 不携带 RealmCommit 见证 | **已闭合，按 coauth 主张裁决** | `arkret/spec/v1/artifacts/schemas/device-revocation-state.schema.json#/$defs/device_revocation_gate_decision_receipt` 只出 `target_device_authorize_event_id` + `target_device_generation_ref`，不出 RealmCommit 见证。SDK 已改回 `authorization_event_id: EventId`（`crates/models-identity/src/session_credential.rs:76`），并把「receipt 不带 RealmCommit 见证、所以这里不是 `CommittedEventRef`」写进 L60-68 的规范性 doc |
+| C2 | `ak.schema.controller_account_gate_attestation.v1` 未登记 | **已闭合** | Spec 已登记：`arkret/spec/v1/artifacts/registry/contract-registry.json:3537-3541`（`schema_id` + `fragment: #/$defs/controller_account_gate_attestation`），同处 L3544 另登记 `ak.schema.controller_account_gate_attestation_issue_response_body.v1`。SDK 生成常量 `crates/wire/src/generated/schema_ids.rs:868` |
+| C3 | `RealmOrganizationControlScope::NotaryControl` 与 spec 的 `realm_authority` 不一致 | **已闭合** | SDK enum 现为 `OfficialBadge / RealmAdmin / RealmAuthority / ModerationPolicy / RetentionPolicy / DirectoryListing / PlaintextVisibleService`（`crates/models-collaboration/src/events_payloads/realm.rs:574-582`），`NotaryControl` 全库零命中；spec `arkret/spec/v1/artifacts/schemas/event-payload.schema.json:7334` 为 `"realm_authority"`，两侧一致 |
 | C4 | session-grant union 被收窄 | **已闭合** | issue union 按 decision 0086 收敛为正式三支 `Recovery` / `Human` / `Agent`；refresh union 为 `Human` / `Agent` 两支。Coauth 不再接纳或签发 PairwiseEndpoint 私有第四支。|
 
 ### 复核中新发现、原账本未记的项
@@ -235,7 +235,7 @@ third-party use:
    消费者：coland `crates/http/src/routing/identity/agents/{evidence.rs, pairing.rs, common.rs}`。
    旧实现可从 `git show e309b047^:crates/signatures/src/agent_evidence.rs`（1470 行、约 40 个
    pub 项）与 `git show e309b047^:crates/models-identity/src/agent_signer_evidence.rs` 取回参考。
-   `arkret-spec/spec/v1/zh/identity/key-management.md:182` 明确点名 SDK
+   `arkret/spec/v1/zh/identity/key-management.md:182` 明确点名 SDK
    `build_agent_signer_evidence` 为规范要求的构建入口，所以这条是真缺口而非下游自造。
    **建议由 coland 自己的能力账本承接。**
 4. **NC-TYPE-001 命名扫描（顺带）**：SDK 非生成代码里末词为 `Result` / `Item` 的类型有

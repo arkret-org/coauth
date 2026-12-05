@@ -46,7 +46,7 @@ jobs:
           bash .ci/checkout-sibling.sh coland ../coland
           bash .ci/checkout-sibling.sh cotest ../cotest
           bash .ci/checkout-sibling.sh garth ../garth
-          bash .ci/checkout-sibling.sh arkret-spec ../arkret-spec
+          bash .ci/checkout-sibling.sh arkret ../arkret
 
           # cargo fmt --all traverses local dependencies' complete workspaces.
           bash .ci/checkout-sibling.sh floria ../floria
@@ -88,7 +88,7 @@ jobs:
           bash .ci/checkout-sibling.sh coland ../coland
           bash .ci/checkout-sibling.sh cotest ../cotest
           bash .ci/checkout-sibling.sh garth ../garth
-          bash .ci/checkout-sibling.sh arkret-spec ../arkret-spec
+          bash .ci/checkout-sibling.sh arkret ../arkret
           bash .ci/checkout-sibling.sh floria ../floria
 
       - name: Verify Rust toolchain policy
@@ -167,7 +167,7 @@ jobs:
           bash .ci/checkout-sibling.sh coland ../coland
           bash .ci/checkout-sibling.sh cotest ../cotest
           bash .ci/checkout-sibling.sh garth ../garth
-          bash .ci/checkout-sibling.sh arkret-spec ../arkret-spec
+          bash .ci/checkout-sibling.sh arkret ../arkret
           bash .ci/checkout-sibling.sh floria ../floria
 
       - name: Set up stable Rust
@@ -209,7 +209,7 @@ jobs:
           bash .ci/checkout-sibling.sh coland ../coland
           bash .ci/checkout-sibling.sh cotest ../cotest
           bash .ci/checkout-sibling.sh garth ../garth
-          bash .ci/checkout-sibling.sh arkret-spec ../arkret-spec
+          bash .ci/checkout-sibling.sh arkret ../arkret
           bash .ci/checkout-sibling.sh floria ../floria
 
       - name: Set up stable Rust
@@ -281,7 +281,7 @@ jobs:
           bash .ci/checkout-sibling.sh coland ../coland
           bash .ci/checkout-sibling.sh cotest ../cotest
           bash .ci/checkout-sibling.sh garth ../garth
-          bash .ci/checkout-sibling.sh arkret-spec ../arkret-spec
+          bash .ci/checkout-sibling.sh arkret ../arkret
           bash .ci/checkout-sibling.sh floria ../floria
           bash .ci/checkout-sibling.sh inkson ../inkson
           bash .ci/checkout-sibling.sh chime ../chime
