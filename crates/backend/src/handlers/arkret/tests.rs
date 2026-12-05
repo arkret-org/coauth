@@ -289,7 +289,7 @@ fn debug_dpop_grant_outcome_carries_typed_local_account_id() {
             "ak:did_core:web:test-audience",
         ),
         audience_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:test-audience").unwrap(),
-        scopes: vec!["ak.self.account.read.describe.v1".to_owned()],
+        scopes: vec!["ak.self.account.read.viewer.v1".to_owned()],
         expires_at: "2026-08-29T12:00:00.000Z".to_owned(),
         principal_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:test-principal").unwrap(),
     };

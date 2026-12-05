@@ -2753,7 +2753,7 @@ mod tests {
     fn canonical_agent_key_scope_rejects_unlisted_account_surface() {
         let err = intersect_requested_scope_with_agent_key_scope(
             &canonical_agent_key_scope(),
-            &["ak.self.account.read.describe.v1".to_owned()],
+            &["ak.self.account.read.viewer.v1".to_owned()],
         )
         .expect_err("key scope must not mint an unlisted account-surface action");
 
