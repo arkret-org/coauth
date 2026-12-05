@@ -13,8 +13,11 @@ fn fixture() -> (
     RecoveryCompletionGrantRequestBody,
     arkret_wire::RecoveryCompletionAttestation,
 ) {
-    let value: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("CARGO_MANIFEST_DIR"),
-        "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"))).unwrap();
+    let value: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
+    )))
+    .unwrap();
     let kat = &value["single_submit_recovery_kat"];
     (
         serde_json::from_value(kat["completion_request"].clone()).unwrap(),
