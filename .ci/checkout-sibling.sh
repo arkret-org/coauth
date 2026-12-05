@@ -5,7 +5,6 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 server="${GITHUB_SERVER_URL:-https://github.com}"
 owner="${GITHUB_REPOSITORY_OWNER:-arkret-org}"
 token="${CI_REPO_TOKEN:-}"
-source_file="$script_dir/sibling-sources.json"
 repo="${1:?repo name is required}"
 dest="${2:?destination path is required}"
 [[ -n "$token" ]] || { echo "CI_REPO_TOKEN is required for private sibling sources" >&2; exit 1; }
@@ -33,36 +32,36 @@ checkout_exact() {
   mkdir -p -- "$(dirname -- "$destination")"
   git init --quiet "$destination"
   git -C "$destination" remote add origin "$url"
-  if [ -n "$token" ]; then
-    local auth
-    auth="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
-    git -c "http.${server}/.extraheader=AUTHORIZATION: basic ${auth}" -C "$destination" fetch --depth 1 origin "$revision"
-  else
-    git -C "$destination" fetch --depth 1 origin "$revision"
-  fi
+  git_with_auth -C "$destination" fetch --depth 1 origin "$revision"
   git -C "$destination" -c advice.detachedHead=false checkout --detach FETCH_HEAD
   [[ "$(git -C "$destination" rev-parse HEAD)" == "$revision" ]] || { echo "Fetched commit differs from the pinned revision" >&2; return 1; }
 }
 
-revision_for() {
-  node - "$source_file" "$1" <<'JS'
-const fs = require('node:fs');
-const [filename, name] = process.argv.slice(2);
-const sources = JSON.parse(fs.readFileSync(filename, 'utf8'));
-const aliases = {'arkret-rust-sdk': 'sdk', 'arkret': 'spec'};
-const revision = sources[name] ?? sources[aliases[name]];
-if (typeof revision !== 'string' || !/^[0-9a-f]{40}$/.test(revision)) {
-  throw new Error(`No immutable source registered for ${name}`);
-}
-process.stdout.write(revision);
-JS
+git_with_auth() {
+  if [[ -n "$token" ]]; then
+    local auth
+    auth="$(printf 'x-access-token:%s' "$token" | base64 | tr -d '\n')"
+    git -c "http.${server}/.extraheader=AUTHORIZATION: basic ${auth}" "$@"
+  else
+    git "$@"
+  fi
 }
 
-revision="$(revision_for "$repo")"
-[[ $# -lt 3 || "$3" == "$revision" ]] || { echo "Explicit source differs from the committed immutable manifest" >&2; exit 1; }
+revision_for() {
+  local repository="$1" branch="${SIBLING_REF:-main}" result
+  local remote="$repository"
+  if [[ "$repository" == arkret && "${GITEA_ACTIONS:-}" == true ]]; then
+    remote=arkret-spec
+  fi
+  git check-ref-format "refs/heads/$branch" >/dev/null || return
+  result="$(git_with_auth ls-remote --exit-code "${server}/${owner}/${remote}.git" "refs/heads/$branch")" || return
+  printf '%s' "${result%%$'\t'*}"
+}
+
+revision="${3:-$(revision_for "$repo")}"
 checkout_exact "$repo" "$dest" "$revision"
 
-# Use this source manifest, not the historical helper embedded in Coland P.
+# Complete the same Coland dependency layout for every branch run.
 if [[ "$repo" == coland ]]; then
   for sibling in arkret-rust-sdk floria arkret garth bridges; do
     bash "$script_dir/checkout-sibling.sh" "$sibling" "$(dirname -- "$dest")/$sibling"
