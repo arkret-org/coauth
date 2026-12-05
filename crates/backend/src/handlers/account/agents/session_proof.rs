@@ -2742,7 +2742,7 @@ mod tests {
     fn canonical_agent_key_scope_rejects_unlisted_admin_surface() {
         let err = intersect_requested_scope_with_agent_key_scope(
             &canonical_agent_key_scope(),
-            &["ak.self.agent.command.deactivate.v1".to_owned()],
+            &["ak.self.agent.deactivate".to_owned()],
         )
         .expect_err("key scope must not mint an unlisted control-plane action");
 

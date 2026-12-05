@@ -71,7 +71,7 @@ pub enum AgentAuthRejection {
     /// `accountability_grant_missing` — the controller's accountability
     /// relation for this Agent is absent, revoked, or expired.
     /// Used on `ak.gate.account.command.issue_session_grant.v1` (agent branch) and
-    /// `ak.self.agent.command.provision.v1` / `ak.self.agent.command.resume.v1` per
+    /// `ak.self.agent.command.provision.v1` / `ak.self.agent.resume` per
     /// `operations↔error mapping` §0.8. It is deliberately not a
     /// `ak.gate.account.command.pair_agent_key.v1` rejection: provisioning already
     /// established the durable accountability event before issuing a pairing
