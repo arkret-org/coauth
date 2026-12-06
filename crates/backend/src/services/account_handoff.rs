@@ -20,6 +20,24 @@ use http::StatusCode;
 use rand_core::RngCore;
 
 use crate::handlers::arkret::ArkretRouteError;
+
+/// Recovery authentication is a restricted candidate, never ordinary account access.
+pub(crate) fn recovery_candidate_status_allowed(
+    status: arkret_models_collaboration::objects::account_status::AccountStatus,
+    allow_reactivation: bool,
+    allow_restricted: bool,
+) -> bool {
+    use arkret_models_collaboration::objects::account_status::AccountStatus;
+    match status {
+        AccountStatus::Active => true,
+        AccountStatus::ErasurePending => false,
+        AccountStatus::Deactivated => allow_reactivation || allow_restricted,
+        AccountStatus::Locked | AccountStatus::Suspended | AccountStatus::SoftLoggedOut => {
+            allow_restricted
+        }
+    }
+}
+
 use crate::handlers::{make_clock, make_rng};
 
 const HANDOFF_TTL: Duration = Duration::minutes(10);
@@ -182,9 +200,11 @@ pub(crate) async fn finalize_handoff_creation(
         .await?
         .ok_or_else(indeterminate_handoff_replay)?;
     use arkret_models_collaboration::objects::account_status::AccountStatus;
-    if user.status != AccountStatus::Active
-        && !(user.status == AccountStatus::Deactivated && arkret_config.allow_recovery_reactivation)
-    {
+    if !recovery_candidate_status_allowed(
+        user.status,
+        arkret_config.allow_recovery_reactivation,
+        arkret_config.allow_restricted_recovery_candidates,
+    ) {
         let code = match user.status {
             AccountStatus::Deactivated => arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
             AccountStatus::Locked => arkret_wire::ErrorCode::ACCOUNT_LOCKED,

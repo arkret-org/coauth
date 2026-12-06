@@ -74,12 +74,6 @@ pub(crate) struct OidcHandoffExchangeSuccess {
     pub audience: String,
 }
 
-/// The opt-in applies only to this fresh AccountHandoff authentication path.
-/// It never makes the account active or permits ordinary session issuance.
-fn account_handoff_auth_status_allowed(status: AccountStatus, allow_reactivation: bool) -> bool {
-    status == AccountStatus::Active || (allow_reactivation && status == AccountStatus::Deactivated)
-}
-
 /// Typed failure of the OIDC exchange, carrying the registry error code the
 /// HTTP layer surfaces as the envelope `code`. Binding failures (state,
 /// nonce, redirect_uri, principal, device, audience) map to `proof_invalid`.
@@ -528,8 +522,11 @@ pub(crate) async fn authenticate_local_handoff_code(
         ));
     }
     let user = browser_session.user.clone();
-    if !account_handoff_auth_status_allowed(user.status, arkret_config.allow_recovery_reactivation)
-    {
+    if !crate::services::account_handoff::recovery_candidate_status_allowed(
+        user.status,
+        arkret_config.allow_recovery_reactivation,
+        arkret_config.allow_restricted_recovery_candidates,
+    ) {
         return Err(OidcExchangeError::new(
             if user.status == AccountStatus::Deactivated {
                 "account_deactivated"
@@ -867,9 +864,10 @@ async fn exchange_oidc_code(
                     ),
                 )
             })?;
-        if !account_handoff_auth_status_allowed(
+        if !crate::services::account_handoff::recovery_candidate_status_allowed(
             user.status,
             arkret_config.allow_recovery_reactivation,
+            arkret_config.allow_restricted_recovery_candidates,
         ) {
             let code = match user.status {
                 arkret_models_collaboration::objects::account_status::AccountStatus::Locked => {
@@ -1449,25 +1447,30 @@ mod tests {
 
     #[test]
     fn account_handoff_auth_allows_only_explicit_recovery_policy() {
-        for allow in [false, true] {
-            assert!(account_handoff_auth_status_allowed(
-                AccountStatus::Active,
-                allow
-            ));
-            assert_eq!(
-                account_handoff_auth_status_allowed(AccountStatus::Deactivated, allow),
-                allow
-            );
-            for status in [
-                AccountStatus::SoftLoggedOut,
-                AccountStatus::Locked,
-                AccountStatus::Suspended,
-                AccountStatus::ErasurePending,
-            ] {
-                assert!(!account_handoff_auth_status_allowed(status, allow));
+        use crate::services::account_handoff::recovery_candidate_status_allowed as allows;
+        for reactivation in [false, true] {
+            for restricted in [false, true] {
+                assert!(allows(AccountStatus::Active, reactivation, restricted));
+                assert!(!allows(
+                    AccountStatus::ErasurePending,
+                    reactivation,
+                    restricted
+                ));
+                assert_eq!(
+                    allows(AccountStatus::Deactivated, reactivation, restricted),
+                    reactivation || restricted
+                );
+                for status in [
+                    AccountStatus::Locked,
+                    AccountStatus::Suspended,
+                    AccountStatus::SoftLoggedOut,
+                ] {
+                    assert_eq!(allows(status, reactivation, restricted), restricted);
+                }
             }
         }
         assert!(!coauth_config::ArkretConfig::default().allow_recovery_reactivation);
+        assert!(!coauth_config::ArkretConfig::default().allow_restricted_recovery_candidates);
     }
 
     #[test]

@@ -1000,21 +1000,11 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
     // The original disclosure remains qualified private custody, while the
     // current accepted Event alone determines this key's renewed ceiling.
     let scope = current_payload.agent_key_scope;
-    if !arkret_models_collaboration::agent_scope::agent_key_scope_within_provision(
-        &key_state.requested_scope,
-        &scope,
-    ) {
-        return Err(AgentAuthRejection::AgentRequestedScopeCommitmentInvalid);
-    }
     let scope_json = serde_json::to_string(&scope).map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let key_actions = parse_agent_key_scope_actions(&scope_json)?
         .into_iter()
         .collect::<Vec<_>>();
-    validate_agent_runtime_session_scope_layers(
-        &key_state.requested_scope.actions,
-        &key_actions,
-        session_scope,
-    )?;
+    validate_agent_runtime_session_scope_layers(&key_actions, session_scope)?;
     Ok(scope_json)
 }
 
@@ -1032,26 +1022,13 @@ fn validate_registered_agent_scope_actions(
 }
 
 pub(super) fn validate_agent_runtime_key_scope_layers(
-    provision_scope: &[String],
     key_scope: &[String],
 ) -> Result<(), AgentAuthRejection> {
     use arkret_schema::agent_runtime_scope::AgentRuntimeScopeLayer;
 
-    validate_registered_agent_scope_actions(provision_scope, AgentRuntimeScopeLayer::Provision)?;
-    let provision_deficiency =
-        arkret_schema::agent_runtime_scope::assess_agent_runtime_provision_scope(provision_scope)
-            .map_err(|_| AgentAuthRejection::AgentProvisionScopeMigrationRequired)?;
-    if let Some(value) = provision_deficiency {
-        return Err(super::error_matrix::agent_runtime_scope_rejection(
-            value.layer,
-        ));
-    }
     validate_registered_agent_scope_actions(key_scope, AgentRuntimeScopeLayer::KeyAuthorization)?;
-    let deficiency = arkret_schema::agent_runtime_scope::assess_agent_runtime_key_scopes(
-        provision_scope,
-        key_scope,
-    )
-    .map_err(|_| AgentAuthRejection::AgentProvisionScopeMigrationRequired)?;
+    let deficiency = arkret_schema::agent_runtime_scope::assess_agent_runtime_key_scope(key_scope)
+        .map_err(|_| AgentAuthRejection::AgentKeyScopeReauthorizationRequired)?;
     deficiency.map_or(Ok(()), |value| {
         Err(super::error_matrix::agent_runtime_scope_rejection(
             value.layer,
@@ -1060,20 +1037,16 @@ pub(super) fn validate_agent_runtime_key_scope_layers(
 }
 
 fn validate_agent_runtime_session_scope_layers(
-    provision_scope: &[String],
     key_scope: &[String],
     session_scope: &[String],
 ) -> Result<(), AgentAuthRejection> {
     use arkret_schema::agent_runtime_scope::AgentRuntimeScopeLayer;
 
-    validate_agent_runtime_key_scope_layers(provision_scope, key_scope)?;
+    validate_agent_runtime_key_scope_layers(key_scope)?;
     validate_registered_agent_scope_actions(session_scope, AgentRuntimeScopeLayer::Session)?;
-    let deficiency = arkret_schema::agent_runtime_scope::assess_agent_runtime_scopes(
-        provision_scope,
-        key_scope,
-        session_scope,
-    )
-    .map_err(|_| AgentAuthRejection::AgentProvisionScopeMigrationRequired)?;
+    let deficiency =
+        arkret_schema::agent_runtime_scope::assess_agent_runtime_scopes(key_scope, session_scope)
+            .map_err(|_| AgentAuthRejection::AgentKeyScopeReauthorizationRequired)?;
     deficiency.map_or(Ok(()), |value| {
         Err(super::error_matrix::agent_runtime_scope_rejection(
             value.layer,

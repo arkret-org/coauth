@@ -156,43 +156,24 @@ fn authorize_event(value: Value) -> arkret_wire::Event {
 }
 
 #[test]
-fn pairing_scope_precheck_returns_key_reason_before_queueing() {
-    // The provision layer activates both interactive chat and E2EE, so the key
-    // layer must independently carry every mandatory operation of both.
-    let provision = [
-        "ak.self.committed_event.stream.subscribe.v1",
-        "ak.self.committed_event.read.scan.v1",
-        "ak.self.events.command.submit.v1",
-        "ak.self.keys.keypackages.upload.create.v1",
-    ]
-    .map(str::to_owned);
-    let key_without_e2ee = [
+fn pairing_scope_precheck_uses_the_new_key_capabilities() {
+    let chat = [
         "ak.self.committed_event.stream.subscribe.v1",
         "ak.self.committed_event.read.scan.v1",
         "ak.self.events.command.submit.v1",
     ]
     .map(str::to_owned);
-
-    let error = super::super::session_proof::validate_agent_runtime_key_scope_layers(
-        &provision,
-        &key_without_e2ee,
-    )
-    .expect_err("incomplete key ceiling must reject before queued authorization persistence");
+    super::super::session_proof::validate_agent_runtime_key_scope_layers(&chat).unwrap();
+    let incomplete = [chat[0].clone()];
     assert_eq!(
-        error,
+        super::super::session_proof::validate_agent_runtime_key_scope_layers(&incomplete)
+            .unwrap_err(),
         AgentAuthRejection::AgentKeyScopeReauthorizationRequired
     );
-
-    let provision_without_chat = ["ak.self.events.command.submit.v1".to_owned()];
-    let unknown_key = ["ak.self.events.read.future_unregistered.v1".to_owned()];
-    let error = super::super::session_proof::validate_agent_runtime_key_scope_layers(
-        &provision_without_chat,
-        &unknown_key,
-    )
-    .expect_err("provision deficiency must have priority over a lower-layer unknown action");
+    let unknown = ["ak.self.events.read.future_unregistered.v1".to_owned()];
     assert_eq!(
-        error,
-        AgentAuthRejection::AgentProvisionScopeMigrationRequired
+        super::super::session_proof::validate_agent_runtime_key_scope_layers(&unknown).unwrap_err(),
+        AgentAuthRejection::AgentKeyScopeReauthorizationRequired
     );
 }
 

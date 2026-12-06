@@ -80,8 +80,6 @@ pub enum AgentAuthRejection {
     /// `agent_requested_scope_commitment_invalid` — verifier-private scope
     /// evidence no longer matches the accepted-at Agent DID commitment.
     AgentRequestedScopeCommitmentInvalid,
-    /// Immutable provision ceiling omits a mandatory runtime operation.
-    AgentProvisionScopeMigrationRequired,
     /// Accepted Agent key authorization omits a mandatory runtime operation.
     AgentKeyScopeReauthorizationRequired,
     /// Requested/current session omits a mandatory runtime operation.
@@ -108,7 +106,6 @@ impl AgentAuthRejection {
             | Self::PairingRequestExpired
             | Self::AgentKeyAuthorizationExpired
             | Self::AgentRequestedScopeCommitmentInvalid
-            | Self::AgentProvisionScopeMigrationRequired
             | Self::AgentKeyScopeReauthorizationRequired
             | Self::AgentSessionScopeRefreshRequired
             | Self::AgentDeactivated
@@ -135,7 +132,6 @@ impl AgentAuthRejection {
             | Self::AgentKeyAuthorizationExpired
             | Self::ProofInvalid => http::StatusCode::UNAUTHORIZED,
             Self::AgentRequestedScopeCommitmentInvalid
-            | Self::AgentProvisionScopeMigrationRequired
             | Self::AgentKeyScopeReauthorizationRequired
             | Self::AgentSessionScopeRefreshRequired => http::StatusCode::PRECONDITION_FAILED,
             Self::AgentPaused
@@ -175,9 +171,7 @@ impl AgentAuthRejection {
             Self::AgentRequestedScopeCommitmentInvalid => {
                 Some("agent_requested_scope_commitment_invalid")
             }
-            Self::AgentProvisionScopeMigrationRequired => {
-                Some(arkret_wire::ReasonCode::AGENT_PROVISION_SCOPE_MIGRATION_REQUIRED)
-            }
+
             Self::AgentKeyScopeReauthorizationRequired => {
                 Some(arkret_wire::ReasonCode::AGENT_KEY_SCOPE_REAUTHORIZATION_REQUIRED)
             }
@@ -200,7 +194,7 @@ pub(super) fn agent_runtime_scope_rejection(
 ) -> AgentAuthRejection {
     match layer {
         arkret_schema::agent_runtime_scope::AgentRuntimeScopeLayer::Provision => {
-            AgentAuthRejection::AgentProvisionScopeMigrationRequired
+            AgentAuthRejection::AgentKeyScopeReauthorizationRequired
         }
         arkret_schema::agent_runtime_scope::AgentRuntimeScopeLayer::KeyAuthorization => {
             AgentAuthRejection::AgentKeyScopeReauthorizationRequired

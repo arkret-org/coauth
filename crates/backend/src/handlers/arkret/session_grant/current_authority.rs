@@ -82,7 +82,18 @@ pub(crate) async fn acquire_current_replay_authority(
             ArkretRouteError::Unauthorized("replay account is unavailable".into())
         })?;
     use arkret_models_collaboration::objects::account_status::AccountStatus;
-    let allowed = user.status == AccountStatus::Active;
+    let policy = depot.arkret_config()?;
+    let allowed = if grant.metadata.credential_class
+        == arkret_models_identity::SessionGrantCredentialClass::RecoverySession
+    {
+        crate::services::account_handoff::recovery_candidate_status_allowed(
+            user.status,
+            policy.allow_recovery_reactivation,
+            policy.allow_restricted_recovery_candidates,
+        )
+    } else {
+        user.status == AccountStatus::Active
+    };
     if !allowed {
         return Err(ArkretRouteError::coded(
             StatusCode::FORBIDDEN,

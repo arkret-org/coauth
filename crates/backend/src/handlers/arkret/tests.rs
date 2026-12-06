@@ -770,7 +770,8 @@ fn session_grant_introspection_statuses_are_minimal_and_standardized() {
             &grant,
             Some(&user),
             now,
-            Some("ak:did_core:web:coland.example.com")
+            Some("ak:did_core:web:coland.example.com"),
+            None,
         ),
         SessionGrantAdminIntrospectionStatus::Active
     );
@@ -779,28 +780,88 @@ fn session_grant_introspection_statuses_are_minimal_and_standardized() {
             &grant,
             Some(&user),
             now,
-            Some("ak:did_core:web:other.example.com")
+            Some("ak:did_core:web:other.example.com"),
+            None,
         ),
         SessionGrantAdminIntrospectionStatus::AudienceMismatch
     );
 
     user.locked_at = Some(now);
     assert_eq!(
-        introspection_status(&grant, Some(&user), now, None),
+        introspection_status(&grant, Some(&user), now, None, None),
         SessionGrantAdminIntrospectionStatus::Locked
     );
 
     user.locked_at = None;
     user.deactivated_at = Some(now);
     assert_eq!(
-        introspection_status(&grant, Some(&user), now, None),
+        introspection_status(&grant, Some(&user), now, None, None),
         SessionGrantAdminIntrospectionStatus::Suspended
     );
 
     grant.revoked_at = Some(now);
     grant.lifecycle_state = coauth_data::SessionGrantLifecycleState::Revoked;
     assert_eq!(
-        introspection_status(&grant, Some(&user), now, None),
+        introspection_status(&grant, Some(&user), now, None, None),
+        SessionGrantAdminIntrospectionStatus::Revoked
+    );
+}
+
+#[test]
+fn recovery_candidate_introspection_uses_policy_without_activating_ordinary_grants() {
+    use arkret_models_collaboration::objects::account_status::AccountStatus;
+    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let mut rng = ChaChaRng::seed_from_u64(140);
+    let mut user = User::samples(now, &mut rng).into_iter().next().unwrap();
+    user.locked_at = None;
+    user.deactivated_at = None;
+    let ordinary = metadata_record_fixture(
+        now,
+        &format!("ak:did_core:web:auth.example.com:users:{}", user.id),
+    );
+    let mut candidate = ordinary.clone();
+    candidate.metadata.credential_class = SessionGrantCredentialClass::RecoverySession;
+    candidate.metadata.holder_binding = SessionGrantHolderBinding::RecoveryCandidateDevice {
+        device_id: candidate.metadata.device_id.clone().unwrap(),
+    };
+    candidate.metadata.device_binding = None;
+    candidate.metadata.scopes = arkret_models_identity::RECOVERY_SESSION_GRANT_OPERATIONS
+        .map(str::to_owned)
+        .to_vec();
+    candidate.metadata.scopes.sort_unstable();
+    candidate.metadata.validate().unwrap();
+    let mut policy = ArkretConfig::default();
+    for status in [
+        AccountStatus::Locked,
+        AccountStatus::Suspended,
+        AccountStatus::SoftLoggedOut,
+        AccountStatus::Deactivated,
+    ] {
+        user.status = status;
+        policy.allow_restricted_recovery_candidates = false;
+        assert_ne!(
+            introspection_status(&candidate, Some(&user), now, None, Some(&policy)),
+            SessionGrantAdminIntrospectionStatus::Active
+        );
+        policy.allow_restricted_recovery_candidates = true;
+        assert_eq!(
+            introspection_status(&candidate, Some(&user), now, None, Some(&policy)),
+            SessionGrantAdminIntrospectionStatus::Active
+        );
+        assert_ne!(
+            introspection_status(&ordinary, Some(&user), now, None, Some(&policy)),
+            SessionGrantAdminIntrospectionStatus::Active
+        );
+    }
+    user.status = AccountStatus::ErasurePending;
+    assert_ne!(
+        introspection_status(&candidate, Some(&user), now, None, Some(&policy)),
+        SessionGrantAdminIntrospectionStatus::Active
+    );
+    user.status = AccountStatus::Locked;
+    candidate.lifecycle_state = coauth_data::SessionGrantLifecycleState::Revoked;
+    assert_eq!(
+        introspection_status(&candidate, Some(&user), now, None, Some(&policy)),
         SessionGrantAdminIntrospectionStatus::Revoked
     );
 }

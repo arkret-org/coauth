@@ -377,7 +377,6 @@ pub async fn post_agent_key_pair(
     // operation. Never resolve controller keys or verify this presentation a
     // second time at the issuer. The binding/current checks above remain.
     super::session_proof::validate_agent_runtime_key_scope_layers(
-        &authoritative_key_state.requested_scope.actions,
         &authorize_event.payload.agent_key_scope.actions,
     )
     .map_err(AgentAuthRejection::into_app_error)?;

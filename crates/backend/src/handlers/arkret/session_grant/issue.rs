@@ -422,6 +422,21 @@ async fn validate_issue_replay_caller(
     )
 }
 
+fn require_recovery_candidate_policy(
+    depot: &Depot,
+    status: arkret_models_collaboration::objects::account_status::AccountStatus,
+) -> Result<(), ArkretRouteError> {
+    let policy = depot.arkret_config()?;
+    if !crate::services::account_handoff::recovery_candidate_status_allowed(
+        status,
+        policy.allow_recovery_reactivation,
+        policy.allow_restricted_recovery_candidates,
+    ) {
+        return Err(ArkretRouteError::coded(StatusCode::FORBIDDEN, if status == arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending { arkret_wire::ErrorCode::ACCOUNT_ERASED } else { arkret_wire::ErrorCode::FAILED_PRECONDITION }, "current account lifecycle or local policy forbids a restricted recovery candidate"));
+    }
+    Ok(())
+}
+
 async fn validate_recovery_handoff_request_before_reservation(
     depot: &Depot,
     handoff_token: &str,
@@ -462,6 +477,7 @@ async fn validate_recovery_handoff_request_before_reservation(
         .lookup(handoff.local_account_id)
         .await?
         .ok_or(ArkretRouteError::NotFound)?;
+    require_recovery_candidate_policy(depot, user.status)?;
     repo.principal_did()
         .get_for_user_and_audience(&user, &handoff.audience_id)
         .await?
@@ -483,7 +499,7 @@ async fn validate_recovery_handoff_request_before_reservation(
     repo.browser_session()
         .lookup(browser_session_id)
         .await?
-        .filter(|session| session.user.id == user.id && session.active())
+        .filter(|session| session.user.id == user.id && session.finished_at.is_none())
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::UNAUTHORIZED,
@@ -902,6 +918,7 @@ async fn issue_recovery_session_grant(
         .lookup(handoff.local_account_id)
         .await?
         .ok_or(ArkretRouteError::NotFound)?;
+    require_recovery_candidate_policy(depot, user.status)?;
     let binding = repo
         .principal_did()
         .get_for_user_and_audience(&user, &handoff.audience_id)
@@ -925,7 +942,7 @@ async fn issue_recovery_session_grant(
         .browser_session()
         .lookup(browser_session_id)
         .await?
-        .filter(|session| session.user.id == user.id && session.active())
+        .filter(|session| session.user.id == user.id && session.finished_at.is_none())
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::UNAUTHORIZED,
@@ -987,6 +1004,12 @@ async fn issue_recovery_session_grant(
     let mut rng = crate::handlers::make_rng();
     let commit_now = arkret_canonical::normalize_timestamp_canonical(clock.now());
     let mut repo = depot.repo().await?;
+    let current_user = repo
+        .user()
+        .lookup_for_gate(handoff_local_account_id)
+        .await?
+        .ok_or(ArkretRouteError::NotFound)?;
+    require_recovery_candidate_policy(depot, current_user.status)?;
     let current_handoff = repo
         .account_handoff()
         .get_active_by_token(&handoff_token, commit_now)

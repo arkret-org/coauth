@@ -44,6 +44,7 @@ pub(crate) fn introspection_status(
     user: Option<&User>,
     now: DateTime<Utc>,
     audience_id: Option<&str>,
+    recovery_policy: Option<&coauth_config::ArkretConfig>,
 ) -> SessionGrantAdminIntrospectionStatus {
     if audience_id.is_some_and(|audience_id| audience_id != grant.audience_id.as_str()) {
         return SessionGrantAdminIntrospectionStatus::AudienceMismatch;
@@ -67,6 +68,18 @@ pub(crate) fn introspection_status(
     }
 
     if let Some(user) = user {
+        let recovery_candidate_allowed = recovery_policy.is_some_and(|policy| {
+            grant.metadata.credential_class == arkret_models_identity::SessionGrantCredentialClass::RecoverySession
+                && matches!(grant.metadata.holder_binding, arkret_models_identity::SessionGrantHolderBinding::RecoveryCandidateDevice { .. })
+                && crate::services::account_handoff::recovery_candidate_status_allowed(
+                    user.status, policy.allow_recovery_reactivation, policy.allow_restricted_recovery_candidates,
+                )
+                && (user.locked_at.is_none() || policy.allow_restricted_recovery_candidates)
+                && (user.deactivated_at.is_none() || policy.allow_recovery_reactivation || policy.allow_restricted_recovery_candidates)
+        });
+        if recovery_candidate_allowed {
+            return SessionGrantAdminIntrospectionStatus::Active;
+        }
         if user.locked_at.is_some() {
             return SessionGrantAdminIntrospectionStatus::Locked;
         }
@@ -296,6 +309,7 @@ pub(super) async fn inspect_input(
         user.as_ref(),
         clock.now(),
         requested_audience.as_ref().map(DidCoreId::as_str),
+        Some(&arkret_config),
     );
     if !binding_matches || user.is_none() {
         status = SessionGrantAdminIntrospectionStatus::Revoked;

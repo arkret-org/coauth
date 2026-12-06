@@ -269,6 +269,11 @@ pub struct ArkretConfig {
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_recovery_reactivation: bool,
 
+    /// Permit only restricted Recovery Session candidates for non-erased accounts.
+    /// This never lifts a lock/suspension or authorizes ordinary sessions.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub allow_restricted_recovery_candidates: bool,
+
     /// Fresh high-risk-action authentication ceiling, in seconds, for the
     /// self-service erasure entry point
     /// `ak.gate.account.command.request_erasure.v1`
@@ -311,6 +316,7 @@ impl Default for ArkretConfig {
             admin_org_id: None,
             audit_signature_fail_closed: false,
             allow_recovery_reactivation: false,
+            allow_restricted_recovery_candidates: false,
             erasure_request_max_auth_age: None,
         }
     }
