@@ -14,7 +14,7 @@ use diesel::sql_query;
 use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::deadpool::Object as PooledConnection;
 use horme::RunQueryDsl;
-use tracing::{error, info, info_span, warn};
+use tracing::{error, info, warn};
 
 fn map_import_action(
     config: coauth_config::upstream_oauth::ImportAction,
@@ -100,7 +100,7 @@ pub async fn config_sync(
     );
 
     {
-        let _span = info_span!("cli.config.sync.providers").entered();
+        tracing::debug!("Synchronizing upstream providers");
         let config_ids = upstream_oauth_config
             .providers
             .iter()
@@ -186,7 +186,7 @@ pub async fn config_sync(
             // Use the position in the config of the provider as position in the UI
             let ui_order = index.try_into().unwrap_or(i32::MAX);
 
-            let _span = info_span!("provider", %provider.id).entered();
+            tracing::debug!(provider.id = %provider.id, "Reconciling upstream provider");
             if existing_enabled_ids.contains(&provider.id) {
                 info!(provider.id = %provider.id, "Updating provider");
             } else if existing_disabled.contains_key(&provider.id) {
@@ -362,7 +362,7 @@ pub async fn config_sync(
     }
 
     {
-        let _span = info_span!("cli.config.sync.clients").entered();
+        tracing::debug!("Synchronizing OAuth clients");
         let config_ids = clients_config
             .iter()
             .map(|c| c.client_id)
@@ -395,7 +395,7 @@ pub async fn config_sync(
         }
 
         for client in clients_config {
-            let _span = info_span!("client", client.id = %client.client_id).entered();
+            tracing::debug!(client.id = %client.client_id, "Reconciling OAuth client");
             if existing_ids.contains(&client.client_id) {
                 info!(client.id = %client.client_id, "Updating client");
             } else {

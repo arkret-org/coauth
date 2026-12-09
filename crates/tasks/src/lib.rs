@@ -30,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 pub use crate::new_queue::QueueWorker;
+pub use crate::supervisor::QueueHealth;
 
 // ── Sub-modules ─────────────────────────────────────────────────────────
 mod account_status_publication;
@@ -39,6 +40,7 @@ mod new_queue;
 mod notifications;
 mod principal;
 mod sessions;
+mod supervisor;
 mod user;
 
 // ── Telemetry ───────────────────────────────────────────────────────────
@@ -367,6 +369,13 @@ pub async fn init(
         encrypter,
     );
 
+    build_worker(shared, cancellation_token.child_token()).await
+}
+
+async fn build_worker(
+    shared: State,
+    cancellation_token: CancellationToken,
+) -> Result<QueueWorker, QueueRunnerError> {
     let mut worker = QueueWorker::new(shared, cancellation_token).await?;
 
     register_all_handlers(&mut worker);
@@ -392,21 +401,36 @@ pub async fn init_and_run(
     encrypter: coauth_keyring::Encrypter,
     cancellation_token: CancellationToken,
     task_tracker: &TaskTracker,
-) -> Result<(), QueueRunnerError> {
-    let worker = init(
+) -> Result<QueueHealth, QueueRunnerError> {
+    let shared = State::new(
         repository_factory,
         database_url,
         clock,
-        notifications,
+        notifications.clone(),
         principal,
         url_builder,
-        site_config,
+        site_config.clone(),
         encrypter,
+    );
+    // Retain the startup check while supervising subsequent worker instances.
+    let first = build_worker(shared.clone(), cancellation_token.child_token()).await?;
+    let health = QueueHealth::default();
+    let mut first = Some(first);
+    task_tracker.spawn(supervisor::run(
         cancellation_token,
-    )
-    .await?;
+        health.clone(),
+        move |token, health| {
+            let first = first.take();
+            let shared = shared.clone();
+            async move {
+                let worker = match first {
+                    Some(worker) => worker,
+                    None => build_worker(shared, token).await?,
+                };
+                worker.run(&health).await
+            }
+        },
+    ));
 
-    task_tracker.spawn(worker.run());
-
-    Ok(())
+    Ok(health)
 }

@@ -13,7 +13,7 @@ use coauth_config::{AppConfig, ConfigurationSection};
 use coauth_data::{SystemClock, UrlBuilder};
 use coauth_storage_postgres::PgRepositoryFactory;
 use figment::Figment;
-use tracing::{info, info_span};
+use tracing::info;
 
 /// CLI options for the background task worker process.
 #[derive(Parser, Debug, Default)]
@@ -23,7 +23,7 @@ impl Options {
     /// Boot the task scheduler and block until shutdown is requested.
     pub async fn run(self, figment: &Figment) -> anyhow::Result<ExitCode> {
         let lifecycle = LifecycleManager::new()?;
-        let _guard = info_span!("cli.worker.init").entered();
+        info!("Initializing worker");
 
         let mut app_cfg = AppConfig::extract(figment).map_err(anyhow::Error::from_boxed)?;
         app_cfg

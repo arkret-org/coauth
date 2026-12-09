@@ -23,7 +23,7 @@ use coauth_data::{SystemClock, UrlBuilder};
 use coauth_storage_postgres::PgRepositoryFactory;
 use figment::Figment;
 use itertools::Itertools;
-use tracing::{info, info_span, warn};
+use tracing::{info, warn};
 
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Parser, Debug, Default)]
@@ -47,7 +47,7 @@ pub(super) struct Options {
 
 impl Options {
     pub async fn run(self, figment: &Figment) -> anyhow::Result<ExitCode> {
-        let span = info_span!("cli.run.init").entered();
+        info!("Initializing server");
         let mut config = AppConfig::extract(figment).map_err(anyhow::Error::from_boxed)?;
         config
             .arkret
@@ -420,8 +420,6 @@ impl Options {
                 info!("{announcement}");
             }
         }
-
-        span.exit();
 
         shutdown
             .task_tracker()

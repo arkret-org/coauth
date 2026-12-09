@@ -5,7 +5,7 @@ use opentelemetry::metrics::{Counter, Histogram};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
-use crate::State;
+use crate::{QueueHealth, State};
 
 mod job_types;
 mod leader;
@@ -130,14 +130,8 @@ impl QueueWorker {
     /// database failures from an individual tick as transient. Dropping the
     /// worker also drops its cancellation guard, which shuts down the entire
     /// service, so a single exhausted pool checkout must not end this future.
-    pub(crate) async fn run(mut self) {
-        if let Err(e) = self.setup_schedules().await {
-            tracing::error!(
-                error = &e as &dyn std::error::Error,
-                "Failed to initialize new queue"
-            );
-            return;
-        }
+    pub(crate) async fn run(mut self, health: &QueueHealth) -> Result<(), QueueRunnerError> {
+        self.setup_schedules().await?;
 
         let mut consecutive_failures = 0_u32;
         loop {
@@ -146,7 +140,10 @@ impl QueueWorker {
             }
 
             match self.run_loop().await {
-                Ok(()) => consecutive_failures = 0,
+                Ok(()) => {
+                    consecutive_failures = 0;
+                    health.record_tick();
+                }
                 Err(error) => {
                     consecutive_failures = consecutive_failures.saturating_add(1);
                     let retry_delay = runtime_retry_delay(consecutive_failures);
@@ -165,12 +162,7 @@ impl QueueWorker {
             }
         }
 
-        if let Err(error) = self.shutdown().await {
-            tracing::error!(
-                error = &error as &dyn std::error::Error,
-                "Failed to shut down new queue cleanly"
-            );
-        }
+        self.shutdown().await
     }
 
     /// Ensure all schedule names are present in the `queue_schedules` table.
