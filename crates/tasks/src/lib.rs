@@ -34,7 +34,6 @@ pub use crate::supervisor::QueueHealth;
 
 // ── Sub-modules ─────────────────────────────────────────────────────────
 mod account_status_publication;
-mod agent_key_pair_commit;
 mod cleanup;
 mod new_queue;
 mod notifications;
@@ -190,9 +189,6 @@ fn register_all_handlers(w: &mut QueueWorker) {
 
     // Account lifecycle publication
     w.register_handler::<queue::AccountStatusPublicationJob>();
-
-    // Agent key authorization fanout
-    w.register_handler::<queue::AgentKeyPairCommitJob>();
 
     // Notifications & messaging
     w.register_handler::<queue::ProcessNotificationDeliveriesJob>();

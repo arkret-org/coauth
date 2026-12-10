@@ -27,10 +27,8 @@ use coauth_config::{ArkretConfig, StationConfig};
 use coauth_data::{BoxRepositoryFactory, RepositoryAccess};
 use coauth_principal::{
     ConnectorAccountProfile, ConnectorAdmin, ConnectorProvider, ConnectorProvisionRequest,
-    PrincipalAccountStatusPublicationRequest, PrincipalAgentKeyPairCommitRequest,
-    PrincipalErasureReceiptRequest,
+    PrincipalAccountStatusPublicationRequest, PrincipalErasureReceiptRequest,
 };
-use url::Url;
 
 /// `ConnectorAdmin` backed by coauth's own Postgres (`users`).
 pub struct DbConnectorAdmin {
@@ -101,69 +99,6 @@ fn owning_station_peer_identity(
         .get()
         .ok_or_else(|| anyhow::anyhow!("owning Station identity is not verified"))?;
     Ok((identity.station_id, identity.did))
-}
-
-pub(crate) async fn commit_agent_key_pair_to_station(
-    http_client: &reqwest::Client,
-    arkret_config: &ArkretConfig,
-    keyring: &coauth_keyring::Keyring,
-    request: &PrincipalAgentKeyPairCommitRequest,
-) -> Result<arkret_models_collaboration::agent_operations::AgentKeyPairResponseBody, anyhow::Error>
-{
-    let server = arkret_config
-        .owning_station()
-        .ok_or_else(|| anyhow::anyhow!("owning Station is not explicitly configured"))?;
-    anyhow::ensure!(
-        server.name == request.station_name(),
-        "Agent key-pair destination is not the configured owning Station"
-    );
-    let client = crate::services::peer_protocol_client::PeerProtocolClient::new_for_owning_station(
-        arkret_config,
-        http_client,
-        keyring,
-    )?;
-    submit_agent_key_pair_to_target(&client, server, request).await
-}
-
-async fn submit_agent_key_pair_to_target(
-    client: &crate::services::peer_protocol_client::PeerProtocolClient<'_>,
-    target: &StationConfig,
-    request: &PrincipalAgentKeyPairCommitRequest,
-) -> Result<arkret_models_collaboration::agent_operations::AgentKeyPairResponseBody, anyhow::Error>
-{
-    let url = agent_key_pair_url(&target.endpoint);
-    let response = client
-        .post_agent_key_pair(request.body(), request.idempotency_key())
-        .await
-        .with_context(|| format!("send Agent key-pair commit to {}", target.name))?;
-    validate_agent_key_pair_response(request, &response)
-        .with_context(|| format!("validate Agent key-pair response from {}", target.name))?;
-    tracing::info!(
-        station = target.name,
-        endpoint = %url,
-        authorized_event_id = request.authorized_event_id(),
-        "committed Agent key pair at authoritative Station"
-    );
-    Ok(response)
-}
-
-fn agent_key_pair_url(endpoint: &Url) -> Url {
-    let mut url = endpoint.clone();
-    url.set_path("/_arkret/gate/account/agent-key-pair");
-    url.set_query(None);
-    url.set_fragment(None);
-    url
-}
-
-fn validate_agent_key_pair_response(
-    request: &PrincipalAgentKeyPairCommitRequest,
-    response: &arkret_models_collaboration::agent_operations::AgentKeyPairResponseBody,
-) -> Result<(), anyhow::Error> {
-    anyhow::ensure!(
-        response.authorize_event_ref.as_str() == request.authorized_event_id(),
-        "response authorize_event_ref mismatch"
-    );
-    Ok(())
 }
 
 #[async_trait]
@@ -425,26 +360,6 @@ impl ConnectorAdmin for DbConnectorAdmin {
         )
         .await?;
         Ok(Some(package))
-    }
-
-    async fn commit_agent_key_pair(
-        &self,
-        request: &PrincipalAgentKeyPairCommitRequest,
-    ) -> Result<
-        arkret_models_collaboration::agent_operations::AgentKeyPairResponseBody,
-        anyhow::Error,
-    > {
-        let signing = self
-            .peer_signing
-            .as_ref()
-            .context("Agent key-pair peer signing configuration is unavailable")?;
-        commit_agent_key_pair_to_station(
-            &self.http_client,
-            &self.arkret_config,
-            &signing.keyring,
-            request,
-        )
-        .await
     }
 
     async fn delete_user(&self, _handle: &str, erase: bool) -> Result<(), anyhow::Error> {

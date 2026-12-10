@@ -9,68 +9,6 @@ use std::sync::Arc;
 
 pub use self::registry::ConnectorRegistry;
 
-/// Process-only refusal from the configured authenticated Station operation.
-/// Carries registered status/code only; private response detail is never retained
-/// in an issuer retry job. This is not a new wire result or authorization proof.
-#[derive(Clone, Copy, Debug)]
-pub struct PrincipalAgentKeyPairRefusal {
-    status: u16,
-    code: arkret_wire::ErrorCode,
-    had_prior_ambiguous_result: bool,
-}
-
-impl PrincipalAgentKeyPairRefusal {
-    pub fn from_problem(
-        status: u16,
-        problem: &arkret_wire::Problem,
-        had_prior_ambiguous_result: bool,
-    ) -> Option<Self> {
-        if !(400..500).contains(&status) || matches!(status, 408 | 429) || problem.status != status
-        {
-            return None;
-        }
-        let code = problem.error_code()?;
-        if problem.problem_type != code.type_uri()
-            || (status != code.http_status()
-                && !code
-                    .descriptor()
-                    .http_status_by_context
-                    .iter()
-                    .any(|(_, registered)| *registered == status))
-        {
-            return None;
-        }
-        Some(Self {
-            status,
-            code,
-            had_prior_ambiguous_result,
-        })
-    }
-
-    pub fn had_prior_ambiguous_result(self) -> bool {
-        self.had_prior_ambiguous_result
-    }
-
-    pub fn status(self) -> u16 {
-        self.status
-    }
-    pub fn code(self) -> arkret_wire::ErrorCode {
-        self.code
-    }
-}
-
-impl std::fmt::Display for PrincipalAgentKeyPairRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "Station refused Agent pairing: {} {}",
-            self.status,
-            self.code.as_str()
-        )
-    }
-}
-impl std::error::Error for PrincipalAgentKeyPairRefusal {}
-
 #[derive(Debug)]
 pub struct ConnectorAccountProfile {
     pub displayname: Option<String>,
@@ -278,58 +216,6 @@ impl PrincipalAccountStatusPublicationRequest {
     }
 }
 
-/// Request to deliver a controller-approved Agent key authorization to the
-/// configured Station.
-#[derive(Debug, Clone)]
-pub struct PrincipalAgentKeyPairCommitRequest {
-    idempotency_key: String,
-    request_digest: String,
-    station_name: String,
-    body: arkret_models_collaboration::agent_operations::AgentKeyPairRequestBody,
-}
-
-impl PrincipalAgentKeyPairCommitRequest {
-    #[must_use]
-    pub fn new(
-        idempotency_key: String,
-        request_digest: String,
-        station_name: String,
-        body: arkret_models_collaboration::agent_operations::AgentKeyPairRequestBody,
-    ) -> Self {
-        Self {
-            idempotency_key,
-            request_digest,
-            station_name,
-            body,
-        }
-    }
-
-    #[must_use]
-    pub fn idempotency_key(&self) -> &str {
-        &self.idempotency_key
-    }
-
-    #[must_use]
-    pub fn request_digest(&self) -> &str {
-        &self.request_digest
-    }
-
-    #[must_use]
-    pub fn station_name(&self) -> &str {
-        &self.station_name
-    }
-
-    #[must_use]
-    pub fn body(&self) -> &arkret_models_collaboration::agent_operations::AgentKeyPairRequestBody {
-        &self.body
-    }
-
-    #[must_use]
-    pub fn authorized_event_id(&self) -> &str {
-        self.body.authorize_event.event.event_id.as_str()
-    }
-}
-
 /// Trait defining account and device synchronization hooks for a downstream
 /// Arkret principal system.
 ///
@@ -509,20 +395,6 @@ pub trait ConnectorAdmin: Send + Sync {
         ))
     }
 
-    /// Deliver a controller-approved Agent key authorization to the
-    /// downstream principal system.
-    async fn commit_agent_key_pair(
-        &self,
-        _request: &PrincipalAgentKeyPairCommitRequest,
-    ) -> Result<
-        arkret_models_collaboration::agent_operations::AgentKeyPairResponseBody,
-        anyhow::Error,
-    > {
-        Err(anyhow::anyhow!(
-            "Agent key-pair commit is not implemented by this principal connector"
-        ))
-    }
-
     /// Delete a user in the downstream principal system.
     ///
     /// # Parameters
@@ -674,16 +546,6 @@ where
         anyhow::Error,
     > {
         self.as_admin().erasure_receipt(request).await
-    }
-
-    async fn commit_agent_key_pair(
-        &self,
-        request: &PrincipalAgentKeyPairCommitRequest,
-    ) -> Result<
-        arkret_models_collaboration::agent_operations::AgentKeyPairResponseBody,
-        anyhow::Error,
-    > {
-        self.as_admin().commit_agent_key_pair(request).await
     }
 
     async fn delete_user(&self, handle: &str, erase: bool) -> Result<(), anyhow::Error> {

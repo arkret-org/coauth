@@ -182,63 +182,6 @@ impl InsertableJob for AccountStatusPublicationJob {
     const QUEUE_NAME: &'static str = "account-status-publication";
 }
 
-/// A durable job that delivers one controller-approved Agent key
-/// authorization to the configured Station.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct AgentKeyPairCommitJob {
-    idempotency_key: String,
-    authorized_event_id: String,
-    request_digest: String,
-    station_name: String,
-}
-
-impl AgentKeyPairCommitJob {
-    /// Create a durable retry of the canonical Agent key-pair operation.
-    #[must_use]
-    pub fn new(
-        idempotency_key: String,
-        authorized_event_id: String,
-        request_digest: String,
-        station_name: String,
-    ) -> Self {
-        Self {
-            idempotency_key,
-            authorized_event_id,
-            request_digest,
-            station_name,
-        }
-    }
-
-    /// Stable downstream idempotency key.
-    #[must_use]
-    pub fn idempotency_key(&self) -> &str {
-        &self.idempotency_key
-    }
-
-    /// Controller-signed authorization Event id.
-    #[must_use]
-    pub fn authorized_event_id(&self) -> &str {
-        &self.authorized_event_id
-    }
-
-    /// Canonical digest of the fan-out body.
-    #[must_use]
-    pub fn request_digest(&self) -> &str {
-        &self.request_digest
-    }
-
-    #[must_use]
-    /// Configured name of the authoritative Station selected during
-    /// the pre-commit Agent lookup.
-    pub fn station_name(&self) -> &str {
-        &self.station_name
-    }
-}
-
-impl InsertableJob for AgentKeyPairCommitJob {
-    const QUEUE_NAME: &'static str = "principal-agent-key-pair-commit";
-}
-
 /// A job to provision the user on the `Station`.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ProvisionUserJob {

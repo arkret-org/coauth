@@ -150,7 +150,7 @@ pub(super) fn build_account_api_router(router: Router) -> Router {
 
 fn account_api_subrouters() -> (Router, Router) {
     use crate::handlers::account::{
-        agents, approval, auth, avatar, bootstrap_admin_status, emails, invite_relay, journey,
+        approval, auth, avatar, bootstrap_admin_status, emails, invite_relay, journey,
         linked_accounts, notification_prefs, oauth_clients, password, recovery, register, sessions,
         site_config, upstream_oauth, users, viewer,
     };
@@ -249,16 +249,6 @@ fn account_api_subrouters() -> (Router, Router) {
             Router::with_path("gate/account/session-grants")
                 .options(oidc_preflight_handler)
                 .post(arkret::issue_session_grant_endpoint),
-        )
-        // AKP-0008 §4.5 runtime key pairing
-        // (`ak.gate.account.command.pair_agent_key.v1`): the agent runtime submits
-        // its locally-generated public key + proof-of-possession; coauth
-        // validates the PoP, writes a durable agent key authorization, and fans
-        // `ak.agent.key.authorize` out to coland.
-        .push(
-            Router::with_path("gate/account/agent-key-pair")
-                .options(oidc_preflight_handler)
-                .post(agents::post_agent_key_pair),
         )
         .push(
             Router::with_path("gate/account/recovery-session-grants/issue")

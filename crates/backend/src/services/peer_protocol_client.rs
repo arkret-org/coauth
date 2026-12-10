@@ -10,9 +10,7 @@ use arkret_canonical::canonical_json_bytes;
 use arkret_models_collaboration::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
-use arkret_models_collaboration::agent_operations::{
-    AgentKeyPairRequestBody, AgentKeyPairResponseBody, AgentView,
-};
+use arkret_models_collaboration::agent_operations::AgentView;
 use arkret_models_collaboration::governance::erasure::ErasureReceiptPackage;
 use arkret_models_collaboration::governance::invite_addressing::{
     InviteDeliveryRequestBody, InviteDeliveryResponseBody,
@@ -253,42 +251,6 @@ impl<'a> PeerProtocolClient<'a> {
             ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
         )
         .await
-    }
-
-    /// Delegate the exact durable Agent pairing command to its authoritative
-    /// owning Station using the ordinary RFC 9421 service contract.
-    pub async fn post_agent_key_pair(
-        &self,
-        request: &AgentKeyPairRequestBody,
-        idempotency_key: &str,
-    ) -> Result<AgentKeyPairResponseBody, anyhow::Error> {
-        let url = self.join_absolute("/_arkret/gate/account/agent-key-pair")?;
-        let response = self
-            .post_json_response(
-                "gate_account_pair_agent_key",
-                url,
-                ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_AGENT_KEY_V1,
-                request,
-                Some(idempotency_key),
-            )
-            .await?;
-        let ambiguous = response
-            .extensions()
-            .get::<outbound_http::OutboundAttemptHistory>()
-            .is_none_or(|history| history.had_prior_ambiguous_result);
-        parse_json_response(response).await.map_err(|error| {
-            if let PeerProtocolClientError::Status {
-                status,
-                problem: Some(problem),
-            } = &error
-                && let Some(refusal) = coauth_principal::PrincipalAgentKeyPairRefusal::from_problem(
-                    *status, problem, ambiguous,
-                )
-            {
-                return anyhow::Error::new(refusal);
-            }
-            anyhow::Error::new(error)
-        })
     }
 
     fn join_absolute(&self, path: &str) -> Result<Url, PeerProtocolClientError> {

@@ -307,18 +307,6 @@ struct AgentScopeRequestInput {
 /// `controller_status` reports whether the accountable controller is
 /// deactivated/suspended (resolved by the caller from the local user record or
 /// coland introspection) so a deactivated controller fails closed.
-pub(super) fn reject_additional_session_disclosure(
-    disclosure: Option<&arkret_models_collaboration::agent_scope::AgentRequestedScopeDisclosure>,
-) -> Result<(), AgentAuthRejection> {
-    if disclosure.is_some() {
-        // This issuance consumes a qualified delegated Station fact. A new
-        // verifier-bound presentation would need its own once-only controller
-        // challenge/verification flow; it is never silently ignored/reused.
-        return Err(AgentAuthRejection::AgentRequestedScopeCommitmentInvalid);
-    }
-    Ok(())
-}
-
 pub(crate) async fn authenticate_agent_issue_proof(
     repo: &mut coauth_data::BoxRepository,
     clock: &dyn coauth_data::Clock,
@@ -328,7 +316,6 @@ pub(crate) async fn authenticate_agent_issue_proof(
     authoritative_agent: &arkret_models_collaboration::agent_operations::AgentView,
     body: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
 ) -> Result<(coauth_data::agent_key::AgentKeyAuthorization, String), AgentAuthRejection> {
-    reject_additional_session_disclosure(body.requested_scope_disclosure.as_ref())?;
     let now = clock.now();
     let proof = &body.proof;
 
@@ -710,37 +697,36 @@ where
     }
     let public_key =
         serde_json::to_value(&payload.public_key).map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let candidates = repo
-        .agent_key_authorization()
-        .list_active_for_agent(agent_id)
-        .await
-        .map_err(|_| AgentAuthRejection::ProofInvalid)?
-        .into_iter()
-        .filter(|row| {
-            row.verification_method == method
-                && row.key_id == payload.key_id.as_str()
-                && row.public_key == public_key
-                && row.accountable_principal_id == payload.accountable_principal_id
-                && row.quarantined_at.is_none()
-        })
-        .collect::<Vec<_>>();
-    let awaiting_delivery = candidates.iter().any(|row| {
-        row.coland_fanout_state
-            != coauth_data::accountability::AccountabilityGrantFanoutState::Delivered
-    });
-    let mut delivered = candidates.into_iter().filter(|row| {
-        row.coland_fanout_state
-            == coauth_data::accountability::AccountabilityGrantFanoutState::Delivered
-    });
-    let row = delivered.next().ok_or(if awaiting_delivery {
-        AgentAuthRejection::PolicyUnavailable
-    } else {
-        AgentAuthRejection::ProofInvalid
-    })?;
-    if delivered.next().is_some() {
-        return Err(AgentAuthRejection::ProofInvalid);
-    }
-    Ok(row)
+    let scope_json = serde_json::to_string(&payload.agent_key_scope)
+        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
+    Ok(coauth_data::agent_key::AgentKeyAuthorization {
+        id: coauth_data::Ulid::nil(),
+        authorized_event_id: event.event_id.to_string(),
+        agent_id: payload.agent_id.to_string(),
+        key_id: payload.key_id.to_string(),
+        verification_method: payload.verification_method.to_string(),
+        public_key,
+        accountable_principal_id: payload.accountable_principal_id.clone(),
+        agent_key_scope: scope_json,
+        audience: payload.audience.clone(),
+        issued_at: payload.issued_at,
+        expires_at: payload.expires_at,
+        pairing_request_id: String::new(),
+        request_canonical_digest: String::new(),
+        revoked_at: None,
+        revoked_reason: None,
+        quarantined_at: None,
+        quarantine_reason: None,
+        raw_payload_digest: String::new(),
+        coland_fanout_state: coauth_data::accountability::AccountabilityGrantFanoutState::Delivered,
+        coland_fanout_idempotency_key: String::new(),
+        coland_fanout_payload: serde_json::Value::Null,
+        coland_fanout_attempt: 0,
+        coland_fanout_next_retry_at: None,
+        coland_fanout_dead_letter_reason: None,
+        created_at: payload.issued_at,
+        updated_at: payload.issued_at,
+    })
 }
 
 fn validate_current_agent_key_binding(
@@ -846,8 +832,8 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
     authorization: &coauth_data::agent_key::AgentKeyAuthorization,
     view: &arkret_models_collaboration::agent_operations::AgentView,
     session_scope: &[String],
-    encrypter: &coauth_keyring::Encrypter,
-    arkret_config: &ArkretConfig,
+    _encrypter: &coauth_keyring::Encrypter,
+    _arkret_config: &ArkretConfig,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<String, AgentAuthRejection> {
     let key_state = view
@@ -867,64 +853,25 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
             current_event,
         )
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-
-    // The original verifier presentation stays inside the authenticated
-    // delegate's intent. AEAD retains the exact request and its actual Station
-    // result; it never becomes a new issuer-verifier presentation.
-    let custody = coauth_data::agent_key::AgentKeyPairCustody::open(
-        &authorization.coland_fanout_payload,
-        encrypter,
-    )
-    .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    let station = arkret_config
-        .owning_station()
-        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
-    custody
-        .validate_for(
-            authorization,
-            &crate::services::station_trust::owning_station_id_for(arkret_config),
-            &station.name,
-        )
-        .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    if custody.station_outcome.as_ref().is_none_or(|outcome|
-        outcome.activation_state != arkret_models_collaboration::agent_operations::AgentKeyPairActivationState::Active) {
-        return Err(AgentAuthRejection::ProofInvalid);
-    }
-    // This whole KeyState is fetched over the configured authenticated Station
-    // operation. Its current signer evidence carries that Station's current
-    // authority_commit_id; KeyState exposes no independent current Commit id.
-    // Coauth binds the original intent/PCR/controller and exact delivered
-    // evidence, rather than claiming to re-verify a Commit or making resolved_at
-    // into acceptance qualification. A later current cut need not equal the
-    // original pairing Commit.
-    key_state
-        .validate_signer_evidence_delivery()
-        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let evidence = &key_state
         .current_signer_evidence
         .as_ref()
         .ok_or(AgentAuthRejection::ProofInvalid)?
         .authenticated_signer_evidence;
-    let paired_request = &custody.request;
-    let controller_account_id = paired_request
-        .authorize_event
-        .event
+    let controller_account_id = current_event
         .executed_by
         .as_ref()
         .and_then(arkret_wire::ActorId::as_account_id)
-        .ok_or(AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
+        .ok_or(AgentAuthRejection::ProofInvalid)?;
     if view.agent.agent_id.as_str() != authorization.agent_id
         || key_state.agent_id.as_str() != authorization.agent_id
         || &key_state.controller_account_id != controller_account_id
-        || paired_request.authorize_event.event.realm_id != key_state.principal_control_realm_id
-        || paired_request
-            .authorize_event
-            .event
-            .authorization_ref
-            .as_deref()
+        || current_event.realm_id != key_state.principal_control_realm_id
+        || current_event.authorization_ref.as_deref()
             != Some(key_state.controller_authorization_ref.as_str())
         || controller_account_id.principal_id.as_str()
             != authorization.accountable_principal_id.as_str()
+        || current_event.event_id.as_str() != authorization.authorized_event_id
         || !key_state.active_authorizations.iter().any(|active| {
             active.authorized_event_ref == current_event.event_id
                 && active.verification_method.as_str() == authorization.verification_method
@@ -933,44 +880,11 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
         return Err(AgentAuthRejection::ProofInvalid);
     }
 
-    let disclosure = &paired_request.requested_scope_disclosure;
-    disclosure
-        .validate()
-        .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
     let authorized_key =
         arkret_models_identity::agent_signer_evidence::AgentAuthorizedSigningKey::from_event(
             current_event,
         )
-        .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    if authorized_key.agent_id.as_str() != authorization.agent_id
-        || authorized_key.verification_method.as_str() != authorization.verification_method
-        || paired_request.authorize_event.event.event_id.as_str()
-            != authorization.authorized_event_id
-        || disclosure.agent_id.as_str() != authorization.agent_id
-        || disclosure.controller_principal_id.as_str()
-            != authorization.accountable_principal_id.as_str()
-        || disclosure.requested_scope != key_state.requested_scope
-    {
-        return Err(AgentAuthRejection::AgentRequestedScopeCommitmentInvalid);
-    }
-
-    let retained_scope_digest =
-        arkret_models_collaboration::agent_scope::agent_requested_scope_digest(
-            &disclosure.agent_id,
-            &disclosure.controller_principal_id,
-            &disclosure.requested_scope,
-        )
-        .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    let current_scope_digest =
-        arkret_models_collaboration::agent_scope::agent_requested_scope_digest(
-            &key_state.agent_id,
-            &key_state.controller_account_id.principal_id,
-            &key_state.requested_scope,
-        )
-        .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    if retained_scope_digest != current_scope_digest {
-        return Err(AgentAuthRejection::AgentRequestedScopeCommitmentInvalid);
-    }
+        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let jwk = evidence.public_key_jwk.as_map();
     if evidence.signer_kind != arkret_models_identity::authenticated_signer_resolution_evidence::AuthenticatedSignerKind::Agent
         || evidence.subject_id.as_str() != authorization.agent_id
@@ -982,23 +896,9 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
         || key_state.authorized_event_ref.as_ref() != Some(&current_event.event_id)
         || key_state.authorized_verification_method.as_ref().is_none_or(|r| r.as_str() != authorization.verification_method)
         || key_state.authorized_public_key_digest.as_ref() != Some(&authorized_key.public_key_digest)
-    { return Err(AgentAuthRejection::ProofInvalid); }
-    let scope_bytes = encrypter
-        .decrypt_string(&authorization.agent_key_scope)
-        .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    let scope: arkret_models_collaboration::events_payloads::agent::AgentKeyScope =
-        serde_json::from_slice(&scope_bytes)
-            .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    let payload =
-        arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(
-            &paired_request.authorize_event.event,
-        )
-        .map_err(|_| AgentAuthRejection::AgentRequestedScopeCommitmentInvalid)?;
-    if scope != payload.agent_key_scope {
+    {
         return Err(AgentAuthRejection::ProofInvalid);
     }
-    // The original disclosure remains qualified private custody, while the
-    // current accepted Event alone determines this key's renewed ceiling.
     let scope = current_payload.agent_key_scope;
     let scope_json = serde_json::to_string(&scope).map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let key_actions = parse_agent_key_scope_actions(&scope_json)?
@@ -1830,7 +1730,10 @@ fn merge_policy_projection(projection: &Value, policy: &mut AgentSessionRealmPol
             read_string_set(constraints, &["allowed_endpoints"]),
         );
     }
-    if let Some(refs) = read_string_set(projection, &["policy_refs", "policy_versions"]) {
+    if let Some(refs) = read_string_set(
+        projection,
+        &["policy_refs", "policy_revisions", "policy_tags"],
+    ) {
         policy.policy_refs.extend(refs);
         found = true;
     }
@@ -1984,49 +1887,6 @@ pub async fn enforce_authoritative_agent_lifecycle(
             Err(AgentAuthRejection::AgentDeactivated)
         }
     }
-}
-
-pub async fn enforce_authoritative_pairing_handle(
-    http_client: &reqwest::Client,
-    arkret_config: &ArkretConfig,
-    keyring: &coauth_keyring::Keyring,
-    agent_id: &str,
-    pairing_request_id: &str,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<
-    (
-        arkret_models_collaboration::agent_operations::AgentView,
-        coauth_config::StationConfig,
-    ),
-    AgentAuthRejection,
-> {
-    let (view, server) =
-        fetch_authoritative_agent_view(http_client, arkret_config, keyring, agent_id).await?;
-    // Only the terminal lifecycle intent forbids pairing. Both active and
-    // paused agents may complete a (bootstrap or replacement) pairing handle
-    // (key-management.md §3.6.1); handle open/expiry is enforced below via the
-    // authoritative key_state rather than the lifecycle axis.
-    match view.agent.lifecycle {
-        arkret_models_collaboration::agent_operations::AgentLifecycleState::Active
-        | arkret_models_collaboration::agent_operations::AgentLifecycleState::Paused => {}
-        arkret_models_collaboration::agent_operations::AgentLifecycleState::Deactivated => {
-            return Err(AgentAuthRejection::AgentDeactivated);
-        }
-    }
-    let key_state = view
-        .key_state
-        .as_ref()
-        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
-    if key_state.pairing_request_id.as_deref() != Some(pairing_request_id) {
-        return Err(AgentAuthRejection::PairingRequestExpired);
-    }
-    let expires_at = key_state
-        .pairing_expires_at
-        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
-    if expires_at <= now {
-        return Err(AgentAuthRejection::PairingRequestExpired);
-    }
-    Ok((view, server))
 }
 
 #[cfg(test)]
@@ -2195,7 +2055,7 @@ mod tests {
                     "lifecycle": status,
                     "readiness": {
                         "state": "not_ready",
-                        "blockers": ["runtime_key_missing", "pairing_open"]
+                        "blockers": ["runtime_key_missing"]
                     },
                     "presence": {
                         "state": "unknown",
@@ -2215,9 +2075,8 @@ mod tests {
                         "actions": ["ak.message.create"],
                         "resources": []
                     },
-                    "pairing_request_id": pairing_request_id,
-                    "pairing_expires_at": "2099-01-01T00:00:00.000Z",
-                    "active_authorizations": []
+                    "active_authorizations": [],
+                    "control_commit_id": arkret_identifiers::RealmCommitId::from_digest([42; 32])
                 }
             })))
             .mount(&server)
@@ -2252,29 +2111,6 @@ mod tests {
         )
         .await
         .expect("active agent accepts");
-        enforce_authoritative_pairing_handle(
-            &client,
-            &active,
-            &keyring,
-            "ak:did_core:web:agent.example",
-            "pair-current",
-            chrono::Utc::now(),
-        )
-        .await
-        .expect("current pairing handle accepts");
-        assert_eq!(
-            enforce_authoritative_pairing_handle(
-                &client,
-                &active,
-                &keyring,
-                "ak:did_core:web:agent.example",
-                "pair-old",
-                chrono::Utc::now(),
-            )
-            .await
-            .expect_err("old pairing handle rejects"),
-            AgentAuthRejection::PairingRequestExpired
-        );
 
         let (_paused_server, paused) = lifecycle_config("paused", "pair-paused").await;
         assert_eq!(
@@ -2570,7 +2406,7 @@ mod tests {
         authorization.expires_at = Some(now);
         authorization.revoked_at = Some(now);
         authorization.revoked_reason =
-            Some(arkret_wire::ReasonCode::SUPERSEDED_BY_REPAIRING.to_owned());
+            Some(arkret_wire::ReasonCode::SUPERSEDED.to_owned());
 
         let err = validate_agent_key_authorization_binding(
             &authorization,
@@ -3111,7 +2947,6 @@ mod tests {
                 .unwrap(),
             requested_scope: vec!["ak.message.create".to_owned()],
             approval_evidence_refs: None,
-            requested_scope_disclosure: None,
             agent_key_authorization_ref: arkret_identifiers::EventId::new(
                 "ak:event:AQoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK",
             )

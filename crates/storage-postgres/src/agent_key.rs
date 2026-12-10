@@ -106,80 +106,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn definitive_pairing_refusal_rolls_back_event_reservation_and_retry_obligation() {
-        use coauth_data::queue::{AgentKeyPairCommitJob, QueueJobRepositoryExt as _};
-        let pool = crate::test_utils::setup_test_pool()
-            .await
-            .expect("real DATABASE_URL is required for the refusal rollback regression");
-        let factory = PgRepositoryFactory::new(pool.clone());
-        let mut repo = factory.create().await.unwrap();
-        let clock = MockClock::default();
-        let mut rng = ChaChaRng::seed_from_u64(0xa94e);
-        let label = unique_label("pair-refusal");
-        let mut parameters = authorization(
-            &label,
-            "AQ4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4ODg4O",
-            &clock,
-        );
-        let event = parameters.authorized_event_id.clone();
-        parameters.coland_fanout_payload =
-            serde_json::Value::String("unqualified-ciphertext".to_owned());
-        repo.agent_key_authorization()
-            .add(&mut rng, &clock, parameters.clone())
-            .await
-            .unwrap();
-        repo.queue_job()
-            .schedule_job(
-                &mut rng,
-                &clock,
-                AgentKeyPairCommitJob::new(
-                    event.clone(),
-                    event.clone(),
-                    parameters.raw_payload_digest.clone(),
-                    "owning".to_owned(),
-                ),
-            )
-            .await
-            .unwrap();
-        // The original first-pair handler takes this cancellation path only
-        // after a structured definitive owning-Station refusal.
-        repo.cancel().await.unwrap();
-        let mut repo = factory.create().await.unwrap();
-        assert!(
-            repo.agent_key_authorization()
-                .lookup_by_event_id(&event)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        repo.cancel().await.unwrap();
-        let mut connection = pool.get().await.unwrap();
-        let queued: i64 = crate::schema::queue_jobs::table
-            .filter(crate::schema::queue_jobs::queue_name.eq("principal-agent-key-pair-commit"))
-            .count()
-            .get_result(&mut *connection)
-            .await
-            .unwrap();
-        assert_eq!(
-            queued, 0,
-            "refused intent must not leave a retry obligation"
-        );
-        drop(connection);
-        let mut corrected = parameters;
-        corrected.raw_payload_digest = format!("sha256:{}", "d".repeat(64));
-        corrected.coland_fanout_payload =
-            serde_json::Value::String("corrected-ciphertext".to_owned());
-        let mut repo = factory.create().await.unwrap();
-        let row = repo
-            .agent_key_authorization()
-            .add(&mut rng, &clock, corrected.clone())
-            .await
-            .expect("corrected proof bytes must not collide with a refused local reservation");
-        assert_eq!(row.raw_payload_digest, corrected.raw_payload_digest);
-        repo.cancel().await.unwrap();
-    }
-
-    #[tokio::test]
     async fn encrypted_pairing_custody_keeps_active_outcome_when_a_late_pending_response_arrives() {
         use arkret_models_collaboration::agent_operations::AgentKeyPairActivationState;
         let pool = crate::test_utils::setup_test_pool()
@@ -361,7 +287,7 @@ mod tests {
                 &clock,
                 replacement_event,
                 &[first_event.to_owned()],
-                arkret_wire::ReasonCode::SUPERSEDED_BY_REPAIRING,
+                arkret_wire::ReasonCode::SUPERSEDED,
             )
             .await
             .unwrap();
