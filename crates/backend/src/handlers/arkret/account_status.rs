@@ -194,11 +194,6 @@ fn verify_account_status_request(
         crate::handlers::make_clock().now().timestamp(),
     )
     .map_err(|_| not_found())?;
-    if required_header(req, "arkret-operation")?
-        != arkret_wire::ServiceOperationId::PeerAccountStatusReadResolveV1.as_str()
-    {
-        return Err(not_found());
-    }
     Ok(())
 }
 
@@ -243,7 +238,7 @@ mod tests {
                 authority: authority.to_owned(),
                 path: path.clone(),
                 headers: [
-                    ("arkret-operation", operation.as_str()),
+
                     ("source-service-id", "ak:did_core:web:station.example"),
                     ("destination-service-id", "ak:did_core:web:station.example"),
                     ("source-trust-domain", "ak:trust_domain:station.example"),

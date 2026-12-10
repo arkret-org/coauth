@@ -21,7 +21,7 @@ pub(crate) mod routers;
 mod app_state_tests;
 
 pub(crate) use middleware::{
-    ARKRET_REQUEST_ID_HEADER, arkret_operation_selector_middleware, arkret_request_id_middleware,
+    ARKRET_REQUEST_ID_HEADER, arkret_operation_binding_middleware, arkret_request_id_middleware,
 };
 use middleware::{
     DeploymentPrefix, InjectAppState, RequestTimeout, StationTrustGate, favicon_handler,
@@ -421,15 +421,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn arkret_unknown_path_and_wrong_method_fail_before_operation_selector() {
+    async fn arkret_unknown_path_and_wrong_method_keep_router_errors() {
         let service = salvo::Service::new(build_account_api_router(Router::new()));
 
         let mut unknown = TestClient::get("http://127.0.0.1:8698/_arkret/missing")
-            .add_header(
-                "Arkret-Operation",
-                arkret_wire::ServiceOperationId::SERVER_READ_DESCRIBE_V1,
-                true,
-            )
             .send(&service)
             .await;
         assert_eq!(unknown.status_code, Some(StatusCode::NOT_FOUND));
@@ -441,11 +436,6 @@ mod tests {
 
         let mut wrong_method =
             TestClient::get("http://127.0.0.1:8698/_arkret/gate/account/register")
-                .add_header(
-                    "Arkret-Operation",
-                    "ak.gate.account.command.register.v1",
-                    true,
-                )
                 .send(&service)
                 .await;
         assert_eq!(

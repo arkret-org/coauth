@@ -347,14 +347,9 @@ async fn fetch_bounded(
     operation: &'static str,
     url: Url,
     max_bytes: usize,
-    arkret_operation: Option<&str>,
 ) -> Result<Vec<u8>, TrustVerificationError> {
     let policy = outbound_http::principal_trust_policy(operation);
-    let result = if let Some(operation_id) = arkret_operation {
-        outbound_http::fetch_bounded_arkret(http_client, policy, url, max_bytes, operation_id).await
-    } else {
-        outbound_http::fetch_bounded(http_client, policy, url, max_bytes).await
-    };
+    let result = outbound_http::fetch_bounded(http_client, policy, url, max_bytes).await;
     result.map_err(|error| match error {
         outbound_http::BoundedFetchError::Unreachable(message) => {
             TrustVerificationError::Unreachable(message)
@@ -439,8 +434,7 @@ pub async fn verify_station_identity(
         "principal_trust_describe",
         describe_url,
         outbound_http::DESCRIBE_MAX_BYTES,
-        Some(arkret_wire::ServiceOperationId::SERVER_READ_DESCRIBE_V1),
-    )
+        )
     .await?;
     let description: ServiceDescribe = serde_json::from_slice(&describe_bytes)
         .map_err(|error| TrustVerificationError::InvalidEvidence(error.to_string()))?;
@@ -488,7 +482,6 @@ pub async fn verify_station_identity(
         "principal_trust_webvh_log",
         log_url,
         outbound_http::WEBVH_LOG_MAX_BYTES,
-        None,
     )
     .await?;
     let verified_log =
@@ -557,8 +550,7 @@ pub async fn verify_station_identity(
         "principal_trust_resolution_record",
         record_url.clone(),
         AUTHENTICATED_RESOLUTION_MAX_BYTES,
-        Some(arkret_wire::ServiceOperationId::OPEN_SERVICE_READ_RESOLUTION_V1),
-    )
+        )
     .await?;
     let authenticated_resolution: AuthenticatedServiceResolution =
         arkret_canonical::canonical::from_canonical_json_slice(&record_bytes)
@@ -1422,7 +1414,6 @@ pub(crate) async fn resolve_current_service_did(
         "service_current_witness",
         parse_url(&witness_url)?,
         AUTHENTICATED_RESOLUTION_MAX_BYTES,
-        None,
     )
     .await
     {

@@ -37,10 +37,6 @@ pub async fn submit_did_operation(
         || {
             let mut request = http_client
                 .post(endpoint.clone())
-                .header(
-                    "Arkret-Operation",
-                    arkret_wire::ServiceOperationId::ROOT_IDENTITY_COMMAND_SUBMIT_DID_OPERATION_V1,
-                )
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body_bytes.clone());
             if let Some(token) = bearer {
@@ -71,21 +67,17 @@ mod tests {
     use std::collections::BTreeMap;
 
     use arkret_models_identity::{DidMethodName, DidOperationSubmitStatus};
-    use wiremock::matchers::{header, method, path};
+    use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
 
     #[tokio::test]
-    async fn did_operation_submit_carries_the_registered_operation_selector() {
+    async fn did_operation_submit_uses_the_registered_route() {
         let server = MockServer::start().await;
         let did = arkret_wire::Did::new("did:webvh:z6mkfixture:local.host").unwrap();
         Mock::given(method("POST"))
             .and(path("/_arkret/root/identity/submit-did-operation"))
-            .and(header(
-                "Arkret-Operation",
-                arkret_wire::ServiceOperationId::ROOT_IDENTITY_COMMAND_SUBMIT_DID_OPERATION_V1,
-            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "status": "accepted",
                 "did": did,

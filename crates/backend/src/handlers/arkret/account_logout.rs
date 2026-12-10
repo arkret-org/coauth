@@ -87,10 +87,6 @@ pub async fn logout_account(
         || {
             client
                 .post(target.clone())
-                .header(
-                    "Arkret-Operation",
-                    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_LOGOUT_V1,
-                )
                 .header("Authorization", format!("DPoP {token}"))
                 .header("DPoP", &proof)
                 .header("Content-Type", "application/json")

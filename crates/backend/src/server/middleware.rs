@@ -91,7 +91,7 @@ pub(crate) async fn arkret_request_id_middleware(
 }
 
 #[handler]
-pub(crate) async fn arkret_operation_selector_middleware(
+pub(crate) async fn arkret_operation_binding_middleware(
     req: &mut Request,
     depot: &mut Depot,
     res: &mut Response,
@@ -102,45 +102,18 @@ pub(crate) async fn arkret_operation_selector_middleware(
         return;
     }
 
-    let mut selectors = req.headers().get_all("arkret-operation").iter();
-    let (status, code, message) = match selectors.next() {
-        None => (
-            StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::OPERATION_SELECTOR_REQUIRED,
-            "canonical Arkret HTTP requests require Arkret-Operation",
-        ),
-        Some(_selector) if selectors.next().is_some() => (
-            StatusCode::UNPROCESSABLE_ENTITY,
-            arkret_wire::ErrorCode::UNSUPPORTED_OPERATION_VERSION,
-            "Arkret-Operation must contain exactly one value",
-        ),
-        Some(selector) => {
-            let selected = selector
-                .to_str()
-                .ok()
-                .and_then(arkret_wire::ServiceOperationId::from_wire);
-            if selected.is_some_and(|operation| {
-                operation.matches_http_request(
-                    req.method().as_str(),
-                    deployment_relative_path(req, depot),
-                )
-            }) {
-                ctrl.call_next(req, depot, res).await;
-                if res.status_code.unwrap_or(StatusCode::OK).is_success() {
-                    res.headers_mut().insert(
-                        "arkret-operation",
-                        HeaderValue::from_static(selected.expect("validated selector").as_str()),
-                    );
-                }
-                return;
-            }
-            (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                arkret_wire::ErrorCode::UNSUPPORTED_OPERATION_VERSION,
-                "Arkret-Operation is unknown or does not match the selected HTTP route",
-            )
-        }
-    };
+    if arkret_wire::ServiceOperationId::from_http_request(
+        req.method().as_str(),
+        deployment_relative_path(req, depot),
+    )
+    .is_some()
+    {
+        ctrl.call_next(req, depot, res).await;
+        return;
+    }
+    let status = StatusCode::NOT_FOUND;
+    let code = arkret_wire::ErrorCode::UNRECOGNIZED_ENDPOINT;
+    let message = "no Arkret operation is bound to this method and path";
     let request_id = depot.get::<String>("arkret_request_id").ok().cloned();
     let mut envelope = arkret_wire::Problem::from_code(code, message);
     if let Some(request_id) = request_id {
@@ -639,11 +612,9 @@ pub(super) fn public_oidc_browser_cors() -> impl Handler {
             ACCEPT,
             AUTHORIZATION,
             CONTENT_TYPE,
-            HeaderName::from_static("arkret-operation"),
             HeaderName::from_static("dpop"),
             HeaderName::from_static("idempotency-key"),
         ])
-        .expose_headers([HeaderName::from_static("arkret-operation")])
         .into_handler()
 }
 
@@ -670,11 +641,6 @@ mod tests {
     use super::*;
 
     #[handler]
-    async fn selector_test_ok(res: &mut Response) {
-        res.status_code(StatusCode::NO_CONTENT);
-    }
-
-    #[handler]
     async fn echo_authenticated_uri(req: &Request) -> String {
         req.uri().to_string()
     }
@@ -687,19 +653,13 @@ mod tests {
             let service = Service::new(
                 Router::with_path(format!("{prefix}/_arkret/gate/account/logout"))
                     .hoop(DeploymentPrefix(prefix.to_owned()))
-                    .hoop(arkret_operation_selector_middleware)
+                    .hoop(arkret_operation_binding_middleware)
                     .post(echo_authenticated_uri),
             );
             let uri = format!("https://example.com{prefix}/_arkret/gate/account/logout?next=%2F");
-            let mut response = TestClient::post(&uri)
-                .add_header(
-                    "Arkret-Operation",
-                    "ak.gate.account.command.logout.v1",
-                    true,
-                )
-                .send(&service)
-                .await;
+            let mut response = TestClient::post(&uri).send(&service).await;
             assert_eq!(response.status_code, Some(StatusCode::OK));
+            assert!(!response.headers().contains_key("arkret-operation"));
             assert_eq!(response.take_string().await.unwrap(), uri);
         }
 
@@ -710,113 +670,13 @@ mod tests {
             let service = Service::new(
                 Router::with_path(path)
                     .hoop(DeploymentPrefix("/auth".to_owned()))
-                    .hoop(arkret_operation_selector_middleware)
+                    .hoop(arkret_operation_binding_middleware)
                     .post(echo_authenticated_uri),
             );
             let response = TestClient::post(format!("https://example.com{path}"))
-                .add_header(
-                    "Arkret-Operation",
-                    "ak.gate.account.command.logout.v1",
-                    true,
-                )
                 .send(&service)
                 .await;
-            assert_eq!(response.status_code, Some(StatusCode::UNPROCESSABLE_ENTITY));
+            assert_eq!(response.status_code, Some(StatusCode::NOT_FOUND));
         }
-    }
-
-    fn selector_test_service() -> Service {
-        Service::new(
-            Router::with_path("/_arkret")
-                .hoop(arkret_operation_selector_middleware)
-                .push(Router::with_path("describe").get(selector_test_ok))
-                .push(Router::with_path("gate/account/onboarding").get(selector_test_ok))
-                .push(Router::with_path("gate/account/logout").post(selector_test_ok)),
-        )
-    }
-
-    #[tokio::test]
-    async fn operation_selector_is_required_and_exact_before_handlers() {
-        let service = selector_test_service();
-        let missing = TestClient::get("http://local/_arkret/describe")
-            .send(&service)
-            .await;
-        assert_eq!(missing.status_code, Some(StatusCode::BAD_REQUEST));
-
-        let unknown = TestClient::get("http://local/_arkret/describe")
-            .add_header(
-                "Arkret-Operation",
-                "ak.server.read.unregistered_describe.v1",
-                true,
-            )
-            .send(&service)
-            .await;
-        assert_eq!(unknown.status_code, Some(StatusCode::UNPROCESSABLE_ENTITY));
-
-        let mismatch = TestClient::get("http://local/_arkret/describe")
-            .add_header(
-                "Arkret-Operation",
-                arkret_wire::ServiceOperationId::ROOT_IDENTITY_READ_RESOLVE_V1,
-                true,
-            )
-            .send(&service)
-            .await;
-        assert_eq!(mismatch.status_code, Some(StatusCode::UNPROCESSABLE_ENTITY));
-
-        let registered_logout = TestClient::post("http://local/_arkret/gate/account/logout")
-            .add_header(
-                "Arkret-Operation",
-                arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_LOGOUT_V1,
-                true,
-            )
-            .send(&service)
-            .await;
-        assert_eq!(registered_logout.status_code, Some(StatusCode::NO_CONTENT));
-
-        let accepted = TestClient::get("http://local/_arkret/describe")
-            .add_header(
-                "Arkret-Operation",
-                arkret_wire::ServiceOperationId::SERVER_READ_DESCRIBE_V1,
-                true,
-            )
-            .send(&service)
-            .await;
-        assert_eq!(accepted.status_code, Some(StatusCode::NO_CONTENT));
-        assert_eq!(
-            accepted
-                .headers()
-                .get("arkret-operation")
-                .and_then(|value| value.to_str().ok()),
-            Some(arkret_wire::ServiceOperationId::SERVER_READ_DESCRIBE_V1)
-        );
-
-        let accepted_onboarding = TestClient::get("http://local/_arkret/gate/account/onboarding")
-            .add_header(
-                "Arkret-Operation",
-                arkret_wire::ServiceOperationId::GATE_ACCOUNT_READ_ONBOARDING_V1,
-                true,
-            )
-            .send(&service)
-            .await;
-        assert_eq!(
-            accepted_onboarding.status_code,
-            Some(StatusCode::NO_CONTENT)
-        );
-        assert_eq!(
-            accepted_onboarding
-                .headers()
-                .get("arkret-operation")
-                .and_then(|value| value.to_str().ok()),
-            Some(arkret_wire::ServiceOperationId::GATE_ACCOUNT_READ_ONBOARDING_V1)
-        );
-
-        let unadvertised_without_selector =
-            TestClient::post("http://local/_arkret/gate/account/logout")
-                .send(&service)
-                .await;
-        assert_eq!(
-            unadvertised_without_selector.status_code,
-            Some(StatusCode::BAD_REQUEST)
-        );
     }
 }

@@ -38,7 +38,6 @@ pub(crate) const ACCOUNT_AUTHORITY_VERIFICATION_METHOD_FRAGMENT: &str =
     arkret_models_identity::service_identity::ACCOUNT_AUTHORITY_ASSERTION_METHOD_FRAGMENT;
 const SOURCE_SERVICE_ID_HEADER: &str = "Source-Service-ID";
 const DESTINATION_SERVICE_ID_HEADER: &str = "Destination-Service-ID";
-const ARKRET_OPERATION_HEADER: &str = "Arkret-Operation";
 
 #[derive(Debug, Error)]
 pub enum PeerProtocolClientError {
@@ -351,6 +350,17 @@ impl<'a> PeerProtocolClient<'a> {
         body: Option<&[u8]>,
         idempotency_key: Option<&str>,
     ) -> Result<SignedPeerRequest, PeerProtocolClientError> {
+        let path = url.path();
+        let canonical_path = path.find("/_arkret/").map(|index| &path[index..]);
+        if canonical_path
+            .and_then(|path| ServiceOperationId::from_http_request(method, path))
+            .map(ServiceOperationId::as_str)
+            != Some(operation_id)
+        {
+            return Err(PeerProtocolClientError::InvalidUrl(
+                "request method and target do not match the registered operation".to_owned(),
+            ));
+        }
         let mut headers = vec![
             (
                 SOURCE_SERVICE_ID_HEADER.to_owned(),
@@ -368,7 +378,6 @@ impl<'a> PeerProtocolClient<'a> {
                 HEADER_DESTINATION_TRUST_DOMAIN.to_owned(),
                 self.destination_trust_domain.to_string(),
             ),
-            (ARKRET_OPERATION_HEADER.to_owned(), operation_id.to_owned()),
         ];
 
         let body_digest =
@@ -481,10 +490,6 @@ impl<'a> InternalAuthorityChannel<'a> {
                 self.http_client
                     .get(url.clone())
                     .bearer_auth(self.credential)
-                    .header(
-                        "Arkret-Operation",
-                        ServiceOperationId::SELF_SECURITY_TRANSACTION_RESOURCE_GET_V1,
-                    )
             },
         )
         .await
@@ -661,10 +666,6 @@ mod tests {
             header("Source-Service-ID"),
             Some("ak:did_core:web:auth.example")
         );
-        assert_eq!(
-            header("Arkret-Operation"),
-            Some(ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1)
-        );
         assert!(header("Content-Digest").is_some());
         assert!(header("Idempotency-Key").is_none());
         assert!(
@@ -781,7 +782,7 @@ mod tests {
     }
 
     #[test]
-    fn signed_query_covers_actual_method_target_and_content_digest() {
+    fn signed_post_covers_actual_method_target_and_content_digest() {
         let base = Url::parse("https://server.example/").unwrap();
         let client = reqwest::Client::new();
         let keyring = test_keyring();
@@ -801,7 +802,7 @@ mod tests {
 
         let signed = peer
             .signed_request(
-                "QUERY",
+                "POST",
                 &url,
                 ServiceOperationId::PEER_COMMITTED_EVENT_READ_SCAN_V1,
                 Some(body),
@@ -816,7 +817,7 @@ mod tests {
             .unwrap();
         assert!(signature_input.contains("\"@method\""));
         assert!(signature_input.contains("\"@target-uri\""));
-        assert!(signature_input.contains("\"arkret-operation\""));
+        assert!(!signature_input.contains("\"arkret-operation\""));
         assert!(signature_input.contains("\"content-digest\""));
         assert!(
             signed
@@ -825,8 +826,8 @@ mod tests {
                 .any(|(name, _)| name.eq_ignore_ascii_case("Content-Digest"))
         );
 
-        let query_parts = request_parts(
-            "QUERY",
+        let signed_parts = request_parts(
+            "POST",
             &url,
             &signed.headers,
             Some(&ContentDigest::compute(
@@ -834,7 +835,7 @@ mod tests {
                 ContentDigestAlgorithm::Sha256,
             )),
         );
-        assert_eq!(query_parts.method, "QUERY");
-        assert_eq!(query_parts.target_uri, url.as_str());
+        assert_eq!(signed_parts.method, "POST");
+        assert_eq!(signed_parts.target_uri, url.as_str());
     }
 }

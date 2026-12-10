@@ -512,7 +512,7 @@ async fn arkret_not_found(res: &mut Response) {
 }
 
 /// Derive method failures from the same routes that dispatch the handlers.
-/// Only a matched method runs the operation selector; unknown paths and wrong
+/// Only a matched method validates the operation binding; unknown paths and wrong
 /// methods keep their protocol errors without a second path/method registry.
 fn finish_arkret_routes(mut router: Router) -> Router {
     use std::sync::Arc;
@@ -528,7 +528,7 @@ fn finish_arkret_routes(mut router: Router) -> Router {
                 }
             }
             method_route.hoops_mut().push(Arc::new(
-                crate::server::arkret_operation_selector_middleware,
+                crate::server::arkret_operation_binding_middleware,
             ));
         }
         methods.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));

@@ -875,15 +875,10 @@ mod tests {
                 let header = |name: &str| request.headers.get(name).unwrap().to_str().unwrap();
                 assert_eq!(header("Source-Service-ID"), relay_source.as_str());
                 assert_eq!(header("Destination-Service-ID"), recipient_station.as_str());
-                assert_eq!(
-                    header("Arkret-Operation"),
-                    arkret_wire::ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1,
-                );
                 assert!(request.headers.get("Idempotency-Key").is_none());
                 for component in [
                     "source-service-id",
                     "destination-service-id",
-                    "arkret-operation",
                     "content-digest",
                 ] {
                     assert!(header("Signature-Input").contains(component));

@@ -1489,7 +1489,7 @@ mod tests {
         assert!(private_adapters.contains("authenticated_pairing_station"));
         for forbidden in [
             "ServiceOperationId",
-            "arkret-operation",
+
             "source-service-id",
             "SignatureVerificationPolicy",
         ] {

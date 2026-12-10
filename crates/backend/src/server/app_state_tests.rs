@@ -194,10 +194,8 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
             None,
         ));
         let handoff = format!("{base}/_arkret/gate/account/authentication-handoffs");
-        let selector = "ak.gate.account.exchange.create_handoff.v1";
 
         let mut response = TestClient::post(&handoff)
-            .add_header("Arkret-Operation", selector, true)
             .add_header("Content-Type", "application/json", true)
             .body("{}")
             .send(&service)
@@ -219,29 +217,7 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
                 .contains("requires a DPoP proof")
         );
 
-        for (selectors, expected) in [
-            (vec![], "operation_selector_required"),
-            (
-                vec!["ak.gate.account.command.logout.v1"],
-                "unsupported_operation_version",
-            ),
-            (vec![selector, selector], "unsupported_operation_version"),
-        ] {
-            let mut request = TestClient::post(&handoff);
-            for value in selectors {
-                request = request.add_header("Arkret-Operation", value, false);
-            }
-            let mut response = request.body("{}").send(&service).await;
-            let problem = response.take_json::<serde_json::Value>().await.unwrap();
-            assert_eq!(
-                problem["type"],
-                format!("https://arkret.org/problems/{expected}"),
-                "{prefix:?}"
-            );
-        }
-
         let mut wrong_method = TestClient::get(&handoff)
-            .add_header("Arkret-Operation", selector, true)
             .send(&service)
             .await;
         assert_eq!(
@@ -260,7 +236,7 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
             .add_header("Access-Control-Request-Method", "POST", true)
             .add_header(
                 "Access-Control-Request-Headers",
-                "content-type,dpop,arkret-operation",
+                "content-type,dpop",
                 true,
             )
             .send(&service)
@@ -277,7 +253,6 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
             "/_arkret/gate/account/authentication-handoffs/extra",
         ] {
             let mut response = TestClient::post(format!("{base}{path}"))
-                .add_header("Arkret-Operation", selector, true)
                 .send(&service)
                 .await;
             assert_eq!(response.status_code, Some(StatusCode::NOT_FOUND));
@@ -291,7 +266,6 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
         let outside = TestClient::post(format!(
             "https://example.com{mount}/other/_arkret/gate/account/authentication-handoffs"
         ))
-        .add_header("Arkret-Operation", selector, true)
         .send(&service)
         .await;
         assert_eq!(outside.status_code, Some(StatusCode::NOT_FOUND));

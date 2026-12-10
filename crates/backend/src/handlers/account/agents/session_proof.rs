@@ -2042,10 +2042,6 @@ mod tests {
                 "destination-service-id",
                 "ak:did_core:web:coland.test",
             ))
-            .and(header(
-                "arkret-operation",
-                arkret_wire::ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
-            ))
             .and(header_exists("signature-input"))
             .and(header_exists("signature"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
