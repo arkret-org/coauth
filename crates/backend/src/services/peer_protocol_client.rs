@@ -188,13 +188,14 @@ impl<'a> PeerProtocolClient<'a> {
         &self,
         request: &InviteDeliveryRequestBody,
     ) -> Result<InviteDeliveryResponseBody, PeerProtocolClientError> {
+        // The operation's idempotency key is part of these canonical body bytes.
         let url = self.join_absolute("/_arkret/peer/invites")?;
         self.post_json(
             "peer_invites_submit",
             url,
             ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1,
             request,
-            Some(&request.idempotency_key),
+            None,
         )
         .await
     }
@@ -670,7 +671,11 @@ mod tests {
             trust_domain(),
         )
         .unwrap();
-        let body = br#"{"a":1}"#;
+        assert_eq!(
+            ServiceOperationId::PeerInvitesCommandSubmitV1.idempotency_carrier(),
+            Some(arkret_wire::IdempotencyCarrier::Body("/idempotency_key")),
+        );
+        let body = br#"{"idempotency_key":"idem-1"}"#;
         let url = base.join("/_arkret/peer/invites").unwrap();
 
         let signed = peer
@@ -679,7 +684,7 @@ mod tests {
                 &url,
                 ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1,
                 Some(body),
-                Some("idem-1"),
+                None,
             )
             .unwrap();
         let header = |name: &str| {
@@ -699,6 +704,12 @@ mod tests {
             Some(ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1)
         );
         assert!(header("Content-Digest").is_some());
+        assert!(header("Idempotency-Key").is_none());
+        assert!(
+            !header("Signature-Input")
+                .unwrap()
+                .contains("idempotency-key")
+        );
         assert!(
             header("Signature-Input")
                 .unwrap()
@@ -725,7 +736,6 @@ mod tests {
                 "content-digest",
                 "source-trust-domain",
                 "destination-trust-domain",
-                "idempotency-key",
             ],
         )
         .expect("service-to-service signing components are registry-generated");
@@ -755,12 +765,56 @@ mod tests {
                     .headers
                     .iter()
                     .map(|(name, value)| (name.as_str(), value.as_str())),
-                br#"{"tampered":true}"#,
+                br#"{"idempotency_key":"other"}"#,
                 &service_key.verifying_key(),
                 &policy,
                 chrono::Utc::now().timestamp(),
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn account_status_publication_keeps_its_signed_header_carrier() {
+        assert_eq!(
+            ServiceOperationId::PeerAccountStatusCommandSubmitV1.idempotency_carrier(),
+            Some(arkret_wire::IdempotencyCarrier::Header("Idempotency-Key")),
+        );
+        let base = Url::parse("https://server.example/").unwrap();
+        let client = reqwest::Client::new();
+        let keyring = test_keyring();
+        let peer = PeerProtocolClient::new(
+            Some(&base),
+            &client,
+            &keyring,
+            source_did(),
+            peer_identity(),
+            trust_domain(),
+            trust_domain(),
+        )
+        .unwrap();
+        let signed = peer
+            .signed_request(
+                "POST",
+                &base.join("/_arkret/peer/account-status").unwrap(),
+                ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
+                Some(br#"{}"#),
+                Some("status-publication-1"),
+            )
+            .unwrap();
+        assert!(
+            signed
+                .headers
+                .iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("Idempotency-Key")
+                    && value == "status-publication-1")
+        );
+        assert!(
+            signed
+                .headers
+                .iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("Signature-Input")
+                    && value.contains("idempotency-key"))
         );
     }
 

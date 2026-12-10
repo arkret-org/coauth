@@ -879,17 +879,25 @@ mod tests {
                     header("Arkret-Operation"),
                     arkret_wire::ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1,
                 );
-                assert_eq!(header("Idempotency-Key"), original.idempotency_key);
+                assert!(request.headers.get("Idempotency-Key").is_none());
                 for component in [
                     "source-service-id",
                     "destination-service-id",
                     "arkret-operation",
                     "content-digest",
-                    "idempotency-key",
                 ] {
                     assert!(header("Signature-Input").contains(component));
                 }
+                assert!(!header("Signature-Input").contains("idempotency-key"));
                 assert_ne!(header("Signature"), "");
+                assert_eq!(
+                    request.headers["Signature-Input"],
+                    requests[0].headers["Signature-Input"]
+                );
+                assert_eq!(
+                    request.headers["Signature"],
+                    requests[0].headers["Signature"]
+                );
             }
         }
     }
