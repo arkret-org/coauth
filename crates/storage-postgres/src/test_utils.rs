@@ -130,8 +130,7 @@ pub async fn setup_test_pool() -> Option<TestDatabase> {
     let database_name = resettable_test_database_name(&database_url)
         .unwrap_or_else(|error| panic!("refusing destructive test database reset: {error}"));
 
-    let target = crate::pg_tls::PgTarget::parse(&database_url)
-        .expect("invalid test DATABASE_URL");
+    let target = crate::pg_tls::PgTarget::parse(&database_url).expect("invalid test DATABASE_URL");
     let mut lock = target
         .establish_diesel()
         .await
@@ -145,7 +144,8 @@ pub async fn setup_test_pool() -> Option<TestDatabase> {
     verify_schema_fingerprint(&mut lock, &database_name).await;
     reset_database(&mut lock).await;
 
-    let mut manager_config = diesel_async::pooled_connection::ManagerConfig::<AsyncPgConnection>::default();
+    let mut manager_config =
+        diesel_async::pooled_connection::ManagerConfig::<AsyncPgConnection>::default();
     manager_config.custom_setup = Box::new(move |_| {
         let target = target.clone();
         Box::pin(async move { target.establish_diesel().await })

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use coauth_storage_postgres::pg_tls::{PgTarget, PgTlsStream};
+use coauth_storage_postgres::pg_tls::{PgTarget, PgTlsOverrides, PgTlsStream};
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram};
 use rand_core::RngCore;
@@ -143,7 +143,22 @@ pub(super) async fn connect_listener(
     cancellation_token: CancellationToken,
     metrics: &WorkerMetrics,
 ) -> Result<ListenerRuntime, QueueRunnerError> {
-    let target = PgTarget::parse_with_overrides(state.database_url(), state.pg_tls_overrides())
+    connect_listener_with_target(
+        state.database_url(),
+        state.pg_tls_overrides(),
+        cancellation_token,
+        metrics,
+    )
+    .await
+}
+
+pub(super) async fn connect_listener_with_target(
+    database_url: &str,
+    pg_tls_overrides: &PgTlsOverrides,
+    cancellation_token: CancellationToken,
+    metrics: &WorkerMetrics,
+) -> Result<ListenerRuntime, QueueRunnerError> {
+    let target = PgTarget::parse_with_overrides(database_url, pg_tls_overrides)
         .map_err(QueueRunnerError::ListenerTlsConfig)?;
 
     let (client, mut connection) = open_listener_connection(&target).await?;
@@ -345,6 +360,23 @@ fn build_context(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use coauth_storage_postgres::pg_tls::{PgSslMode, PgTarget, PgTlsOverrides};
+    use diesel::sql_types::Integer;
+    use diesel_async::RunQueryDsl as _;
+    use tokio_util::sync::CancellationToken;
+
+    use super::{
+        ListenerWakeup, build_worker_metrics, connect_listener_with_target, next_notification,
+    };
+
+    #[derive(diesel::QueryableByName)]
+    struct PidRow {
+        #[diesel(sql_type = Integer)]
+        pid: i32,
+    }
+
     #[tokio::test]
     async fn disconnected_listener_preserves_polling_backoff() {
         let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
@@ -352,13 +384,115 @@ mod tests {
         // Repeat to cover subsequent worker ticks, not only the first EOF.
         for _ in 0..3 {
             assert!(
-                tokio::time::timeout(
-                    std::time::Duration::from_millis(20),
-                    super::next_notification(&mut receiver),
-                )
-                .await
-                .is_err()
+                tokio::time::timeout(Duration::from_millis(20), next_notification(&mut receiver))
+                    .await
+                    .is_err()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn tls_listener_receives_notify_and_reconnects_after_backend_termination() {
+        let Some(database) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let database_url = std::env::var("DATABASE_URL").expect("DATABASE_URL set for setup");
+        let metrics = build_worker_metrics();
+        let token = CancellationToken::new();
+        let mut runtime = connect_listener_with_target(
+            &database_url,
+            &PgTlsOverrides::default(),
+            token.child_token(),
+            &metrics,
+        )
+        .await
+        .expect("connect TLS queue listener");
+
+        if database_url.contains("@localhost:") && database_url.contains("sslmode=verify-full") {
+            let wrong_host_url = database_url.replacen("@localhost:", "@127.0.0.1:", 1);
+            let wrong_host_target = PgTarget::parse(&wrong_host_url).expect("parse wrong host URI");
+            assert!(
+                wrong_host_target.connect_raw().await.is_err(),
+                "verify-full must reject mismatched server hostname"
+            );
+        }
+
+        let mut conn = coauth_storage_postgres::pool::get_connection(&database)
+            .await
+            .unwrap();
+        diesel::sql_query("SELECT pg_notify('queue_available', 'wakeup-1')")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+
+        let first = tokio::time::timeout(Duration::from_secs(5), runtime.notifications.recv())
+            .await
+            .expect("first notification arrives promptly")
+            .expect("listener channel open");
+        match first {
+            ListenerWakeup::Notification(n) => {
+                assert_eq!(n.channel(), "queue_available");
+                assert_eq!(n.payload(), "wakeup-1");
+            }
+            ListenerWakeup::Reconnected => panic!("expected notification before reconnect"),
+        }
+
+        // Terminate the active LISTEN backend and assert listener recovers via reconnect.
+        let pid_row = diesel::sql_query(
+            "SELECT pid FROM pg_stat_activity \
+             WHERE pid <> pg_backend_pid() AND query LIKE 'LISTEN queue_available%' \
+             ORDER BY backend_start DESC LIMIT 1",
+        )
+        .get_result::<PidRow>(&mut *conn)
+        .await
+        .unwrap();
+        diesel::sql_query("SELECT pg_terminate_backend($1)")
+            .bind::<Integer, _>(pid_row.pid)
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let event = tokio::time::timeout(remaining, runtime.notifications.recv())
+                .await
+                .expect("listener must reconnect after backend termination")
+                .expect("listener channel remains open across reconnect");
+            if matches!(event, ListenerWakeup::Reconnected) {
+                break;
+            }
+        }
+
+        diesel::sql_query("SELECT pg_notify('queue_available', 'wakeup-2')")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        let after = tokio::time::timeout(Duration::from_secs(5), runtime.notifications.recv())
+            .await
+            .expect("post-reconnect notification arrives promptly")
+            .expect("listener channel open");
+        match after {
+            ListenerWakeup::Notification(n) => {
+                assert_eq!(n.channel(), "queue_available");
+                assert_eq!(n.payload(), "wakeup-2");
+            }
+            ListenerWakeup::Reconnected => panic!("expected notification after reconnect"),
+        }
+
+        // Reject invalid SSL mode downgrade when config enforces verify-full.
+        let conflict = connect_listener_with_target(
+            "postgres://postgres:root@localhost:55432/coauth_tls_test?sslmode=disable",
+            &PgTlsOverrides {
+                ssl_mode: Some(PgSslMode::VerifyFull),
+                ..Default::default()
+            },
+            token.child_token(),
+            &metrics,
+        )
+        .await;
+        assert!(conflict.is_err());
+
+        token.cancel();
     }
 }

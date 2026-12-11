@@ -7,13 +7,12 @@
 //! constructs the matching `rustls` verifier/identity config, and establishes
 //! TLS-capable `tokio-postgres` and `AsyncPgConnection` connections.
 
-use std::fmt;
 use std::future::Future;
-use std::io;
 use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::{fmt, io};
 
 use camino::{Utf8Path, Utf8PathBuf};
 use diesel::ConnectionResult;
@@ -161,7 +160,10 @@ impl PgTarget {
             Ok(connected) => Ok(connected),
             Err(first_err) if self.fallback_tls_config.is_some() => {
                 let tls_cfg = self.fallback_tls_config.as_ref().expect("checked is_some");
-                tls_cfg.connect(self.tls.clone()).await.map_err(|_| first_err)
+                tls_cfg
+                    .connect(self.tls.clone())
+                    .await
+                    .map_err(|_| first_err)
             }
             Err(error) => Err(error),
         }
@@ -170,9 +172,7 @@ impl PgTarget {
     /// Establish a `diesel-async` connection over the configured TLS transport.
     pub async fn establish_diesel(&self) -> ConnectionResult<AsyncPgConnection> {
         let (client, connection) = self.connect_raw().await.map_err(|error| {
-            diesel::ConnectionError::BadConnection(format!(
-                "PostgreSQL connection failed: {error}"
-            ))
+            diesel::ConnectionError::BadConnection(format!("PostgreSQL connection failed: {error}"))
         })?;
         AsyncPgConnection::try_from_client_and_connection(client, connection).await
     }
@@ -445,23 +445,21 @@ impl PgMakeTlsConnect {
                 .ca_file
                 .as_deref()
                 .is_some_and(|p| p.as_str() != "system");
-        let verify_ca =
-            matches!(params.ssl_mode, PgSslMode::VerifyCa | PgSslMode::VerifyFull) || has_explicit_ca;
+        let verify_ca = matches!(params.ssl_mode, PgSslMode::VerifyCa | PgSslMode::VerifyFull)
+            || has_explicit_ca;
         let verify_hostname = params.ssl_mode == PgSslMode::VerifyFull;
 
         let verifier: Arc<dyn ServerCertVerifier> = if !verify_ca {
             Arc::new(NoVerifyServerCertVerifier(Arc::clone(&provider)))
         } else if has_explicit_ca {
-            let roots = load_explicit_root_store(
-                params.ca_pem.as_deref(),
-                params.ca_file.as_deref(),
-            )?;
-            let inner = WebPkiServerVerifier::builder_with_provider(
-                Arc::new(roots),
-                Arc::clone(&provider),
-            )
-            .build()
-            .map_err(|error| anyhow::anyhow!("failed to build PostgreSQL TLS verifier: {error}"))?;
+            let roots =
+                load_explicit_root_store(params.ca_pem.as_deref(), params.ca_file.as_deref())?;
+            let inner =
+                WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
+                    .build()
+                    .map_err(|error| {
+                        anyhow::anyhow!("failed to build PostgreSQL TLS verifier: {error}")
+                    })?;
             if verify_hostname {
                 inner
             } else {
@@ -469,9 +467,9 @@ impl PgMakeTlsConnect {
             }
         } else {
             let inner: Arc<dyn ServerCertVerifier> = Arc::new(
-                rustls_platform_verifier::Verifier::new(Arc::clone(&provider)).map_err(|error| {
-                    anyhow::anyhow!("failed to initialize platform TLS verifier: {error}")
-                })?,
+                rustls_platform_verifier::Verifier::new(Arc::clone(&provider)).map_err(
+                    |error| anyhow::anyhow!("failed to initialize platform TLS verifier: {error}"),
+                )?,
             );
             if verify_hostname {
                 inner
@@ -559,8 +557,8 @@ fn parse_pem_certificates(
 ) -> anyhow::Result<Vec<CertificateDer<'static>>> {
     let mut certs = Vec::new();
     for item in CertificateDer::pem_slice_iter(pem_bytes) {
-        let cert = item
-            .map_err(|error| anyhow::anyhow!("invalid PEM {label} certificate: {error}"))?;
+        let cert =
+            item.map_err(|error| anyhow::anyhow!("invalid PEM {label} certificate: {error}"))?;
         certs.push(cert);
     }
     anyhow::ensure!(
@@ -662,9 +660,7 @@ impl ServerCertVerifier for NoVerifyServerCertVerifier {
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.0
-            .signature_verification_algorithms
-            .supported_schemes()
+        self.0.signature_verification_algorithms.supported_schemes()
     }
 }
 
@@ -696,7 +692,7 @@ where
             ))),
             Self::Connect(inner) => Pin::new(inner.as_mut())
                 .poll(cx)
-                .map_ok(PgTlsStream::Rustls),
+                .map_ok(|stream| PgTlsStream::Rustls(Box::new(stream))),
             Self::InvalidHostname(error) => Poll::Ready(Err(error
                 .take()
                 .expect("PgTlsFuture polled after completion"))),
@@ -759,7 +755,7 @@ pub enum PgTlsStream<S> {
     /// Unencrypted stream when TLS is disabled or not negotiated.
     Plain(NoTlsStream),
     /// Rustls-encrypted PostgreSQL stream.
-    Rustls(RustlsClientStream<S>),
+    Rustls(Box<RustlsClientStream<S>>),
 }
 
 impl<S> AsyncRead for PgTlsStream<S>
@@ -773,7 +769,7 @@ where
     ) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Plain(inner) => Pin::new(inner).poll_read(cx, buf),
-            Self::Rustls(inner) => Pin::new(inner).poll_read(cx, buf),
+            Self::Rustls(inner) => Pin::new(&mut **inner).poll_read(cx, buf),
         }
     }
 }
@@ -789,21 +785,21 @@ where
     ) -> Poll<io::Result<usize>> {
         match self.get_mut() {
             Self::Plain(inner) => Pin::new(inner).poll_write(cx, buf),
-            Self::Rustls(inner) => Pin::new(inner).poll_write(cx, buf),
+            Self::Rustls(inner) => Pin::new(&mut **inner).poll_write(cx, buf),
         }
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Plain(inner) => Pin::new(inner).poll_flush(cx),
-            Self::Rustls(inner) => Pin::new(inner).poll_flush(cx),
+            Self::Rustls(inner) => Pin::new(&mut **inner).poll_flush(cx),
         }
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         match self.get_mut() {
             Self::Plain(inner) => Pin::new(inner).poll_shutdown(cx),
-            Self::Rustls(inner) => Pin::new(inner).poll_shutdown(cx),
+            Self::Rustls(inner) => Pin::new(&mut **inner).poll_shutdown(cx),
         }
     }
 }
@@ -824,15 +820,15 @@ where
                     return ChannelBinding::none();
                 };
                 match certificate_signature_digest(end_entity.as_ref()) {
-                    Some(ChannelBindingHash::Sha256) => {
-                        ChannelBinding::tls_server_end_point(Sha256::digest(end_entity.as_ref()).to_vec())
-                    }
-                    Some(ChannelBindingHash::Sha384) => {
-                        ChannelBinding::tls_server_end_point(Sha384::digest(end_entity.as_ref()).to_vec())
-                    }
-                    Some(ChannelBindingHash::Sha512) => {
-                        ChannelBinding::tls_server_end_point(Sha512::digest(end_entity.as_ref()).to_vec())
-                    }
+                    Some(ChannelBindingHash::Sha256) => ChannelBinding::tls_server_end_point(
+                        Sha256::digest(end_entity.as_ref()).to_vec(),
+                    ),
+                    Some(ChannelBindingHash::Sha384) => ChannelBinding::tls_server_end_point(
+                        Sha384::digest(end_entity.as_ref()).to_vec(),
+                    ),
+                    Some(ChannelBindingHash::Sha512) => ChannelBinding::tls_server_end_point(
+                        Sha512::digest(end_entity.as_ref()).to_vec(),
+                    ),
                     None => ChannelBinding::none(),
                 }
             }
@@ -854,8 +850,7 @@ fn certificate_signature_digest(der: &[u8]) -> Option<ChannelBindingHash> {
     match oid_bytes {
         [0x2b, 0x0e, 0x03, 0x02, 0x1a]
         | [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]
-        | [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05]
-        | [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]
+        | [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05 | 0x0b]
         | [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02] => Some(ChannelBindingHash::Sha256),
         [0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02]
         | [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c]

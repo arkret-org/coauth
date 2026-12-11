@@ -563,7 +563,8 @@ pub async fn diesel_pool_from_config(
 ) -> Result<DieselPool<AsyncPgConnection>, anyhow::Error> {
     let url = database_url_from_config(config)?;
     let tls_overrides = pg_tls_overrides_from_config(config);
-    let target = coauth_storage_postgres::pg_tls::PgTarget::parse_with_overrides(&url, &tls_overrides)?;
+    let target =
+        coauth_storage_postgres::pg_tls::PgTarget::parse_with_overrides(&url, &tls_overrides)?;
     let mut manager_config = ManagerConfig::<AsyncPgConnection>::default();
     manager_config.custom_setup = Box::new(move |_| {
         let target = target.clone();

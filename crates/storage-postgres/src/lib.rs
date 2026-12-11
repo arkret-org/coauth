@@ -218,10 +218,9 @@ pub async fn migrate_with_tls(
         .await
         .map_err(|e| anyhow::anyhow!("could not establish migration connection: {e}"))?;
     let migration_result = tokio::task::spawn_blocking(move || {
-        let mut wrapper =
-            diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<AsyncPgConnection>::from(
-                migration_conn,
-            );
+        let mut wrapper = diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<
+            AsyncPgConnection,
+        >::from(migration_conn);
         let applied = wrapper
             .run_pending_migrations(MIGRATIONS)
             .map_err(|e| anyhow::anyhow!("could not run migrations: {e}"))?;
@@ -268,10 +267,9 @@ pub async fn has_pending_migrations_with_tls(
         .await
         .map_err(|e| anyhow::anyhow!("could not establish connection: {e}"))?;
     tokio::task::spawn_blocking(move || {
-        let mut wrapper =
-            diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<AsyncPgConnection>::from(
-                conn,
-            );
+        let mut wrapper = diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<
+            AsyncPgConnection,
+        >::from(conn);
         let pending = wrapper
             .pending_migrations(MIGRATIONS)
             .map_err(|e| anyhow::anyhow!("could not check pending migrations: {e}"))?;
