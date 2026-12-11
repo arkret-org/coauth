@@ -10,8 +10,10 @@ use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
+use zeroize::Zeroizing;
 
 use super::{DepotExt, RouteError, extract_bound_activity_tracker, make_clock, make_rng};
+use crate::handlers::account::registration_cookie::UserRegistrationSessions;
 use crate::handlers::account::service::registration::{
     BeginPasswordRegistrationError, BeginPasswordRegistrationRequestBody,
     BeginPasswordRegistrationResult, EmailAvailabilityCheck, LoadRegistrationProgressError,
@@ -24,6 +26,20 @@ use crate::handlers::account::service::registration::{
     submit_registration_email_code, submit_registration_phone_code,
 };
 use crate::salvo_utils::SessionInfoExt;
+use crate::salvo_utils::cookies::CookieJar;
+
+fn require_registration_owner(
+    req: &Request,
+    depot: &Depot,
+    registration_id: Ulid,
+) -> Result<(CookieJar, UserRegistrationSessions), RouteError> {
+    let cookie_jar = depot.cookie_jar(req)?;
+    let sessions = UserRegistrationSessions::load(&cookie_jar);
+    if !sessions.contains(registration_id) {
+        return Err(RouteError::Unauthorized);
+    }
+    Ok((cookie_jar, sessions))
+}
 
 // ── POST /_coauth/account/auth/register ─────────────────────────────────
 
@@ -31,11 +47,14 @@ use crate::salvo_utils::SessionInfoExt;
 pub async fn post_register(
     req: &mut Request,
     depot: &Depot,
+    res: &mut Response,
 ) -> Result<Json<RegisterOutcome>, RouteError> {
     let input: RegisterInput = req
         .parse_json()
         .await
         .map_err(|_| RouteError::BadRequest("invalid json body".into()))?;
+    let password = Zeroizing::new(input.password);
+    let password_confirm = Zeroizing::new(input.password_confirm);
 
     // Account-first onboarding (account-lifecycle.md 2.1.1): the account record
     // is created without a principal DID. The client completes cold-root custody
@@ -107,8 +126,8 @@ pub async fn post_register(
             } else {
                 None
             },
-            password: input.password,
-            password_confirm: input.password_confirm,
+            password,
+            password_confirm,
             user_agent,
             ip_address,
             requester,
@@ -155,6 +174,12 @@ pub async fn post_register(
 
     let step = next_registration_step(&registration, email_verified, phone_verified);
 
+    let cookie_jar = depot.cookie_jar(req)?;
+    let cookie_jar = UserRegistrationSessions::load(&cookie_jar)
+        .add(&registration)
+        .save(cookie_jar, &clock);
+    cookie_jar.write_to_response(res);
+
     Ok(Json(RegisterOutcome {
         status: "success".to_owned(),
         id: Some(registration.id.to_string()),
@@ -187,6 +212,7 @@ pub async fn get_registration(
         .ok_or(RouteError::BadRequest("missing id".into()))?
         .parse()
         .map_err(|_| RouteError::BadRequest("invalid id".into()))?;
+    let _ = require_registration_owner(req, depot, id)?;
 
     let repo_factory = depot.repo_factory()?;
     let mut repo = repo_factory.read().await?;
@@ -204,7 +230,7 @@ pub async fn get_registration(
         id: status.registration.id.to_string(),
         handle: status.registration.localpart,
         email_pending: status.email_pending,
-        pending_email: status.pending_email,
+        pending_email: status.pending_email.as_deref().map(super::mask_email),
         phone_pending: status.phone_pending,
         steps_completed: status.steps_completed,
         next_step: status.next_step,
@@ -237,6 +263,7 @@ pub async fn post_verify_email(
         .ok_or(RouteError::BadRequest("missing id".into()))?
         .parse()
         .map_err(|_| RouteError::BadRequest("invalid id".into()))?;
+    let _ = require_registration_owner(req, depot, id)?;
 
     let input: VerifyEmailInput = req
         .parse_json()
@@ -308,6 +335,7 @@ pub async fn post_resend_verification(
         .ok_or(RouteError::BadRequest("missing id".into()))?
         .parse()
         .map_err(|_| RouteError::BadRequest("invalid id".into()))?;
+    let _ = require_registration_owner(req, depot, id)?;
 
     let repo_factory = depot.repo_factory()?;
     let limiter = depot.limiter()?;
@@ -369,6 +397,7 @@ pub async fn post_change_email(
         .ok_or(RouteError::BadRequest("missing id".into()))?
         .parse()
         .map_err(|_| RouteError::BadRequest("invalid id".into()))?;
+    let _ = require_registration_owner(req, depot, id)?;
 
     let input: ChangeRegistrationEmailInput = req
         .parse_json()
@@ -457,6 +486,7 @@ pub async fn post_verify_phone(
         .ok_or(RouteError::BadRequest("missing id".into()))?
         .parse()
         .map_err(|_| RouteError::BadRequest("invalid id".into()))?;
+    let _ = require_registration_owner(req, depot, id)?;
 
     let input: VerifyPhoneInput = req
         .parse_json()
@@ -534,6 +564,7 @@ pub async fn post_display_name(
         .ok_or(RouteError::BadRequest("missing id".into()))?
         .parse()
         .map_err(|_| RouteError::BadRequest("invalid id".into()))?;
+    let _ = require_registration_owner(req, depot, id)?;
 
     let input: DisplayNameInput = req
         .parse_json()
@@ -606,6 +637,7 @@ pub async fn post_finish(
         .ok_or(RouteError::BadRequest("missing id".into()))?
         .parse()
         .map_err(|_| RouteError::BadRequest("invalid id".into()))?;
+    let (cookie_jar, registration_sessions) = require_registration_owner(req, depot, id)?;
 
     let site_config = depot.site_config()?;
     let station = depot.station()?;
@@ -632,7 +664,6 @@ pub async fn post_finish(
         .get("user-agent")
         .and_then(|h| h.to_str().ok())
         .map(std::borrow::ToOwned::to_owned);
-    let cookie_jar = depot.cookie_jar(req)?;
 
     let repo = repo_factory.create().await?;
 
@@ -642,7 +673,7 @@ pub async fn post_finish(
         &clock,
         station.as_ref(),
         id,
-        None,
+        Some(true),
         site_config.registration_token_required,
         site_config.bootstrap_admin_token.as_deref(),
         input.bootstrap_admin_token,
@@ -674,8 +705,12 @@ pub async fn post_finish(
         .record_browser_session(&clock, &completed.user_session)
         .await;
 
-    // Set the session cookie to log the user in
-    let cookie_jar = cookie_jar.set_session(&completed.user_session);
+    // Clear the completed registration from the registration cookie and set the
+    // browser session cookie to log the user in.
+    let cookie_jar = registration_sessions
+        .remove(id)
+        .save(cookie_jar, &clock)
+        .set_session(&completed.user_session);
     cookie_jar.write_to_response(res);
 
     let post_auth_action = completed.registration.post_auth_action.clone();
@@ -684,4 +719,207 @@ pub async fn post_finish(
         error: None,
         post_auth_action,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use coauth_data::RepositoryAccess;
+    use coauth_data::user::{UserEmailRepository, UserRegistrationRepository};
+    use hyper::{Request, StatusCode};
+
+    use crate::handlers::test_utils::{
+        CookieHelper, RequestBuilderExt, ResponseExt, TestState, setup, test_site_config,
+        unique_test_nonce,
+    };
+
+    #[tokio::test]
+    async fn registration_steps_enforce_cookie_ownership_and_mask_pending_email() {
+        setup();
+        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let mut config = test_site_config();
+        config.password_registration_contact_required = true;
+        let state = TestState::from_pool_with_site_config(pool.clone(), config)
+            .await
+            .unwrap();
+
+        let nonce = unique_test_nonce();
+        let handle = format!("reg-owner-{nonce}");
+        let email = format!("secretalice-{nonce}@example.com");
+
+        let start_res = state
+            .request(
+                Request::post("/_coauth/account/auth/register").json(serde_json::json!({
+                    "handle": handle,
+                    "email": email,
+                    "phone": null,
+                    "password": "1amTester!2026LongEnough",
+                    "password_confirm": "1amTester!2026LongEnough",
+                    "captcha_token": null,
+                    "post_auth_action": null
+                })),
+            )
+            .await;
+        start_res.assert_status(StatusCode::OK);
+        assert!(
+            start_res
+                .headers()
+                .contains_key(crate::server::ARKRET_REQUEST_ID_HEADER)
+        );
+        let started: coauth_account_types::RegisterOutcome = start_res.json();
+        assert_eq!(started.status, "success");
+        let reg_id = started.id.expect("registration id");
+        assert_eq!(started.next_step.as_deref(), Some("verify_email"));
+
+        let owner_cookies = CookieHelper::new();
+        owner_cookies.import_response(&start_res);
+
+        // Unauthenticated callers without the registration cookie get 403 on all step endpoints.
+        for (method, path, body) in [
+            (
+                "GET",
+                format!("/_coauth/account/auth/register/{reg_id}"),
+                None,
+            ),
+            (
+                "POST",
+                format!("/_coauth/account/auth/register/{reg_id}/verify-email"),
+                Some(serde_json::json!({"code": "000000"})),
+            ),
+            (
+                "POST",
+                format!("/_coauth/account/auth/register/{reg_id}/resend-verification"),
+                Some(serde_json::json!({})),
+            ),
+            (
+                "POST",
+                format!("/_coauth/account/auth/register/{reg_id}/change-email"),
+                Some(serde_json::json!({"email": "attacker@example.com"})),
+            ),
+            (
+                "POST",
+                format!("/_coauth/account/auth/register/{reg_id}/verify-phone"),
+                Some(serde_json::json!({"code": "000000"})),
+            ),
+            (
+                "POST",
+                format!("/_coauth/account/auth/register/{reg_id}/display-name"),
+                Some(serde_json::json!({"skip": true})),
+            ),
+            (
+                "POST",
+                format!("/_coauth/account/auth/register/{reg_id}/finish"),
+                Some(serde_json::json!({})),
+            ),
+        ] {
+            let req = match (method, body) {
+                ("GET", _) => Request::get(&path).empty(),
+                ("POST", Some(json)) => Request::post(&path).json(json),
+                _ => unreachable!(),
+            };
+            let res = state.request(req).await;
+            res.assert_status(StatusCode::FORBIDDEN);
+            assert!(!res.body().contains("secretalice"));
+        }
+
+        // Owner receives masked pending_email on GET /register/:id.
+        let status_res = state
+            .request(owner_cookies.with_cookies(
+                Request::get(format!("/_coauth/account/auth/register/{reg_id}")).empty(),
+            ))
+            .await;
+        status_res.assert_status(StatusCode::OK);
+        let status_json: serde_json::Value = status_res.json();
+        assert_eq!(status_json["pending_email"], "s***@example.com");
+        assert!(!status_res.body().contains("secretalice"));
+
+        // Verify email with a seeded code from the DB, set display name, and finish.
+        let reg_ulid: ulid::Ulid = reg_id.parse().unwrap();
+        let mut repo = state.repository().await.unwrap();
+        let reg = repo
+            .user_registration()
+            .lookup(reg_ulid)
+            .await
+            .unwrap()
+            .unwrap();
+        let email_auth = repo
+            .user_email()
+            .lookup_authentication(reg.email_authentication_id.unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut rng = state.rng();
+        let code = repo
+            .user_email()
+            .add_authentication_code(
+                &mut rng,
+                &state.clock,
+                chrono::Duration::minutes(10),
+                &email_auth,
+                "654321".to_owned(),
+            )
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+
+        let verify_res = state
+            .request(
+                owner_cookies.with_cookies(
+                    Request::post(format!(
+                        "/_coauth/account/auth/register/{reg_id}/verify-email"
+                    ))
+                    .json(serde_json::json!({"code": code.code})),
+                ),
+            )
+            .await;
+        verify_res.assert_status(StatusCode::OK);
+        let verify_json: serde_json::Value = verify_res.json();
+        assert_eq!(verify_json["status"], "success");
+        assert_eq!(verify_json["next_step"], "display_name");
+
+        let display_res = state
+            .request(
+                owner_cookies.with_cookies(
+                    Request::post(format!(
+                        "/_coauth/account/auth/register/{reg_id}/display-name"
+                    ))
+                    .json(serde_json::json!({"display_name": "Alice Tester"})),
+                ),
+            )
+            .await;
+        display_res.assert_status(StatusCode::OK);
+        let display_json: serde_json::Value = display_res.json();
+        assert_eq!(display_json["status"], "success");
+
+        let finish_res = state
+            .request(
+                owner_cookies.with_cookies(
+                    Request::post(format!("/_coauth/account/auth/register/{reg_id}/finish"))
+                        .json(serde_json::json!({})),
+                ),
+            )
+            .await;
+        finish_res.assert_status(StatusCode::OK);
+        let finish_json: serde_json::Value = finish_res.json();
+        assert_eq!(finish_json["status"], "success");
+
+        // Finishing removes the registration ID from the cookie and logs the user in.
+        owner_cookies.import_response(&finish_res);
+        let after_finish_status = state
+            .request(owner_cookies.with_cookies(
+                Request::get(format!("/_coauth/account/auth/register/{reg_id}")).empty(),
+            ))
+            .await;
+        after_finish_status.assert_status(StatusCode::FORBIDDEN);
+
+        let viewer_res = state
+            .request(owner_cookies.with_cookies(Request::get("/_coauth/self/viewer").empty()))
+            .await;
+        viewer_res.assert_status(StatusCode::OK);
+        let viewer: coauth_account_types::ViewerOutcome = viewer_res.json();
+        assert!(viewer.viewer.as_user().is_some());
+
+        state.shutdown().await;
+    }
 }

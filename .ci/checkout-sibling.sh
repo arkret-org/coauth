@@ -58,12 +58,10 @@ revision_for() {
   printf '%s' "${result%%$'\t'*}"
 }
 
-revision="${3:-$(revision_for "$repo")}"
-checkout_exact "$repo" "$dest" "$revision"
-
-# Complete the same Coland dependency layout for every branch run.
-if [[ "$repo" == coland ]]; then
-  for sibling in arkret-rust-sdk floria arkret garth bridges; do
-    bash "$script_dir/checkout-sibling.sh" "$sibling" "$(dirname -- "$dest")/$sibling"
-  done
+revision="${3:-}"
+if [[ -z "$revision" && "$repo" == arkret-rust-sdk && "${GITHUB_REF_TYPE:-}" == tag ]]; then
+  # Use the same immutable SDK for native binaries and container images.
+  revision=024dbe3dc96c0d41a4cd17146c0ac4da7cf242f5
 fi
+revision="${revision:-$(revision_for "$repo")}"
+checkout_exact "$repo" "$dest" "$revision"

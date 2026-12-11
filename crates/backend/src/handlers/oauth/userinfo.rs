@@ -76,6 +76,9 @@ impl From<crate::handlers::common::RouteError> for RouteError {
 
 impl Scribe for RouteError {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         let event_id = sentry::capture_error(&self);
 
         match self {
@@ -83,10 +86,21 @@ impl Scribe for RouteError {
             | Self::InvalidSigningKey
             | Self::NoSuchClient(_)
             | Self::NoSuchUser(_) => {
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(&self);
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "OAuth userinfo endpoint failed"
+                );
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-                res.render(Text::Plain(self.to_string()));
+                res.render(Text::Plain("Internal server error"));
             }
             Self::AuthorizationVerificationError(_) | Self::Unauthorized => {
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %self,
+                    "OAuth userinfo request unauthorized"
+                );
                 res.status_code(StatusCode::UNAUTHORIZED);
             }
         }
@@ -237,5 +251,27 @@ mod tests {
         assert_eq!(value["handle"], "alice:auth.example.com");
         assert!(value.get("username").is_none());
         assert!(value.get("preferred_username").is_none());
+    }
+
+    #[tokio::test]
+    async fn userinfo_internal_errors_sanitize_body_and_omit_ulids() {
+        use salvo::prelude::*;
+        use salvo::test::ResponseExt as _;
+        use ulid::Ulid;
+
+        let secret_ulid = Ulid::generate();
+        for err in [
+            super::RouteError::NoSuchClient(secret_ulid),
+            super::RouteError::NoSuchUser(secret_ulid),
+            super::RouteError::Internal(Box::new(std::io::Error::other("secret db error"))),
+        ] {
+            let mut res = Response::new();
+            err.render(&mut res);
+            assert_eq!(res.status_code, Some(StatusCode::INTERNAL_SERVER_ERROR));
+            let body = res.take_string().await.unwrap();
+            assert_eq!(body, "Internal server error");
+            assert!(!body.contains(&secret_ulid.to_string()));
+            assert!(!body.contains("secret db error"));
+        }
     }
 }

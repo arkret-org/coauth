@@ -199,6 +199,9 @@ impl Header for WwwAuthenticate {
 
 impl Scribe for UserAuthorizationError {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         match self {
             Self::BadForm(_) | Self::InvalidHeader | Self::TokenInFormAndHeader => {
                 let mut headers = HeaderMap::new();
@@ -213,8 +216,14 @@ impl Scribe for UserAuthorizationError {
                 }
             }
             Self::Internal(e) => {
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(e.as_ref());
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "User authorization extraction failed internally"
+                );
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-                res.render(Text::Plain(e.to_string()));
+                res.render(Text::Plain("Internal server error"));
             }
         }
     }
@@ -225,6 +234,9 @@ where
     E: ToString + Send,
 {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         match self {
             Self::MissingForm | Self::MissingToken => {
                 let mut headers = HeaderMap::new();
@@ -263,8 +275,13 @@ where
                 }
             }
             Self::Internal(e) => {
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %e.to_string(),
+                    "User authorization verification failed internally"
+                );
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-                res.render(Text::Plain(e.to_string()));
+                res.render(Text::Plain("Internal server error"));
             }
         }
     }
@@ -343,5 +360,33 @@ impl<'ex> Extractible<'ex> for UserAuthorization {
         _depot: &'ex mut Depot,
     ) -> Result<Self, UserAuthorizationError> {
         Self::extract_from_request(req).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use salvo::test::ResponseExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn user_authorization_internal_errors_sanitize_body() {
+        let mut res1 = Response::new();
+        UserAuthorizationError::Internal(Box::new(std::io::Error::other("secret extract err")))
+            .render(&mut res1);
+        assert_eq!(res1.status_code, Some(StatusCode::INTERNAL_SERVER_ERROR));
+        let body1 = res1.take_string().await.unwrap();
+        assert_eq!(body1, "Internal server error");
+        assert!(!body1.contains("secret extract err"));
+
+        let mut res2 = Response::new();
+        AuthorizationVerificationError::<std::io::Error>::Internal(std::io::Error::other(
+            "secret verify err",
+        ))
+        .render(&mut res2);
+        assert_eq!(res2.status_code, Some(StatusCode::INTERNAL_SERVER_ERROR));
+        let body2 = res2.take_string().await.unwrap();
+        assert_eq!(body2, "Internal server error");
+        assert!(!body2.contains("secret verify err"));
     }
 }

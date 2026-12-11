@@ -79,7 +79,7 @@ syn = "3.0"
 aead = { version = "0.6.1", default-features = false, features = ["alloc"] }
 anyhow = "1.0.104"
 arc-swap = "1.9.2"
-argon2 = { version = "0.5.3", features = ["password-hash", "std"] }
+argon2 = { version = "0.5.3", features = ["password-hash", "std", "zeroize"] }
 # Arkret v1 protocol SDK pieces are consumed from their direct owner crates.
 # `arkret-signatures` (with the `signer` feature) provides the production
 # Ed25519 backend used by the service-identity and policy signers.
@@ -417,8 +417,7 @@ x509-cert = "0.2.5"
 zeroize = "1.9.0"
 zxcvbn = "3.1.1"
 
-# The backend's cross-service tests link both applications. Optimize the test
-# binary for size so its unwind information fits Apple's 24-bit offsets.
+# Keep the test binary compact so its unwind tables fit platform archive and offset limits.
 [profile.test]
 opt-level = "s"
 codegen-units = 8
@@ -426,9 +425,6 @@ incremental = false
 
 # A few profile opt-level tweaks to make the test suite run faster.
 [profile.dev.package]
-# Full type debug information exceeds MSVC's COFF archive offset capacity for
-# this dependency. Keep source/line backtraces without the oversized type data.
-coland-storage-postgres.debug = "line-tables-only"
 argon2.opt-level = 3
 bcrypt.opt-level = 3
 block-buffer.opt-level = 3

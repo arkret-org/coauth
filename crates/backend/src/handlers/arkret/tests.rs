@@ -1539,41 +1539,11 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
 
     let station = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path(
-            "/_arkret/self/agents/ak:did_core:web:agent.example",
-        ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "agent": {
-                "agent_id": "ak:did_core:web:agent.example",
-                "slug": "agent",
-                "lifecycle": "active",
-                "readiness": {
-                    "state": "not_ready",
-                    "blockers": ["runtime_key_missing", "pairing_open"]
-                },
-                "presence": {
-                    "state": "unknown",
-                    "expires_at": "2099-01-01T00:00:00.000Z",
-                    "refresh_at": "2098-12-31T23:59:00.000Z"
-                }
-            },
-            "key_state": {
-                "agent_id": "ak:did_core:web:agent.example",
-                "controller_account_id": {
-                    "principal_id": "ak:did_core:web:controller.example",
-                    "station_id": "ak:did_core:web:station.example"
-                },
-                "principal_control_realm_id": "ak:realm:Aa0HGvOq8Bsl1PLw19X-9sJ3Zdu6M7N-HDm-MebQoQcG",
-                "controller_authorization_ref": "did:web:agent.example#managed-controller",
-                "requested_scope": {
-                    "actions": ["ak.message.create"],
-                    "resources": []
-                },
-                "pairing_request_id": "agent-pairing-request",
-                "pairing_expires_at": "2099-01-01T00:00:00.000Z",
-                "active_authorizations": []
-            }
-        })))
+        .and(path("/_arkret/self/agents/ak:did_core:web:agent.example"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(crate::handlers::account::agents::test_issuer_view("active")),
+        )
         .mount(&station)
         .await;
     state.arkret_config.stations[0].endpoint = station.uri().parse().unwrap();

@@ -935,6 +935,3 @@ mod controller_gate_http_regression {
         }
     }
 }
-
-#[cfg(test)]
-mod origin_tests;

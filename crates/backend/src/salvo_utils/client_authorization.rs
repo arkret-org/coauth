@@ -353,6 +353,9 @@ pub enum ClientAuthorizationError {
 
 impl Scribe for ClientAuthorizationError {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         let sentry_event_id = record_error!(self, Self::Internal(_));
 
         let (status, body) = match &self {
@@ -364,21 +367,35 @@ impl Scribe for ClientAuthorizationError {
                 ),
             ),
 
-            ClientAuthorizationError::BadForm(err) => (
-                StatusCode::BAD_REQUEST,
-                ClientError::from(ClientErrorCode::InvalidRequest).with_description(err.clone()),
-            ),
+            ClientAuthorizationError::BadForm(err) => {
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %err,
+                    "Failed to deserialize OAuth client authorization form"
+                );
+                (
+                    StatusCode::BAD_REQUEST,
+                    ClientError::new(
+                        ClientErrorCode::InvalidRequest,
+                        "Could not deserialize request body",
+                    ),
+                )
+            }
 
             ClientAuthorizationError::ClientIdMismatch { .. } => (
                 StatusCode::BAD_REQUEST,
-                ClientError::from(ClientErrorCode::InvalidGrant)
-                    .with_description(format!("{self}")),
+                ClientError::new(
+                    ClientErrorCode::InvalidGrant,
+                    "client_id in form does not match credential",
+                ),
             ),
 
             ClientAuthorizationError::UnsupportedClientAssertion { .. } => (
                 StatusCode::BAD_REQUEST,
-                ClientError::from(ClientErrorCode::InvalidRequest)
-                    .with_description(format!("{self}")),
+                ClientError::new(
+                    ClientErrorCode::InvalidRequest,
+                    "Unsupported client_assertion_type",
+                ),
             ),
 
             ClientAuthorizationError::MissingCredentials => (
@@ -399,10 +416,18 @@ impl Scribe for ClientAuthorizationError {
                 ClientError::new(ClientErrorCode::InvalidRequest, "Invalid client_assertion"),
             ),
 
-            ClientAuthorizationError::Internal(e) => (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ClientError::from(ClientErrorCode::ServerError).with_description(format!("{e}")),
-            ),
+            ClientAuthorizationError::Internal(e) => {
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(e.as_ref());
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "OAuth client authorization failed internally"
+                );
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ClientError::from(ClientErrorCode::ServerError),
+                )
+            }
         };
 
         res.status_code(status);
@@ -678,5 +703,27 @@ mod tests {
             .await,
             Err(CredentialsVerificationError::InvalidAssertionClaims)
         ));
+    }
+
+    #[tokio::test]
+    async fn client_authorization_error_render_sanitizes_internal_and_parser_errors() {
+        use salvo::test::ResponseExt as _;
+
+        let mut internal_res = Response::new();
+        ClientAuthorizationError::Internal(Box::new(std::io::Error::other("internal secret")))
+            .render(&mut internal_res);
+        assert_eq!(
+            internal_res.status_code,
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        let internal_body = internal_res.take_string().await.unwrap();
+        assert!(!internal_body.contains("internal secret"));
+
+        let mut form_res = Response::new();
+        ClientAuthorizationError::BadForm("serde parser stack detail".to_owned())
+            .render(&mut form_res);
+        assert_eq!(form_res.status_code, Some(StatusCode::BAD_REQUEST));
+        let form_body = form_res.take_string().await.unwrap();
+        assert!(!form_body.contains("serde parser stack detail"));
     }
 }

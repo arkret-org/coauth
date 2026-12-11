@@ -148,7 +148,7 @@ pub(super) fn build_account_api_router(router: Router) -> Router {
         .push(Router::with_path("/.well-known/arkret/openapi.yaml").get(arkret_doc_yaml))
 }
 
-fn account_api_subrouters() -> (Router, Router) {
+pub(super) fn account_api_subrouters() -> (Router, Router) {
     use crate::handlers::account::{
         approval, auth, avatar, bootstrap_admin_status, emails, invite_relay, journey,
         linked_accounts, notification_prefs, oauth_clients, password, recovery, register, sessions,
@@ -514,7 +514,7 @@ async fn arkret_not_found(res: &mut Response) {
 /// Derive method failures from the same routes that dispatch the handlers.
 /// Only a matched method validates the operation binding; unknown paths and wrong
 /// methods keep their protocol errors without a second path/method registry.
-fn finish_arkret_routes(mut router: Router) -> Router {
+pub(super) fn finish_arkret_routes(mut router: Router) -> Router {
     use std::sync::Arc;
 
     use salvo::routing::FilterInfo;
@@ -527,9 +527,9 @@ fn finish_arkret_routes(mut router: Router) -> Router {
                     methods.push(method);
                 }
             }
-            method_route.hoops_mut().push(Arc::new(
-                crate::server::arkret_operation_binding_middleware,
-            ));
+            method_route
+                .hoops_mut()
+                .push(Arc::new(crate::server::arkret_operation_binding_middleware));
         }
         methods.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
         methods.dedup();
@@ -668,9 +668,132 @@ mod method_boundary_tests {
     }
 }
 
-pub(super) fn build_arkret_protocol_openapi_doc(arkret_router: &Router) -> salvo::oapi::OpenApi {
-    salvo::oapi::OpenApi::new("Arkret Protocol API", env!("CARGO_PKG_VERSION"))
-        .merge_router(arkret_router)
+fn join_route_path(prefix: &str, segment: &str) -> String {
+    let trimmed = segment.trim_matches('/');
+    if trimmed.is_empty() {
+        prefix.to_owned()
+    } else if prefix.is_empty() {
+        format!("/{trimmed}")
+    } else {
+        format!("{prefix}/{trimmed}")
+    }
+}
+
+pub(super) fn collect_arkret_protocol_routes(
+    arkret_router: &Router,
+) -> anyhow::Result<Vec<arkret_wire::MountedHttpRoute>> {
+    let mut routes = Vec::new();
+    collect_arkret_routes_node(arkret_router, "", &[], &mut routes)?;
+    if routes.is_empty() {
+        anyhow::bail!("Arkret protocol router contains no mounted HTTP operations");
+    }
+    Ok(routes)
+}
+
+fn collect_arkret_routes_node(
+    router: &Router,
+    current_path: &str,
+    inherited_methods: &[http::Method],
+    routes: &mut Vec<arkret_wire::MountedHttpRoute>,
+) -> anyhow::Result<()> {
+    use salvo::routing::FilterInfo;
+
+    let mut next_path = current_path.to_owned();
+    let mut node_methods = Vec::new();
+    for filter in router.filters() {
+        match filter.info() {
+            FilterInfo::Path(segment) => {
+                next_path = join_route_path(&next_path, &segment);
+            }
+            FilterInfo::Method(method) => {
+                node_methods.push(method);
+            }
+            FilterInfo::Scheme(_)
+            | FilterInfo::Host(_)
+            | FilterInfo::Port(_)
+            | FilterInfo::Other(_) => {
+                anyhow::bail!("unsupported route filter on Arkret protocol router at {next_path}");
+            }
+        }
+    }
+
+    if !inherited_methods.is_empty() && !node_methods.is_empty() {
+        anyhow::bail!("nested HTTP method filters on Arkret protocol route at {next_path}");
+    }
+
+    let effective_methods: Vec<http::Method> = if node_methods.is_empty() {
+        inherited_methods.to_vec()
+    } else {
+        node_methods
+    };
+
+    if next_path.contains('*') {
+        let is_canonical_catch_all = next_path == "/_arkret/{**rest}"
+            && effective_methods.is_empty()
+            && router.routers().is_empty()
+            && router
+                .goal
+                .as_ref()
+                .is_some_and(|goal| goal.type_id() == std::any::TypeId::of::<arkret_not_found>());
+        if is_canonical_catch_all {
+            return Ok(());
+        }
+        anyhow::bail!("illegal wildcard in Arkret protocol route: {next_path}");
+    }
+
+    if let Some(goal) = &router.goal {
+        if effective_methods.is_empty() {
+            let is_method_not_allowed_wrapper = goal.type_id()
+                == std::any::TypeId::of::<ArkretMethodNotAllowed>()
+                && !router.routers().is_empty();
+            if !is_method_not_allowed_wrapper {
+                anyhow::bail!(
+                    "unbound handler without HTTP method filter on Arkret route: {next_path}"
+                );
+            }
+        } else {
+            for method in &effective_methods {
+                if *method == http::Method::OPTIONS {
+                    continue;
+                }
+                if !next_path.starts_with("/_arkret/") {
+                    anyhow::bail!(
+                        "non-Arkret route mounted in protocol router: {} {next_path}",
+                        method.as_str()
+                    );
+                }
+                routes.push(arkret_wire::MountedHttpRoute::new(
+                    method.as_str(),
+                    next_path.clone(),
+                ));
+            }
+        }
+    } else if router.routers().is_empty() {
+        anyhow::bail!("empty Arkret route node without handler or children at {next_path}");
+    }
+
+    for child in router.routers() {
+        collect_arkret_routes_node(child, &next_path, &effective_methods, routes)?;
+    }
+
+    Ok(())
+}
+
+pub(super) fn try_build_arkret_protocol_openapi_doc(
+    arkret_router: &Router,
+) -> anyhow::Result<serde_json::Value> {
+    let routes = collect_arkret_protocol_routes(arkret_router)?;
+    let options = arkret_wire::OpenApiProjectionOptions {
+        title: Some("Arkret Protocol API".to_owned()),
+        version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+        ..Default::default()
+    };
+    Ok(arkret_wire::project_canonical_openapi(&routes, &options)?)
+}
+
+pub(super) fn build_arkret_protocol_openapi_doc(arkret_router: &Router) -> serde_json::Value {
+    try_build_arkret_protocol_openapi_doc(arkret_router)
+        .expect("live Arkret protocol router must project cleanly from canonical OpenAPI")
 }
 
 /// Mount the admin API routes without the generated OpenAPI document and the

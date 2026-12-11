@@ -702,21 +702,35 @@ pub fn settings(scope: &Scope) -> View {
                             "/account/email-auth/start",
                             serde_json::json!({"email":values[0],"password":null,"language":"en"}),
                         )
-                        .await?;
+                        .await
+                        .map_err(|err| {
+                            if err == "unauthorized"
+                                || err == "invalid_token"
+                                || err.contains("(401")
+                                || err.contains("(403")
+                            {
+                                crate::translations::t("ui-not-authenticated")
+                            } else {
+                                err
+                            }
+                        })?;
                         match result.status {
-                            AddEmailStatus::Added => {
-                                let email = result.email.ok_or(crate::translations::t(
+                            AddEmailStatus::Started => {
+                                let auth = result.authentication.ok_or(crate::translations::t(
                                     "ui-email-response-did-not-provide-a-verification-id",
                                 ))?;
-                                go(&format!("/emails/{}/verify", encode(&email.id)))?;
+                                go(&format!("/emails/{}/verify", encode(&auth.id)))?;
                                 Ok(None)
                             }
-                            AddEmailStatus::Exists => Err(crate::translations::t(
-                                "ui-this-email-address-is-already-in-use",
-                            )),
-                            AddEmailStatus::Invalid => {
+                            AddEmailStatus::InvalidEmailAddress => {
                                 Err(crate::translations::t("ui-invalid-email-address"))
                             }
+                            AddEmailStatus::IncorrectPassword => {
+                                Err(crate::translations::t("ui-current-password-is-incorrect"))
+                            }
+                            AddEmailStatus::RateLimited => Err(crate::translations::t(
+                                "ui-please-wait-a-moment-and-try-again",
+                            )),
                             AddEmailStatus::Denied => Err(format!(
                                 "{} {}",
                                 crate::translations::t("ui-email-denied"),

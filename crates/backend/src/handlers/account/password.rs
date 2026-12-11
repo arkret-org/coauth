@@ -86,6 +86,8 @@ pub async fn set_password(
         .parse_json()
         .await
         .map_err(|_| RouteError::BadRequest("invalid json body".into()))?;
+    let current_password = input.current_password.map(Zeroizing::new);
+    let new_password = Zeroizing::new(input.new_password);
 
     let config = depot.site_config()?;
     let password_manager = depot.password_manager()?;
@@ -116,8 +118,8 @@ pub async fn set_password(
         &limiter,
         requester_fingerprint,
         user_id,
-        input.current_password.map(Zeroizing::new),
-        Zeroizing::new(input.new_password),
+        current_password,
+        new_password,
         requester.is_admin(),
         config.password_change_allowed,
         keep_browser_session_id,
@@ -129,7 +131,7 @@ pub async fn set_password(
         Err(ChangePasswordError::PasswordDisabled) => Ok(Json(SetPasswordOutcome::status(
             "PASSWORD_CHANGES_DISABLED",
         ))),
-        Err(ChangePasswordError::PasswordTooWeak) => {
+        Err(ChangePasswordError::InvalidNewPassword(_) | ChangePasswordError::PasswordTooWeak) => {
             Ok(Json(SetPasswordOutcome::status("INVALID_NEW_PASSWORD")))
         }
         Err(ChangePasswordError::UserNotFound) => Ok(Json(SetPasswordOutcome::status("NOT_FOUND"))),
@@ -246,6 +248,7 @@ pub async fn set_password_by_recovery(
         .parse_json()
         .await
         .map_err(|_| RouteError::BadRequest("invalid json body".into()))?;
+    let new_password = Zeroizing::new(input.new_password);
 
     if input.requested_trust_boundary.requires_identity_recovery() {
         return Ok(Json(SetPasswordOutcome::device_trust_recovery_required()));
@@ -275,7 +278,7 @@ pub async fn set_password_by_recovery(
         &clock,
         &password_manager,
         &input.ticket,
-        Zeroizing::new(input.new_password),
+        new_password,
         config.account_recovery_allowed,
     )
     .await
@@ -284,9 +287,10 @@ pub async fn set_password_by_recovery(
         Err(CompleteAccountRecoveryError::PasswordDisabled) => Ok(Json(
             SetPasswordOutcome::status("PASSWORD_CHANGES_DISABLED"),
         )),
-        Err(CompleteAccountRecoveryError::PasswordTooWeak) => {
-            Ok(Json(SetPasswordOutcome::status("INVALID_NEW_PASSWORD")))
-        }
+        Err(
+            CompleteAccountRecoveryError::InvalidNewPassword(_)
+            | CompleteAccountRecoveryError::PasswordTooWeak,
+        ) => Ok(Json(SetPasswordOutcome::status("INVALID_NEW_PASSWORD"))),
         Err(CompleteAccountRecoveryError::TicketNotFound) => {
             Ok(Json(SetPasswordOutcome::status("NO_SUCH_RECOVERY_TICKET")))
         }
@@ -581,5 +585,42 @@ mod tests {
             "blocked device-trust request must not consume the recovery ticket"
         );
         repo.cancel().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn set_password_and_recovery_reject_nul_and_over_limit_without_500() {
+        setup();
+        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let mut state = TestState::from_pool(pool.clone()).await.unwrap();
+        state.password_manager = crate::handlers::passwords::PasswordManager::new(
+            0,
+            crate::handlers::passwords::Hasher::bcrypt(
+                Some(4),
+                Some(Zeroizing::new(b"pep123".to_vec())),
+            ),
+        );
+
+        let (_session, ticket) =
+            create_recovery_ticket(&state, "bounds@example.com".to_owned()).await;
+
+        // 71 - 6 = 65 max bytes for this pepper; 66 bytes and NUL must return structured
+        // INVALID_NEW_PASSWORD.
+        for bad_pw in ["a".repeat(66), "valid-pass\0word".to_owned(), String::new()] {
+            let response = state
+                .request(
+                    Request::post("/_coauth/account/password-recovery/set").json(
+                        serde_json::json!({
+                            "ticket": ticket,
+                            "new_password": bad_pw,
+                        }),
+                    ),
+                )
+                .await;
+            response.assert_status(StatusCode::OK);
+            let body: serde_json::Value = response.json();
+            assert_eq!(body["status"], "INVALID_NEW_PASSWORD");
+        }
     }
 }

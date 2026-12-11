@@ -4,6 +4,7 @@ use coauth_account_types::{
 };
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::{DepotExt, RouteError, make_clock, make_rng};
 use crate::handlers::account::service::profile::{
@@ -95,6 +96,7 @@ pub async fn deactivate_user(
         .parse_json()
         .await
         .map_err(|_| RouteError::BadRequest("invalid json body".into()))?;
+    let password = input.password.map(Zeroizing::new);
 
     let config = depot.site_config()?;
     let password_manager = depot.password_manager()?;
@@ -120,7 +122,7 @@ pub async fn deactivate_user(
         station.as_ref(),
         &keyring,
         service_id.as_str(),
-        input.password,
+        password,
         input.principal_erase,
         &issuer_context,
     )

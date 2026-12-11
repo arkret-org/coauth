@@ -22,10 +22,12 @@ Out-of-scope:
 - Self-hosted dev defaults intended to be overridden in production
 - Theoretical issues without practical exploitation
 
-## Event scope
+## Security Invariants
 
-The read projection's `effective_scope` must match the signed Event and
-the encryption scope of its payload. The wire rejects `discussion_realm_ref`.
+- Session-bound account, registration, and email verification endpoints verify caller ownership server-side via authenticated session or encrypted registration-session cookies before returning or mutating protected contact details.
+- External HTTP error responses and policy denial payloads emit stable, sanitized messages without exposing internal error cause chains, internal identifiers, or policy engine diagnostics; full diagnostics are logged server-side with `x-arkret-request-id` correlation and without secrets.
+- Cedar policy evaluation fails closed on runtime evaluation errors and on missing required dynamic policy data (`context.data.*`).
+- Coauth maintains strict runtime isolation from Coland and communicates with Stations only over configured network endpoints and authenticated channels.
 
 Violations of these invariants are treated as security issues.
 

@@ -52,7 +52,7 @@ allow = [
     "Zlib",
 ]
 
-# Bundled libpq used by the Coland PostgreSQL test adapter retains PostgreSQL's
+# Bundled libpq used by coauth-storage-postgres test-support retains PostgreSQL's
 # permissive license; do not allow that license for unrelated dependencies.
 [[licenses.exceptions]]
 name = "pq-src"
@@ -88,8 +88,8 @@ deny = [
         "openssl",
         "webauthn-attestation-ca",
         "webauthn-rs-core",
-        # Bundled libpq's TLS backend, reached through the Coland PostgreSQL
-        # test adapter. Disabling this feature would remove PostgreSQL TLS.
+        # Bundled libpq's TLS backend, reached through coauth-storage-postgres
+        # test-support (`pq-src`). Disabling this feature would remove PostgreSQL TLS.
         "pq-src",
     ] },
     { name = "native-tls" },

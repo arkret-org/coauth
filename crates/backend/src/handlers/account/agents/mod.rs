@@ -17,6 +17,8 @@ pub use error_matrix::{
     AgentAuthRejection, PAUSED_REVOCATION_FRESHNESS_WINDOW, enforce_agent_lifecycle_gate,
     enforce_paused_revocation_freshness, enforce_verification_method_binding,
 };
+#[cfg(test)]
+pub(crate) use session_proof::test_issuer_view;
 pub use session_proof::{
     AGENT_SESSION_MAX_TTL, AgentSessionAuthorization, AgentSessionProofError,
     enforce_authoritative_agent_lifecycle, fetch_agent_participation_overlay,

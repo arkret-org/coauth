@@ -112,8 +112,8 @@ impl PolicyFactory {
 
     /// Whether the underlying backend consumes dynamic policy data.
     ///
-    /// Returns `false` for static backends (e.g. Cedar), allowing callers to
-    /// skip periodic polling of the database.
+    /// Returns `false` for static providers, allowing callers to skip
+    /// periodic polling of the database.
     #[must_use]
     pub fn supports_dynamic_data(&self) -> bool {
         self.inner.supports_dynamic_data()

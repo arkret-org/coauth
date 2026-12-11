@@ -96,6 +96,19 @@ pub fn constant_time_token_eq(left: &str, right: &str) -> bool {
     left.ct_eq(&right).into()
 }
 
+fn hasher_from_loaded(
+    algorithm: coauth_config::passwords::Algorithm,
+    cost: Option<u32>,
+    secret: Option<zeroize::Zeroizing<Vec<u8>>>,
+) -> crate::handlers::passwords::Hasher {
+    use crate::handlers::passwords::Hasher;
+    match algorithm {
+        coauth_config::passwords::Algorithm::Pbkdf2 => Hasher::pbkdf2(secret),
+        coauth_config::passwords::Algorithm::Bcrypt => Hasher::bcrypt(cost, secret),
+        coauth_config::passwords::Algorithm::Argon2id => Hasher::argon2id(secret),
+    }
+}
+
 pub async fn password_manager_from_config(
     config: &PasswordsConfig,
 ) -> Result<PasswordManager, anyhow::Error> {
@@ -104,13 +117,18 @@ pub async fn password_manager_from_config(
     }
 
     let (algorithm, cost, secret) = config.load().await?;
-    use crate::handlers::passwords::Hasher;
-    let hasher = match algorithm {
-        coauth_config::passwords::Algorithm::Pbkdf2 => Hasher::pbkdf2(secret),
-        coauth_config::passwords::Algorithm::Bcrypt => Hasher::bcrypt(cost, secret),
-        coauth_config::passwords::Algorithm::Argon2id => Hasher::argon2id(secret),
-    };
-    Ok(PasswordManager::new(config.minimum_complexity(), hasher))
+    let hasher = hasher_from_loaded(algorithm, cost, secret);
+    let legacy = config
+        .load_legacy()
+        .await?
+        .into_iter()
+        .map(|(alg, c, s)| hasher_from_loaded(alg, c, s))
+        .collect();
+    Ok(PasswordManager::with_legacy(
+        config.minimum_complexity(),
+        hasher,
+        legacy,
+    ))
 }
 
 pub fn mailer_from_config(
@@ -589,7 +607,7 @@ pub async fn load_policy_factory_dynamic_data_continuously(
 ) -> Result<(), anyhow::Error> {
     let policy_factory = policy_factory.clone();
 
-    // Static providers (e.g. Cedar) ignore dynamic data, so there is no point
+    // Static providers ignore dynamic data, so there is no point
     // loading it from the database or spawning a periodic refresh task.
     if !policy_factory.supports_dynamic_data() {
         tracing::debug!(
@@ -905,5 +923,39 @@ mod tests {
                 .to_string()
                 .contains("both `secret` and `secret_file`")
         );
+
+        // Legacy schemes are wired through password_manager_from_config and support rehash.
+        let config: PasswordsConfig = serde_json::from_value(serde_json::json!({
+            "scheme": { "algorithm": "argon2id", "secret": "new-pepper" },
+            "legacy_schemes": [
+                { "algorithm": "bcrypt", "cost": 4, "secret": "old-pepper" }
+            ]
+        }))
+        .unwrap();
+        let manager = password_manager_from_config(&config).await.unwrap();
+        let legacy_only: PasswordsConfig = serde_json::from_value(serde_json::json!({
+            "scheme": { "algorithm": "bcrypt", "cost": 4, "secret": "old-pepper" }
+        }))
+        .unwrap();
+        let legacy_manager = password_manager_from_config(&legacy_only).await.unwrap();
+        let (_, legacy_hash) = legacy_manager
+            .hash(&mut rng, Zeroizing::new("hunter2".to_owned()))
+            .await
+            .unwrap();
+        let outcome = manager
+            .verify_for_login(
+                &mut rng,
+                1,
+                Zeroizing::new("hunter2".to_owned()),
+                legacy_hash,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::handlers::passwords::LoginPasswordVerification::Matched {
+                rehashed: Some((1, _))
+            }
+        ));
     }
 }

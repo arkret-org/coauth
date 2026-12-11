@@ -62,8 +62,8 @@ pub trait PolicyProviderFactory: Send + Sync {
 
     /// Whether this provider consumes dynamic policy data.
     ///
-    /// Static providers (e.g. Cedar) ignore dynamic data updates, so callers
-    /// can skip periodic polling of the database for them. Defaults to `false`.
+    /// Static providers ignore dynamic data updates, so callers can skip
+    /// periodic polling of the database for them. Defaults to `false`.
     fn supports_dynamic_data(&self) -> bool {
         false
     }

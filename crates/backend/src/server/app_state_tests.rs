@@ -217,9 +217,7 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
                 .contains("requires a DPoP proof")
         );
 
-        let mut wrong_method = TestClient::get(&handoff)
-            .send(&service)
-            .await;
+        let mut wrong_method = TestClient::get(&handoff).send(&service).await;
         assert_eq!(
             wrong_method.status_code,
             Some(StatusCode::METHOD_NOT_ALLOWED)
@@ -234,11 +232,7 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
         let preflight = TestClient::options(&handoff)
             .add_header("Origin", "https://client.example", true)
             .add_header("Access-Control-Request-Method", "POST", true)
-            .add_header(
-                "Access-Control-Request-Headers",
-                "content-type,dpop",
-                true,
-            )
+            .add_header("Access-Control-Request-Headers", "content-type,dpop", true)
             .send(&service)
             .await;
         assert_eq!(preflight.status_code, Some(StatusCode::NO_CONTENT));

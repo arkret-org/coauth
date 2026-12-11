@@ -167,7 +167,27 @@ impl_from_error_for_route!(self::RouteError: RepositoryError);
 impl Scribe for RouteError {
     fn render(self, res: &mut Response) {
         match self {
-            Self::Internal(_) | Self::LoadFailed => {
+            Self::Internal(ref err) => {
+                let request_id = crate::server::request_id_from_response(res)
+                    .unwrap_or("unavailable")
+                    .to_owned();
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(err.as_ref());
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "Account route failed internally"
+                );
+                res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
+                res.render(Json(serde_json::json!({"error": "internal_error"})));
+            }
+            Self::LoadFailed => {
+                let request_id = crate::server::request_id_from_response(res)
+                    .unwrap_or("unavailable")
+                    .to_owned();
+                tracing::error!(
+                    request_id = %request_id,
+                    "Account route failed to load required database object"
+                );
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
                 res.render(Json(serde_json::json!({"error": "internal_error"})));
             }

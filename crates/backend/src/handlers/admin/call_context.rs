@@ -75,7 +75,9 @@ pub enum CallContextRejection {
 
 impl Scribe for CallContextRejection {
     fn render(self, res: &mut Response) {
-        let response = ErrorOutcome::from_error(&self);
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         let sentry_event_id = record_error!(
             self,
             Self::RepositorySetup(_)
@@ -84,9 +86,11 @@ impl Scribe for CallContextRejection {
                 | Self::LoadUser(_)
         );
 
-        let status = match &self {
+        let (status, response) = match &self {
             CallContextRejection::InvalidAuthorizationHeader
-            | CallContextRejection::MissingAuthorizationHeader => StatusCode::BAD_REQUEST,
+            | CallContextRejection::MissingAuthorizationHeader => {
+                (StatusCode::BAD_REQUEST, ErrorOutcome::from_error(&self))
+            }
 
             CallContextRejection::UnknownAccessToken
             | CallContextRejection::TokenExpired
@@ -94,12 +98,25 @@ impl Scribe for CallContextRejection {
             | CallContextRejection::UserLocked
             | CallContextRejection::InvalidAdminOrg
             | CallContextRejection::MissingScope
-            | CallContextRejection::InvalidAccessTokenType(_) => StatusCode::UNAUTHORIZED,
+            | CallContextRejection::InvalidAccessTokenType(_) => {
+                (StatusCode::UNAUTHORIZED, ErrorOutcome::from_error(&self))
+            }
 
             CallContextRejection::RepositorySetup(_)
             | CallContextRejection::Repository(_)
             | CallContextRejection::LoadSession(_)
-            | CallContextRejection::LoadUser(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            | CallContextRejection::LoadUser(_) => {
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(&self);
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "Admin call context extraction failed internally"
+                );
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    ErrorOutcome::from_error(&std::io::Error::other("Internal server error")),
+                )
+            }
         };
 
         res.status_code(status);
@@ -344,6 +361,29 @@ mod tests {
         assert!(validate_admin_org(Some("ak:org:alpha"), Some("ak:org:beta")).is_err());
         assert!(validate_admin_org(None, Some("ak:org:alpha")).is_err());
         assert_eq!(validate_admin_org(None, None).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn call_context_internal_rejection_sanitizes_ulids_and_sources() {
+        use salvo::test::ResponseExt as _;
+
+        let secret_ulid = Ulid::generate();
+        for err in [
+            CallContextRejection::LoadSession(secret_ulid),
+            CallContextRejection::LoadUser(secret_ulid),
+            CallContextRejection::RepositorySetup(Box::new(std::io::Error::other(
+                "postgres password leak",
+            ))),
+        ] {
+            let mut res = Response::new();
+            err.render(&mut res);
+            assert_eq!(res.status_code, Some(StatusCode::INTERNAL_SERVER_ERROR));
+            let body = res.take_string().await.unwrap();
+            assert!(!body.contains(&secret_ulid.to_string()));
+            assert!(!body.contains("postgres password leak"));
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(json["errors"][0]["title"], "Internal server error");
+        }
     }
 }
 

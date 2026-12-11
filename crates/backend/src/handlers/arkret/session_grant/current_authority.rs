@@ -35,12 +35,10 @@ pub(crate) fn require_current_authority_fresh(
 }
 
 pub(crate) fn current_agent_key_expiry(
-    view: &arkret_models_collaboration::agent_operations::AgentView,
+    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
 ) -> Result<Option<DateTime<Utc>>, ArkretRouteError> {
-    view.key_state
-        .as_ref()
-        .and_then(|state| state.current_key_authorization.as_ref())
-        .and_then(|source| source.reducer_input())
+    view.current_key_authorization
+        .reducer_input()
         .and_then(|event| {
             arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(
                 event,

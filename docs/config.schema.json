@@ -582,7 +582,7 @@
       "description": "IANA registry: JsonWebKeyUse",
       "anyOf": [
         {
-          "const": "signature"
+          "const": "sig"
         },
         {
           "const": "enc"
@@ -1381,6 +1381,14 @@
         },
         "audit_signature_fail_closed": {
           "description": "Require signed admin-audit writes to succeed before committing\nsecurity-sensitive admin mutations. Defaults to `false` so existing\ndeployments tolerate missing service signing keys during rollout; set\nto `true` in production once JWKS publication and key rotation are\noperational.",
+          "type": "boolean"
+        },
+        "allow_recovery_reactivation": {
+          "description": "Explicit deployment policy for deactivated-account Recovery candidates.\nIt permits only fresh account-handoff authentication and the dedicated\ncompleted-PCR reactivation transaction. Ordinary session paths stay denied.",
+          "type": "boolean"
+        },
+        "allow_restricted_recovery_candidates": {
+          "description": "Permit only restricted Recovery Session candidates for non-erased accounts.\nThis never lifts a lock/suspension or authorizes ordinary sessions.",
           "type": "boolean"
         },
         "erasure_request_max_auth_age": {
@@ -2662,13 +2670,20 @@
         },
         "scheme": {
           "description": "Parameters for the active password hashing algorithm",
+          "default": {
+            "algorithm": "argon2id"
+          },
           "allOf": [
             {
               "$ref": "#/definitions/HashingScheme"
             }
-          ],
-          "default": {
-            "algorithm": "argon2id"
+          ]
+        },
+        "legacy_schemes": {
+          "description": "Legacy password hashing schemes accepted during verification and\nautomatically rehashed to `scheme` on successful login",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HashingScheme"
           }
         },
         "minimum_complexity": {
@@ -2683,7 +2698,7 @@
       "additionalProperties": false
     },
     "HashingScheme": {
-      "description": "Parameters for the active password hashing algorithm",
+      "description": "Parameters for a password hashing algorithm",
       "type": "object",
       "properties": {
         "algorithm": {
@@ -2695,13 +2710,14 @@
           ]
         },
         "cost": {
-          "description": "bcrypt work-factor (only relevant for bcrypt)",
+          "description": "bcrypt work-factor (only relevant for bcrypt, 4..=31)",
           "type": [
             "integer",
             "null"
           ],
           "format": "uint32",
-          "minimum": 0,
+          "minimum": 4,
+          "maximum": 31,
           "default": 12
         },
         "secret": {
@@ -2719,10 +2735,10 @@
           ]
         }
       },
+      "additionalProperties": false,
       "required": [
         "algorithm"
-      ],
-      "additionalProperties": false
+      ]
     },
     "Algorithm": {
       "description": "Supported password hashing algorithms",

@@ -10,7 +10,7 @@ use arkret_canonical::canonical_json_bytes;
 use arkret_models_collaboration::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
-use arkret_models_collaboration::agent_operations::AgentView;
+use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
 use arkret_models_collaboration::governance::erasure::ErasureReceiptPackage;
 use arkret_models_collaboration::governance::invite_addressing::{
     InviteDeliveryRequestBody, InviteDeliveryResponseBody,
@@ -235,7 +235,7 @@ impl<'a> PeerProtocolClient<'a> {
     pub async fn get_agent_projection(
         &self,
         agent_id: &arkret_identifiers::DidCoreId,
-    ) -> Result<AgentView, PeerProtocolClientError> {
+    ) -> Result<AgentIssuerView, PeerProtocolClientError> {
         let mut url = self.join_absolute("/_arkret/self/agents")?;
         url.path_segments_mut()
             .map_err(|_| {
@@ -244,12 +244,19 @@ impl<'a> PeerProtocolClient<'a> {
                 )
             })?
             .push(agent_id.as_str());
-        self.get_json(
-            "self_agent_resource_get",
-            url,
-            ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
-        )
-        .await
+        let body: AgentGetResponseBody = self
+            .get_json(
+                "self_agent_resource_get",
+                url,
+                ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
+            )
+            .await?;
+        match body {
+            AgentGetResponseBody::Issuer(view) => Ok(view),
+            _ => Err(PeerProtocolClientError::Response(
+                "owning Station returned non-issuer Agent projection".to_owned(),
+            )),
+        }
     }
 
     fn join_absolute(&self, path: &str) -> Result<Url, PeerProtocolClientError> {

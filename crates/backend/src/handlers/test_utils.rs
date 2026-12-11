@@ -621,6 +621,7 @@ impl TestState {
         };
 
         let router = Router::new()
+            .hoop(crate::server::arkret_request_id_middleware)
             .hoop(InjectTestState(self.clone()))
             .push(Router::with_path("/health").get(crate::handlers::health::get))
             .push(Router::with_path("/livez").get(crate::handlers::health::livez))
@@ -1191,5 +1192,21 @@ impl CookieHelper {
                 .map(|c| RawCookie::parse(c.to_string()).expect("Invalid cookie from CookieJar")),
             &url,
         );
+    }
+
+    /// Import `Set-Cookie` headers from an HTTP response into the store.
+    pub fn import_response<B>(&self, response: &Response<B>) {
+        let url = "https://example.com/".parse().unwrap();
+        let mut store = self.store.write().unwrap();
+        let cookies = response.headers().get_all(SET_COOKIE).iter().map(|header| {
+            RawCookie::parse(
+                header
+                    .to_str()
+                    .expect("Set-Cookie header is valid UTF-8")
+                    .to_owned(),
+            )
+            .expect("Invalid Set-Cookie header")
+        });
+        store.store_response_cookies(cookies, &url);
     }
 }

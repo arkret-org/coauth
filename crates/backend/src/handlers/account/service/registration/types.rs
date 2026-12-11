@@ -29,8 +29,8 @@ pub struct BeginPasswordRegistrationRequestBody {
     pub handle: String,
     pub email: Option<String>,
     pub phone: Option<String>,
-    pub password: String,
-    pub password_confirm: String,
+    pub password: Zeroizing<String>,
+    pub password_confirm: Zeroizing<String>,
     pub user_agent: Option<String>,
     pub ip_address: Option<IpAddr>,
     pub requester: RequesterFingerprint,
@@ -62,6 +62,8 @@ pub enum BeginPasswordRegistrationIssue {
     PasswordRequired,
     PasswordConfirmRequired,
     PasswordMismatch,
+    PasswordInvalid,
+    PasswordTooLong,
     PasswordTooWeak,
     RateLimited,
     Policy {
@@ -86,6 +88,8 @@ impl BeginPasswordRegistrationIssue {
             Self::PasswordRequired => "password_required".into(),
             Self::PasswordConfirmRequired => "password_confirm_required".into(),
             Self::PasswordMismatch => "password_mismatch".into(),
+            Self::PasswordInvalid => "password_invalid".into(),
+            Self::PasswordTooLong => "password_too_long".into(),
             Self::PasswordTooWeak => "password_too_weak".into(),
             Self::RateLimited => "rate_limited".into(),
             Self::Policy { field, message, .. } => {

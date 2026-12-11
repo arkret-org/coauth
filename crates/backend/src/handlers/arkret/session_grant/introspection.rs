@@ -367,26 +367,30 @@ pub(super) async fn inspect_input(
                 .map(|scope| scope.agent_key_authorization_ref.as_str());
             let mut key_alive = false;
             if let (Some(view), Some(reference)) = (current_view.as_ref(), authorization_ref)
-                && let Some(method) = view
-                    .key_state
-                    .as_ref()
-                    .and_then(|state| state.authorized_verification_method.as_ref())
+                && let Some(event) = view.current_key_authorization.reducer_input()
+                && let Ok(current) =
+                    arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(event)
                 && let Some(retained) = inspection.agent_fact(
                     crate::handlers::account::agents::resolve_retained_agent_pairing(
                         repo,
                         view,
                         reference,
                         grant.subject_id.as_str(),
-                        method.as_str(),
+                        current.verification_method.as_str(),
                     )
                     .await,
                 )?
             {
                 key_alive = crate::handlers::account::agents::validate_authoritative_agent_session_evidence(
-                            &retained,view,&payload.scopes,&depot.encrypter()?,&arkret_config,clock.now(),
-                        ).is_ok() && view.key_state.as_ref().and_then(|state| state.current_key_authorization.as_ref()).and_then(|source| source.reducer_input()).and_then(|event| {
-                            arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(event).ok()
-                        }).is_some_and(|current| current.expires_at.is_none_or(|expiry| expiry > clock.now()));
+                    &retained,
+                    view,
+                    &payload.scopes,
+                    &depot.encrypter()?,
+                    &arkret_config,
+                    clock.now(),
+                )
+                .is_ok()
+                    && current.expires_at.is_none_or(|expiry| expiry > clock.now());
             }
             if !key_alive {
                 status = SessionGrantAdminIntrospectionStatus::Revoked;

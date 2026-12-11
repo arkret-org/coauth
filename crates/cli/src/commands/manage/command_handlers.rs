@@ -30,6 +30,7 @@ pub(super) async fn handle_set_password(
     password: String,
     ignore_complexity: bool,
 ) -> anyhow::Result<ExitCode> {
+    let password = Zeroizing::new(password);
     let clock = SystemClock::default();
     let mut rng = rand_chacha::ChaChaRng::from_entropy();
 
@@ -43,19 +44,22 @@ pub(super) async fn handle_set_password(
     let pool = diesel_pool_from_config(&database_config).await?;
     let password_manager = password_manager_from_config(&passwords_config).await?;
 
-    let mut repo = PgRepository::from_pool(pool.clone());
-    let user = repo
-        .user()
-        .find_by_handle(&handle)
-        .await?
-        .context("User not found")?;
+    if let Err(err) = password_manager.validate_new_password(&password) {
+        error!("{err}");
+        return Ok(ExitCode::from(1));
+    }
 
     if !ignore_complexity && !password_manager.is_password_complex_enough(&password)? {
         error!("That password is too weak.");
         return Ok(ExitCode::from(1));
     }
 
-    let password = Zeroizing::new(password);
+    let mut repo = PgRepository::from_pool(pool.clone());
+    let user = repo
+        .user()
+        .find_by_handle(&handle)
+        .await?
+        .context("User not found")?;
 
     let (version, hashed_password) = password_manager.hash(&mut rng, password).await?;
 

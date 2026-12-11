@@ -15,6 +15,7 @@ use coauth_data::{
 use rand_core::RngCore;
 use thiserror::Error;
 use ulid::Ulid;
+use zeroize::Zeroizing;
 
 use crate::handlers::account::service::password::{
     VerifyPasswordIfNeededError, verify_password_if_needed as verify_contact_password_if_needed,
@@ -69,7 +70,7 @@ pub async fn start_email_verification(
     requester: RequesterFingerprint,
     browser_session: Option<&BrowserSession>,
     email: String,
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
     notification_language: String,
 ) -> Result<StartedEmailVerification, StartEmailVerificationError> {
     let Some(browser_session) = browser_session else {
@@ -330,7 +331,7 @@ pub async fn remove_user_email(
     requester_user_id: Option<Ulid>,
     requester_is_admin: bool,
     password_login_enabled: bool,
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
     email_id: Ulid,
 ) -> Result<(), RemoveUserEmailError> {
     let email = repo
@@ -380,8 +381,14 @@ pub async fn remove_user_email(
 
 #[derive(Debug, Error)]
 pub enum LoadEmailVerificationStatusError {
+    #[error("browser session required")]
+    Unauthorized,
+
     #[error("email authentication not found")]
     NotFound,
+
+    #[error("email authentication does not belong to this session")]
+    NotOwned,
 
     #[error(transparent)]
     Repository(#[from] RepositoryError),
@@ -390,9 +397,21 @@ pub enum LoadEmailVerificationStatusError {
 pub async fn load_email_verification_status(
     repo: &mut BoxRepository,
     authentication_id: Ulid,
+    browser_session: Option<&BrowserSession>,
 ) -> Result<UserEmailAuthentication, LoadEmailVerificationStatusError> {
-    repo.user_email()
+    let Some(browser_session) = browser_session else {
+        return Err(LoadEmailVerificationStatusError::Unauthorized);
+    };
+
+    let auth = repo
+        .user_email()
         .lookup_authentication(authentication_id)
         .await?
-        .ok_or(LoadEmailVerificationStatusError::NotFound)
+        .ok_or(LoadEmailVerificationStatusError::NotFound)?;
+
+    if auth.user_session_id != Some(browser_session.id) {
+        return Err(LoadEmailVerificationStatusError::NotOwned);
+    }
+
+    Ok(auth)
 }

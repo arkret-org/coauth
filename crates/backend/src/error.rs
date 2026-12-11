@@ -154,29 +154,42 @@ impl StdError for AppError {
 
 impl Scribe for AppError {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         let response = ErrorOutcome::from_error(&self);
         let sentry_event_id = if self.capture {
             if development_mode_from_env() {
                 tracing::error!(
+                    request_id = %request_id,
                     status = self.status.as_u16(),
                     protocol_code = self.protocol_code,
                     error = ?self,
                     "detailed application error"
                 );
             } else {
-                tracing::error!(message = &self as &dyn StdError);
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %crate::salvo_utils::fancy_error::format_error_chain(&self),
+                    "application error"
+                );
             }
             SentryEventId::for_last_event()
         } else {
             if development_mode_from_env() {
                 tracing::warn!(
+                    request_id = %request_id,
                     status = self.status.as_u16(),
                     protocol_code = self.protocol_code,
                     error = ?self,
                     "detailed application error"
                 );
             } else {
-                tracing::warn!(message = &self as &dyn StdError);
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %crate::salvo_utils::fancy_error::format_error_chain(&self),
+                    "application error"
+                );
             }
             None
         };

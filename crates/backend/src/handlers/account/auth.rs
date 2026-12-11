@@ -161,9 +161,10 @@ pub async fn login(req: &mut Request, depot: &Depot, res: &mut Response) -> Resu
         .parse_json()
         .await
         .map_err(|_| RouteError::BadRequest("invalid json body".into()))?;
+    let password = zeroize::Zeroizing::new(input.password);
 
     // Validate fields
-    if input.handle.is_empty() || input.password.is_empty() {
+    if input.handle.is_empty() || password.is_empty() {
         PASSWORD_LOGIN_COUNTER.add(1, &[KeyValue::new(RESULT, "error")]);
         res.render(Json(LoginOutcome::error("invalid_credentials")));
         return Ok(());
@@ -199,7 +200,7 @@ pub async fn login(req: &mut Request, depot: &Depot, res: &mut Response) -> Resu
         &site_config,
         PasswordLoginRequestBody {
             username_or_email: input.handle,
-            password: zeroize::Zeroizing::new(input.password),
+            password,
             user_agent,
             requester,
         },
@@ -526,5 +527,51 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[tokio::test]
+    async fn register_rejects_bcrypt_over_limit_and_nul_without_500() {
+        setup();
+        let Some(database) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let mut config = test_site_config();
+        config.password_registration_contact_required = false;
+        let mut state = TestState::from_pool_with_site_config(database.clone(), config)
+            .await
+            .unwrap();
+        state.password_manager = crate::handlers::passwords::PasswordManager::new(
+            0,
+            crate::handlers::passwords::Hasher::bcrypt(
+                Some(4),
+                Some(zeroize::Zeroizing::new(b"pep12345".to_vec())),
+            ),
+        );
+
+        let too_long = "a".repeat(64);
+        for (pw, expected_err) in [
+            (too_long, "password_too_long"),
+            ("abc\0def".to_owned(), "password_invalid"),
+        ] {
+            let response = state
+                .request(hyper::Request::post("/_coauth/account/auth/register").json(
+                    serde_json::json!({
+                        "handle": format!("bounds-{}", ulid::Ulid::generate().to_string().to_lowercase()),
+                        "email": null,
+                        "phone": null,
+                        "password": pw,
+                        "password_confirm": pw,
+                        "captcha_token": null,
+                        "post_auth_action": null
+                    }),
+                ))
+                .await;
+            response.assert_status(hyper::StatusCode::OK);
+            let outcome = response.json::<coauth_account_types::RegisterOutcome>();
+            assert_eq!(outcome.status, "error");
+            assert_eq!(outcome.error.as_deref(), Some(expected_err));
+        }
+
+        state.shutdown().await;
     }
 }

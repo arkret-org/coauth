@@ -1,9 +1,358 @@
-use arkret_models_identity::{
-    AccountHandoffBinding, AccountHandoffResponseBody, IdentityBindingChallengeResponseBody,
+use arkret_models_collaboration::account_operations::AccountRegisterRequestBody;
+use arkret_models_collaboration::events_payloads::{
+    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+    FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
+    FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose, SignatureMaterial,
+    device_authorize_payload_digest,
 };
+use arkret_models_identity::{
+    AccountHandoffBinding, AccountHandoffResponseBody, CanonicalSessionPublicJwk, DidDocument,
+    IdentityBindingChallengeRequestBody, IdentityBindingChallengeResponseBody,
+    IdentityBindingPurpose, IdentityCreationControlProofKind, IdentityCreationLease,
+    IdentityCreationRegistration, InitialSessionGrantIntent, PCR_GENESIS_UNIT_KINDS,
+    PrincipalRegistrationAnchor, ResolutionCommitment, UnsignedIdentityCreationControlProof,
+    UnsignedIdentityCreationControlProofBody,
+};
+use chrono::Timelike as _;
+use rand_core::RngCore as _;
 use sha2::Digest as _;
 
 use super::*;
+
+struct LocalIdentityCreationFixture {
+    challenge_request: IdentityBindingChallengeRequestBody,
+    pcr_genesis_unit: arkret_wire::PcrGenesisUnit,
+    initial_session: InitialSessionGrantIntent,
+    root_seed: [u8; 32],
+}
+
+fn build_local_identity_creation_fixture(
+    handoff_request_id: &arkret_wire::RequestId,
+    lease: &IdentityCreationLease,
+    session_public_key_jwk: &str,
+    trust_domain: &str,
+) -> LocalIdentityCreationFixture {
+    let device_id_str = "ak:device:0196419b-0000-7000-8000-000000000009";
+    let initial_session = InitialSessionGrantIntent {
+        device_id: device_id_str.parse().unwrap(),
+        session_public_key: CanonicalSessionPublicJwk::new(session_public_key_jwk).unwrap(),
+        audience_id: REGISTRATION_STATION_ID.parse().unwrap(),
+    };
+    initial_session.validate().unwrap();
+    let endpoint = url::Url::parse("https://principal.example").unwrap();
+    let created_at = chrono::Utc::now()
+        .with_nanosecond(0)
+        .unwrap_or_else(chrono::Utc::now);
+
+    let mut entropy = [0_u8; 64];
+    OsRng.fill_bytes(&mut entropy);
+    let key_material =
+        arkret_crypto::identity_root::derive_identity_recovery_key_material(&entropy, 0).unwrap();
+    let draft = arkret_signatures::webvh::prepare_principal_inception(
+        &arkret_signatures::webvh::PrincipalInceptionInput {
+            provider_endpoint: &endpoint,
+            principal_endpoint: &endpoint,
+            local_id: &handoff_request_id
+                .as_str()
+                .trim_start_matches("ak:request:")
+                .to_ascii_lowercase(),
+            also_known_as: &[],
+            version_created_at: created_at,
+            root_seed: &key_material.root_seed,
+            next_root_public_key_multibase: &key_material.next_root_public_key_multikey,
+            witness_policy: None,
+        },
+    )
+    .unwrap();
+    let principal = arkret_wire::Did::new(draft.did.clone()).unwrap();
+    let principal_id = arkret_identifiers::project_did_to_core_id(&principal).unwrap();
+    let station_id: arkret_wire::DidCoreId = REGISTRATION_STATION_ID.parse().unwrap();
+
+    let did_document = draft.log_entry.get("state").cloned().unwrap();
+    let normalized_did_document: DidDocument = serde_json::from_value(did_document).unwrap();
+    let principal_registration_anchor = PrincipalRegistrationAnchor::WebvhRegistration {
+        registration_did_operation: Box::new(draft.submit_body.clone()),
+        log_entries: vec![serde_json::from_value(draft.log_entry.clone()).unwrap()],
+        witness_records: Vec::new(),
+        normalized_did_document,
+    };
+    arkret_identity::validate_principal_registration_anchor(&principal_registration_anchor)
+        .unwrap();
+
+    let device_hpke = arkret_crypto::hpke::generate_x25519_keypair().unwrap();
+    let mut hpke_multicodec = vec![0xec_u8, 0x01];
+    hpke_multicodec.extend_from_slice(device_hpke.public_key());
+    let hpke_key = arkret_wire::NonEmptyString::new(arkret_canonical::encode_multibase_base58btc(
+        hpke_multicodec,
+    ))
+    .unwrap();
+
+    let device_key = SigningKey::generate(&mut OsRng);
+    let device_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+        &device_key.verifying_key().to_bytes(),
+    );
+    let device_public_key_did =
+        arkret_wire::NonEmptyString::new(format!("did:key:{device_multibase}")).unwrap();
+    let algorithms = vec![
+        arkret_wire::NonEmptyString::new("ak.hpke_x25519_aead_chacha20poly1305.v1".to_owned())
+            .unwrap(),
+    ];
+
+    let mut authorize_payload = DeviceAuthorizePayload {
+        pairing_challenge_transcript_digest: None,
+        device_id: initial_session.device_id.clone(),
+        device_public_key_did: device_public_key_did.clone(),
+        hpke_key: hpke_key.clone(),
+        algorithms: algorithms.clone(),
+        device_key_algorithm: arkret_wire::NonEmptyString::new("Ed25519".to_owned()).unwrap(),
+        authorized_by: DeviceOrPrincipalRef::Principal(principal_id.clone()),
+        authorized_generation_ref: 1,
+        scopes: None,
+        not_before: created_at,
+        expires_at: None,
+        authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
+        device_signature: SignatureMaterial::NonEmptyString(
+            arkret_wire::NonEmptyString::new("pending".to_owned()).unwrap(),
+        ),
+        recovery_session_id: None,
+        applet_id: None,
+        expected_control_commit_id: None,
+        expected_device_commit_id: None,
+    };
+    let possession_sig = device_key
+        .sign(
+            &authorize_payload
+                .device_possession_signature_input(&arkret_wire::AccountId::new(
+                    principal_id.clone(),
+                    station_id.clone(),
+                ))
+                .unwrap(),
+        )
+        .to_bytes();
+    authorize_payload.device_signature = SignatureMaterial::NonEmptyString(
+        arkret_wire::NonEmptyString::new(Base64UrlUnpadded::encode_string(&possession_sig))
+            .unwrap(),
+    );
+
+    let authorize_payload_value = serde_json::to_value(&authorize_payload).unwrap();
+    let descriptor = FoundingDeviceDescriptor {
+        descriptor_version: 1,
+        device_id: initial_session.device_id.clone(),
+        device_public_key_did,
+        device_key_algorithm: FoundingDeviceKeyAlgorithm::Ed25519,
+        device_key_purpose: FoundingDeviceKeyPurpose::EventSigningAndMlsIdentity,
+        hpke_key,
+        hpke_key_algorithm: FoundingDeviceHpkeKeyAlgorithm::X25519,
+        algorithms,
+        founding_authorize_payload_digest: device_authorize_payload_digest(
+            &authorize_payload_value,
+            arkret_canonical::DigestSuite::Sha256,
+        )
+        .unwrap(),
+    };
+
+    let genesis = RealmGenesis::new(
+        RealmPurpose::PrincipalControl,
+        arkret_wire::GenesisSalt::generate().unwrap(),
+        trust_domain.parse().unwrap(),
+        arkret_wire::SecurityClass::HighAssurance,
+        station_id.clone(),
+        arkret_wire::JoinRule::Closed,
+        arkret_wire::HistoryAccess::SinceJoin,
+        arkret_wire::Discoverability::Secret,
+        Some(descriptor),
+        Some(ResolutionCommitment {
+            did: principal.clone(),
+            method_history_head: arkret_canonical::canonical_sha256(&draft.log_entry).unwrap(),
+            version_id: draft.version_id.clone(),
+        }),
+    )
+    .unwrap();
+    let actor_id =
+        arkret_wire::ActorId::account(arkret_wire::AccountId::new(principal_id, station_id));
+    let raw_create = arkret_wire::test_support::raw_event_for_actor_at(
+        arkret_wire::EventKind::RealmCreate.as_str(),
+        arkret_wire::ScopeRef::RealmGenesis,
+        actor_id.clone(),
+        serde_json::to_value(RealmCreatePayload::new(genesis)).unwrap(),
+        created_at,
+    )
+    .unwrap();
+    let mut create = arkret_wire::AuthoredEvent::finalize_with_digest_suite(
+        raw_create,
+        arkret_canonical::DigestSuite::Sha256,
+    )
+    .unwrap();
+    let root_signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
+        key_material.root_seed,
+        arkret_wire::Did::new(format!("did:key:{}", draft.root_public_key_multibase)).unwrap(),
+        arkret_wire::DidUrl::new(draft.root_verification_method).unwrap(),
+    );
+    arkret_signatures::sign_event(
+        &mut create,
+        &root_signer,
+        arkret_signatures::SignEventOptions::new().with_created_at(created_at),
+    )
+    .unwrap();
+
+    let raw_authorize = arkret_wire::test_support::raw_event_for_actor_at(
+        arkret_wire::EventKind::DeviceAuthorize.as_str(),
+        arkret_wire::ScopeRef::Realm {
+            realm_id: create.realm_id.clone(),
+        },
+        actor_id,
+        authorize_payload_value,
+        created_at,
+    )
+    .unwrap();
+    let mut authorize = arkret_wire::AuthoredEvent::finalize_with_digest_suite(
+        raw_authorize,
+        arkret_canonical::DigestSuite::Sha256,
+    )
+    .unwrap();
+    let device_signer = arkret_signatures::Ed25519PayloadSigner::from_did_key_seed(
+        device_key.to_bytes(),
+        arkret_wire::Did::new(format!("did:key:{device_multibase}")).unwrap(),
+        arkret_wire::DidUrl::new(format!("{principal}#{device_id_str}")).unwrap(),
+    );
+    arkret_signatures::sign_event(
+        &mut authorize,
+        &device_signer,
+        arkret_signatures::SignEventOptions::new().with_created_at(created_at),
+    )
+    .unwrap();
+
+    let pcr_genesis_unit =
+        arkret_wire::PcrGenesisUnit::new(create.into_event(), authorize.into_event()).unwrap();
+    let challenge_request = IdentityBindingChallengeRequestBody {
+        request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
+            "ak:request:",
+        ))
+        .unwrap(),
+        identity_creation_lease_id: lease.identity_creation_lease_id.clone(),
+        lease_fence: lease.fence,
+        did: principal,
+        principal_registration_anchor,
+        pcr_realm_id: pcr_genesis_unit.create().realm_id.clone(),
+        realm_create_payload_digest: arkret_wire::Hash::new(
+            arkret_canonical::canonical_sha256(&pcr_genesis_unit.create().payload).unwrap(),
+        )
+        .unwrap(),
+        founding_authorize_payload_digest: arkret_wire::Hash::new(
+            arkret_canonical::canonical_sha256(&pcr_genesis_unit.founding_authorize().payload)
+                .unwrap(),
+        )
+        .unwrap(),
+        initial_session_request_digest: initial_session.canonical_request_digest().unwrap(),
+    };
+    challenge_request.canonical_request_digest().unwrap();
+
+    LocalIdentityCreationFixture {
+        challenge_request,
+        pcr_genesis_unit,
+        initial_session,
+        root_seed: key_material.root_seed,
+    }
+}
+
+fn build_identity_creation_register_request(
+    fixture: &LocalIdentityCreationFixture,
+    challenge: &IdentityBindingChallengeResponseBody,
+    account_subject: &arkret_wire::Hash,
+    origin: &str,
+    trust_domain: &str,
+) -> Result<AccountRegisterRequestBody, String> {
+    let frozen_request = &fixture.challenge_request;
+    let creation_events = fixture.pcr_genesis_unit.clone();
+    let initial_session = fixture.initial_session.clone();
+    let principal_registration_anchor = &frozen_request.principal_registration_anchor;
+    let validated =
+        arkret_identity::validate_principal_registration_anchor(principal_registration_anchor)
+            .map_err(|error| error.to_string())?;
+    let did_operation = match principal_registration_anchor {
+        PrincipalRegistrationAnchor::WebvhRegistration {
+            registration_did_operation,
+            ..
+        } => registration_did_operation.as_ref(),
+    };
+    if challenge.request_id != frozen_request.request_id
+        || challenge.purpose != IdentityBindingPurpose::AccountBindingAndPcrGenesis
+        || challenge.challenge_id.is_empty()
+        || challenge.challenge.len() < 22
+        || challenge.expires_at <= challenge.issued_at
+        || challenge.expires_at - challenge.issued_at > chrono::Duration::seconds(300)
+        || frozen_request.pcr_realm_id != creation_events.create().realm_id
+    {
+        return Err("identity-binding challenge does not match frozen context".to_owned());
+    }
+    let registration_did_evidence_draft =
+        arkret_signatures::webvh::sign_registration_did_evidence_draft(
+            did_operation,
+            challenge.issued_at,
+            &fixture.root_seed,
+        )
+        .map_err(|error| error.to_string())?;
+    let unsigned_control_proof =
+        UnsignedIdentityCreationControlProof::new(UnsignedIdentityCreationControlProofBody {
+            proof_kind: IdentityCreationControlProofKind::DidWebvhInceptionUpdateKey,
+            challenge_id: challenge.challenge_id.clone(),
+            challenge: challenge.challenge.clone(),
+            purpose: challenge.purpose,
+            account_subject: account_subject.clone(),
+            principal_id: validated.principal_id.clone(),
+            did: validated.did.clone(),
+            registration_anchor_digest: validated.registration_anchor_digest,
+            did_version_id: validated.did_version_id,
+            control_key_digest: validated.control_key_digest,
+            pcr_realm_id: frozen_request.pcr_realm_id.clone(),
+            realm_create_payload_digest: frozen_request.realm_create_payload_digest.clone(),
+            founding_authorize_payload_digest: frozen_request
+                .founding_authorize_payload_digest
+                .clone(),
+            initial_session_request_digest: frozen_request.initial_session_request_digest.clone(),
+            genesis_unit_kinds: PCR_GENESIS_UNIT_KINDS,
+            identity_creation_lease_id: frozen_request.identity_creation_lease_id.clone(),
+            lease_fence: frozen_request.lease_fence,
+            dpop_jkt: initial_session
+                .session_public_key
+                .thumbprint_sha256()
+                .map_err(|error| error.to_string())?,
+            audience_id: initial_session.audience_id.clone(),
+            origin: arkret_wire::WebOrigin::new(origin).map_err(|error| error.to_string())?,
+            trust_domain: arkret_wire::TrustDomainId::new(trust_domain.to_owned())
+                .map_err(|error| error.to_string())?,
+            issued_at: challenge.issued_at,
+            expires_at: challenge.expires_at,
+            verification_key_multibase: validated.root_public_key_multibase,
+            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
+        })
+        .map_err(|error| error.to_string())?;
+    let control_proof = arkret_signatures::webvh::sign_identity_creation_control_proof(
+        unsigned_control_proof,
+        &fixture.root_seed,
+    )
+    .map_err(|error| error.to_string())?;
+    let request = AccountRegisterRequestBody {
+        published_identity: None,
+        principal_id: validated.principal_id,
+        did: validated.did.clone(),
+        display_name: None,
+        proof: None,
+        identity_creation: Some(IdentityCreationRegistration {
+            identity_creation_lease_id: frozen_request.identity_creation_lease_id.clone(),
+            lease_fence: frozen_request.lease_fence,
+            did: validated.did,
+            principal_registration_anchor: principal_registration_anchor.clone(),
+            registration_did_evidence_draft,
+            control_proof,
+            pcr_genesis_unit: creation_events,
+            initial_session,
+        }),
+        policy_evidence: None,
+    };
+    request.validate().map_err(|error| error.to_string())?;
+    Ok(request)
+}
 
 const CHALLENGE_PATH: &str = "/_arkret/gate/account/identity-binding-challenges";
 const REGISTER_PATH: &str = "/_arkret/gate/account/register";
@@ -275,18 +624,19 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         panic!("initial lease absent")
     };
     let public_jwk = serde_json::json!({"crv":"Ed25519", "kty":"OKP", "x":Base64UrlUnpadded::encode_string(&signing.verifying_key().to_bytes())}).to_string();
-    let fixture = cotest_test_support::wire::principal_registration_fixture(serde_json::json!({
-        "station_url":"https://principal.example", "gate_account_base_url":"https://example.com/_arkret/gate/account",
-        "handoff_request_id": handoff.request_id, "identity_creation_lease": lease,
-        "device_id":"ak:device:0196419b-0000-7000-8000-000000000009", "trust_domain":trust_domain_for(&state.url_builder, &state.arkret_config),
-        "initial_session":{"session_public_key":public_jwk,"audience_id":REGISTRATION_STATION_ID},
-    })).unwrap();
+    let trust_domain = trust_domain_for(&state.url_builder, &state.arkret_config);
+    let fixture = build_local_identity_creation_fixture(
+        &handoff.request_id,
+        lease,
+        &public_jwk,
+        &trust_domain,
+    );
     let challenge = state
         .request(authenticated_request(
             CHALLENGE_PATH,
             &handoff.account_handoff_grant,
             &signing,
-            &fixture["challenge_request"],
+            &fixture.challenge_request,
         ))
         .await;
     challenge.assert_status(StatusCode::OK);
@@ -295,14 +645,16 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     assert_eq!(wire_challenge.as_object().unwrap().len(), 6);
     assert!(wire_challenge.get("account_subject").is_none());
     assert!(wire_challenge.get("log_head_digest").is_none());
-    let body = cotest_test_support::wire::identity_creation_register_request(serde_json::json!({
-        "challenge": challenge, "challenge_request": fixture["challenge_request"],
-        "account_subject": handoff.account_subject,
-        "origin":state.url_builder.http_base().origin().ascii_serialization(),
-        "trust_domain":trust_domain_for(&state.url_builder, &state.arkret_config),
-        "pcr_genesis_unit": fixture["checkpoint"]["pcr_genesis_unit"],
-        "initial_session":fixture["checkpoint"]["initial_session"], "recovery_key":fixture["recovery_key"],
-    })).unwrap();
+    let origin = state.url_builder.http_base().origin().ascii_serialization();
+    let request_body = build_identity_creation_register_request(
+        &fixture,
+        &challenge,
+        &handoff.account_subject,
+        &origin,
+        &trust_domain,
+    )
+    .unwrap();
+    let body = serde_json::to_value(&request_body).unwrap();
     assert_eq!(
         body["identity_creation"]["control_proof"]["account_subject"],
         serde_json::to_value(&handoff.account_subject).unwrap()
@@ -314,14 +666,16 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     );
     let mut wrong_challenge = challenge.clone();
     wrong_challenge.request_id = arkret_wire::RequestId::new_v7_at(1_800_000_000_000);
-    assert!(cotest_test_support::wire::identity_creation_register_request(serde_json::json!({
-        "challenge": wrong_challenge, "challenge_request": fixture["challenge_request"],
-        "account_subject":handoff.account_subject,
-        "origin":state.url_builder.http_base().origin().ascii_serialization(),
-        "trust_domain":trust_domain_for(&state.url_builder, &state.arkret_config),
-        "pcr_genesis_unit":fixture["checkpoint"]["pcr_genesis_unit"],
-        "initial_session":fixture["checkpoint"]["initial_session"], "recovery_key":fixture["recovery_key"],
-    })).is_err());
+    assert!(
+        build_identity_creation_register_request(
+            &fixture,
+            &wrong_challenge,
+            &handoff.account_subject,
+            &origin,
+            &trust_domain,
+        )
+        .is_err()
+    );
     let fresh_authentication =
         seed_local_handoff_for_user(&state, "registeragain", Some("registerhttp")).await;
     let response = state
@@ -482,14 +836,17 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     drop(conn);
     let mut recovery_challenge = challenge.clone();
     recovery_challenge.expires_at = recovery_expires_at;
-    let body = cotest_test_support::wire::identity_creation_register_request(serde_json::json!({
-        "challenge": recovery_challenge, "challenge_request": fixture["challenge_request"],
-        "account_subject": handoff.account_subject,
-        "origin":state.url_builder.http_base().origin().ascii_serialization(),
-        "trust_domain":trust_domain_for(&state.url_builder, &state.arkret_config),
-        "pcr_genesis_unit": fixture["checkpoint"]["pcr_genesis_unit"],
-        "initial_session":fixture["checkpoint"]["initial_session"], "recovery_key":fixture["recovery_key"],
-    })).unwrap();
+    let body = serde_json::to_value(
+        build_identity_creation_register_request(
+            &fixture,
+            &recovery_challenge,
+            &handoff.account_subject,
+            &origin,
+            &trust_domain,
+        )
+        .unwrap(),
+    )
+    .unwrap();
     // The first registry call accepts the exact dispatch in the remote world,
     // but its response is lost. Coauth must retain a durable request fence,
     // remain resumable, and resend byte-identical operation bytes.

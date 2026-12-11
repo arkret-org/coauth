@@ -9,11 +9,10 @@ use coauth_email_types::Address;
 use coauth_principal::ConnectorAdmin;
 use rand_chacha::rand_core::CryptoRngCore;
 use ulid::Ulid;
-use zeroize::Zeroizing;
 
 use super::*;
 use crate::handlers::notification_dispatch::{NotificationIntent, schedule_notification};
-use crate::handlers::passwords::PasswordManager;
+use crate::handlers::passwords::{PasswordManager, PasswordValidationError};
 use crate::handlers::{Limiter, RequesterFingerprint};
 use crate::policy::PolicyFactory;
 
@@ -24,6 +23,10 @@ pub async fn start_password_registration(
     password_manager: &PasswordManager,
     request: StartPasswordRegistrationRequestBody,
 ) -> Result<StartedPasswordRegistration, StartPasswordRegistrationError> {
+    password_manager
+        .validate_new_password(&request.password)
+        .map_err(AnyhowError::from)?;
+
     let mut registration = repo
         .user_registration()
         .add(
@@ -209,6 +212,24 @@ pub async fn begin_password_registration(
         issues.push(BeginPasswordRegistrationIssue::PasswordMismatch);
     }
 
+    if issues.is_empty() {
+        match password_manager.validate_new_password(&request.password) {
+            Ok(()) => {}
+            Err(PasswordValidationError::Disabled) => {
+                issues.push(BeginPasswordRegistrationIssue::RegistrationDisabled);
+            }
+            Err(PasswordValidationError::Empty) => {
+                issues.push(BeginPasswordRegistrationIssue::PasswordRequired);
+            }
+            Err(PasswordValidationError::ContainsNul) => {
+                issues.push(BeginPasswordRegistrationIssue::PasswordInvalid);
+            }
+            Err(PasswordValidationError::TooLong) => {
+                issues.push(BeginPasswordRegistrationIssue::PasswordTooLong);
+            }
+        }
+    }
+
     if issues.is_empty()
         && !password_manager
             .is_password_complex_enough(&request.password)
@@ -289,7 +310,7 @@ pub async fn begin_password_registration(
             handle: request.handle,
             email,
             phone,
-            password: Zeroizing::new(request.password),
+            password: request.password,
             user_agent: request.user_agent,
             ip_address: request.ip_address,
             post_auth_action: request.post_auth_action,

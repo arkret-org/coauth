@@ -91,6 +91,28 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         }))
     }
 
+    #[tracing::instrument(name = "db.user_password.rehash", skip_all, fields(%verified.id), err)]
+    async fn rehash(
+        &mut self,
+        verified: &Password,
+        version: u16,
+        hashed_password: String,
+    ) -> Result<(), Self::Error> {
+        diesel::update(
+            user_passwords::table
+                .find(Uuid::from(verified.id))
+                .filter(user_passwords::version.eq(i32::from(verified.version)))
+                .filter(user_passwords::hashed_password.eq(&verified.hashed_password)),
+        )
+        .set((
+            user_passwords::version.eq(i32::from(version)),
+            user_passwords::hashed_password.eq(hashed_password),
+        ))
+        .execute(self.conn)
+        .await?;
+        Ok(())
+    }
+
     #[tracing::instrument(
         name = "db.user_password.add",
         skip_all,

@@ -55,16 +55,27 @@ pub enum RouteError {
 
 impl Scribe for RouteError {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         let event_id = sentry::capture_error(&self);
 
         match self {
             Self::Internal(ref e) => {
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(e.as_ref());
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "OAuth authorization failed internally"
+                );
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-                res.render(Text::Plain(e.to_string()));
+                res.render(Text::Plain("Internal server error"));
             }
             Self::UnsupportedContentType => {
                 res.status_code(StatusCode::UNSUPPORTED_MEDIA_TYPE);
-                res.render(Text::Plain(self.to_string()));
+                res.render(Text::Plain(
+                    "authorization POST requires application/x-www-form-urlencoded",
+                ));
             }
             Self::ClientNotFound
             | Self::InvalidResponseMode
@@ -72,8 +83,13 @@ impl Scribe for RouteError {
             | Self::InvalidParameters
             | Self::IntoCallbackDestination(_)
             | Self::UnknownRedirectUri(_) => {
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %self,
+                    "Invalid OAuth authorization request"
+                );
                 res.status_code(StatusCode::BAD_REQUEST);
-                res.render(Text::Plain(self.to_string()));
+                res.render(Text::Plain("Invalid authorization request"));
             }
         }
 
@@ -189,9 +205,19 @@ fn resolve_response_mode(
 #[handler]
 #[tracing::instrument(name = "handlers.oauth.authorization", skip_all)]
 pub async fn authorize(req: &mut Request, depot: &Depot, res: &mut Response) {
-    match handle_authorization(req, depot).await {
+    let request_id = crate::server::request_id_from_depot(depot)
+        .or_else(|| crate::server::request_id_from_response(res))
+        .map(ToOwned::to_owned);
+    match handle_authorization(req, depot, request_id.as_deref()).await {
         Ok((response, cookie_jar)) => {
             *res = response;
+            if let Some(request_id) = request_id
+                && let Ok(value) = http::HeaderValue::from_str(&request_id)
+            {
+                res.headers_mut()
+                    .entry(crate::server::ARKRET_REQUEST_ID_HEADER)
+                    .or_insert(value);
+            }
             cookie_jar.write_to_response(res);
         }
         Err(e) => e.render(res),
@@ -201,6 +227,7 @@ pub async fn authorize(req: &mut Request, depot: &Depot, res: &mut Response) {
 async fn handle_authorization(
     req: &mut Request,
     depot: &Depot,
+    request_id: Option<&str>,
 ) -> Result<(Response, CookieJar), RouteError> {
     use crate::handlers::common::DepotExt as _;
 
@@ -670,7 +697,12 @@ async fn handle_authorization(
     let response = match inner_result {
         Ok(r) => r,
         Err(err) => {
-            tracing::error!(message = &err as &dyn std::error::Error);
+            let error_chain = crate::salvo_utils::fancy_error::format_error_chain(&err);
+            tracing::error!(
+                request_id = request_id.unwrap_or("unavailable"),
+                error = %error_chain,
+                "OAuth authorization callback failed internally"
+            );
             callback_destination.go(
                 &templates,
                 &locale,
@@ -680,4 +712,22 @@ async fn handle_authorization(
     };
 
     Ok((response, pending_consents.write(cookie_jar, &consent_clock)))
+}
+
+#[cfg(test)]
+mod tests {
+    use salvo::test::ResponseExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn authorization_internal_error_sanitizes_body() {
+        let mut res = Response::new();
+        RouteError::Internal(Box::new(std::io::Error::other("secret sql statement")))
+            .render(&mut res);
+        assert_eq!(res.status_code, Some(StatusCode::INTERNAL_SERVER_ERROR));
+        let body = res.take_string().await.unwrap();
+        assert_eq!(body, "Internal server error");
+        assert!(!body.contains("secret sql statement"));
+    }
 }

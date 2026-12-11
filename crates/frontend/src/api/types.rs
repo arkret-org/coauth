@@ -5,7 +5,7 @@ pub use coauth_account_types::{
     OAuthSession, PatchViewerProfileOutcome, RecoveryStatusOutcome, RecoveryTicketStatusOutcome,
     RegisterInput, RegisterOutcome, SecuritySummaryOutcome, Session,
     SiteConfigOutcome as SiteConfig, UnlinkOutcome, UpdateNotificationPreferencesOutcome,
-    UserEmail, ViewerOutcome,
+    ViewerOutcome,
 };
 use serde::{Deserialize, Serialize};
 
@@ -44,19 +44,28 @@ pub struct PasswordRecoveryTrustBoundary {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct EmailAuthData {
+    pub id: String,
+    pub email: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct AddEmailPayload {
     pub status: AddEmailStatus,
-    pub email: Option<UserEmail>,
+    #[serde(default)]
+    pub authentication: Option<EmailAuthData>,
+    #[serde(default)]
     pub violations: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AddEmailStatus {
-    Added,
-    Exists,
-    Invalid,
+    Started,
     Denied,
+    InvalidEmailAddress,
+    IncorrectPassword,
+    RateLimited,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -93,6 +102,8 @@ pub struct CompleteEmailAuthPayload {
 pub enum CompleteEmailAuthStatus {
     Completed,
     InvalidCode,
+    CodeExpired,
+    RateLimited,
     NotFound,
 }
 
@@ -226,3 +237,46 @@ pub struct DeviceApprovalOutcome {
 }
 
 // ── Linked accounts list (GET /_coauth/self/linked-accounts) ───────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn add_email_payload_parses_started_and_authentication() {
+        let payload: AddEmailPayload = serde_json::from_str(
+            r#"{"status":"STARTED","authentication":{"id":"user_email_authentication:01JTEST","email":"alice@example.test"}}"#,
+        )
+        .unwrap();
+        assert_eq!(payload.status, AddEmailStatus::Started);
+        assert_eq!(
+            payload.authentication.as_ref().map(|a| a.id.as_str()),
+            Some("user_email_authentication:01JTEST")
+        );
+    }
+
+    #[test]
+    fn complete_email_auth_payload_parses_expired_and_rate_limited() {
+        for (raw, expected) in [
+            (
+                r#"{"status":"COMPLETED"}"#,
+                CompleteEmailAuthStatus::Completed,
+            ),
+            (
+                r#"{"status":"INVALID_CODE"}"#,
+                CompleteEmailAuthStatus::InvalidCode,
+            ),
+            (
+                r#"{"status":"CODE_EXPIRED"}"#,
+                CompleteEmailAuthStatus::CodeExpired,
+            ),
+            (
+                r#"{"status":"RATE_LIMITED"}"#,
+                CompleteEmailAuthStatus::RateLimited,
+            ),
+        ] {
+            let parsed: CompleteEmailAuthPayload = serde_json::from_str(raw).unwrap();
+            assert_eq!(parsed.status, expected);
+        }
+    }
+}

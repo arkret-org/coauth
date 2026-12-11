@@ -48,6 +48,15 @@ pub struct SetPasswordRequestBody {
     skip_password_check: Option<bool>,
 }
 
+impl std::fmt::Debug for SetPasswordRequestBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SetPasswordRequestBody")
+            .field("password", &"<redacted>")
+            .field("skip_password_check", &self.skip_password_check)
+            .finish()
+    }
+}
+
 #[endpoint]
 #[tracing::instrument(name = "handler.admin.v1.accounts.set_password", skip_all)]
 pub async fn set_password(req: &mut Request, depot: &Depot) -> AppResult<StatusCode> {
@@ -62,10 +71,16 @@ pub async fn set_password(req: &mut Request, depot: &Depot) -> AppResult<StatusC
     let mut rng = crate::handlers::account::make_rng();
     let password_manager = depot.password_manager()?;
     let parameters: SetPasswordRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let password = Zeroizing::new(parameters.password);
+    let skip_password_check = parameters.skip_password_check.unwrap_or(false);
 
     if !password_manager.is_enabled() {
         return Err(AppError::forbidden("Password auth is disabled"));
     }
+
+    password_manager
+        .validate_new_password(&password)
+        .map_err(|error| AppError::bad_request(error.to_string()))?;
 
     let user = repo
         .user()
@@ -73,17 +88,15 @@ pub async fn set_password(req: &mut Request, depot: &Depot) -> AppResult<StatusC
         .await?
         .ok_or_else(|| AppError::not_found(format!("Account ID {id} not found")))?;
 
-    let skip_password_check = parameters.skip_password_check.unwrap_or(false);
     tracing::info!(skip_password_check, "skip_password_check");
     if !skip_password_check
         && !password_manager
-            .is_password_complex_enough(&parameters.password)
+            .is_password_complex_enough(&password)
             .unwrap_or(false)
     {
         return Err(AppError::bad_request("Password is too weak"));
     }
 
-    let password = Zeroizing::new(parameters.password);
     let (version, hashed_password) =
         password_manager
             .hash(&mut rng, password)

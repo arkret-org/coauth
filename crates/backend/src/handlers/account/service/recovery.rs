@@ -17,7 +17,7 @@ use ulid::Ulid;
 use zeroize::Zeroizing;
 
 use crate::handlers::notification_dispatch::{NotificationIntent, schedule_notification};
-use crate::handlers::passwords::PasswordManager;
+use crate::handlers::passwords::{PasswordManager, PasswordValidationError};
 use crate::handlers::{Limiter, RequesterFingerprint, make_rng_from};
 
 #[derive(Debug, Error)]
@@ -78,6 +78,9 @@ pub enum ResendAccountRecoveryByTicketError {
 pub enum CompleteAccountRecoveryError {
     #[error("password manager is disabled")]
     PasswordDisabled,
+
+    #[error("invalid new password: {0}")]
+    InvalidNewPassword(#[from] PasswordValidationError),
 
     #[error("new password is too weak")]
     PasswordTooWeak,
@@ -304,6 +307,8 @@ pub async fn complete_account_recovery(
     if !password_manager.is_enabled() || !recovery_allowed {
         return Err(CompleteAccountRecoveryError::PasswordDisabled);
     }
+
+    password_manager.validate_new_password(&new_password)?;
 
     if !password_manager
         .is_password_complex_enough(&new_password)

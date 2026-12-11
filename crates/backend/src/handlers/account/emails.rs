@@ -3,6 +3,7 @@ use coauth_account_types::EmailAuthStatusOutcome;
 use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::{DepotExt, NodeType, RouteError, make_clock, make_rng};
 use crate::handlers::account::service::contacts::{
@@ -56,12 +57,15 @@ pub async fn get_email_auth(
         .ok_or(RouteError::BadRequest("missing id".into()))?;
     let ulid = NodeType::UserEmailAuthentication.extract_ulid(&id)?;
 
-    let repo_factory = depot.repo_factory()?;
-    let mut repo = repo_factory.read().await?;
+    let clock = make_clock();
+    let (requester, mut repo) =
+        crate::handlers::account::authenticated_requester(req, depot, &clock).await?;
 
-    let auth = load_email_verification_status(&mut repo, ulid)
+    let auth = load_email_verification_status(&mut repo, ulid, requester.browser_session())
         .await
         .map_err(|error| match error {
+            LoadEmailVerificationStatusError::Unauthorized
+            | LoadEmailVerificationStatusError::NotOwned => RouteError::Unauthorized,
             LoadEmailVerificationStatusError::NotFound => RouteError::NotFound,
             LoadEmailVerificationStatusError::Repository(error) => error.into(),
         })?;
@@ -96,6 +100,7 @@ pub async fn start_email_auth(
         .parse_json()
         .await
         .map_err(|_| RouteError::BadRequest("invalid json body".into()))?;
+    let password = input.password.map(Zeroizing::new);
 
     let config = depot.site_config()?;
     let password_manager = depot.password_manager()?;
@@ -130,7 +135,7 @@ pub async fn start_email_auth(
         requester.fingerprint(),
         requester.browser_session(),
         input.email,
-        input.password,
+        password,
         notification_language,
     )
     .await
@@ -327,6 +332,7 @@ pub async fn remove_email(
         .parse_json()
         .await
         .unwrap_or(RemoveEmailInput { password: None });
+    let password = input.password.map(Zeroizing::new);
 
     let config = depot.site_config()?;
     let password_manager = depot.password_manager()?;
@@ -344,7 +350,7 @@ pub async fn remove_email(
         requester.user().map(|user| user.id),
         requester.is_admin(),
         config.password_login_enabled,
-        input.password,
+        password,
         ulid,
     )
     .await
@@ -358,5 +364,98 @@ pub async fn remove_email(
         })),
         Err(RemoveUserEmailError::Password(error)) => Err(RouteError::Internal(error.into())),
         Err(RemoveUserEmailError::Repository(error)) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use coauth_data::RepositoryAccess;
+    use coauth_data::user::{BrowserSessionRepository, UserEmailRepository, UserRepository};
+    use hyper::{Request, StatusCode};
+
+    use crate::handlers::test_utils::{
+        CookieHelper, RequestBuilderExt, ResponseExt, TestState, setup, unique_test_nonce,
+    };
+    use crate::salvo_utils::SessionInfoExt as _;
+
+    #[tokio::test]
+    async fn get_email_auth_requires_session_and_ownership() {
+        setup();
+        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let state = TestState::from_pool(pool.clone()).await.unwrap();
+        let mut rng = state.rng();
+        let mut repo = state.repository().await.unwrap();
+        let nonce = unique_test_nonce();
+
+        let alice = repo
+            .user()
+            .add(&mut rng, &state.clock, format!("alice-email-{nonce}"))
+            .await
+            .unwrap();
+        let alice_session = repo
+            .browser_session()
+            .add(&mut rng, &state.clock, &alice, None)
+            .await
+            .unwrap();
+        let bob = repo
+            .user()
+            .add(&mut rng, &state.clock, format!("bob-email-{nonce}"))
+            .await
+            .unwrap();
+        let bob_session = repo
+            .browser_session()
+            .add(&mut rng, &state.clock, &bob, None)
+            .await
+            .unwrap();
+
+        let auth = repo
+            .user_email()
+            .add_authentication_for_session(
+                &mut rng,
+                &state.clock,
+                format!("alice-{nonce}@example.com"),
+                &alice_session,
+            )
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+
+        let auth_id = super::NodeType::UserEmailAuthentication.serialize(auth.id);
+        let path = format!("/_coauth/account/email-auth/{auth_id}");
+
+        // Unauthenticated caller must receive 403 and no email disclosure.
+        let unauth_res = state.request(Request::get(&path).empty()).await;
+        unauth_res.assert_status(StatusCode::FORBIDDEN);
+        assert!(
+            unauth_res
+                .headers()
+                .contains_key(crate::server::ARKRET_REQUEST_ID_HEADER)
+        );
+        assert!(!unauth_res.body().contains("example.com"));
+
+        // Different user session must receive 403 and no email disclosure.
+        let bob_cookies = CookieHelper::new();
+        bob_cookies.import(state.cookie_jar().set_session(&bob_session));
+        let bob_res = state
+            .request(bob_cookies.with_cookies(Request::get(&path).empty()))
+            .await;
+        bob_res.assert_status(StatusCode::FORBIDDEN);
+        assert!(!bob_res.body().contains("example.com"));
+
+        // Owning session receives 200 and the email auth payload.
+        let alice_cookies = CookieHelper::new();
+        alice_cookies.import(state.cookie_jar().set_session(&alice_session));
+        let alice_res = state
+            .request(alice_cookies.with_cookies(Request::get(&path).empty()))
+            .await;
+        alice_res.assert_status(StatusCode::OK);
+        let payload: coauth_account_types::EmailAuthStatusOutcome = alice_res.json();
+        assert_eq!(payload.id, auth_id);
+        assert_eq!(payload.email, format!("alice-{nonce}@example.com"));
+        assert!(payload.completed_at.is_none());
+
+        state.shutdown().await;
     }
 }

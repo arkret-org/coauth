@@ -84,32 +84,49 @@ const INACTIVE: IntrospectionResponse = IntrospectionResponse {
 
 impl Scribe for RouteError {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         let event_id = sentry::capture_error(&self);
 
         match self {
-            e @ (Self::Internal(_) | Self::FailedToVerifyToken(_)) => {
+            Self::Internal(_) | Self::FailedToVerifyToken(_) => {
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(&self);
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "OAuth introspection failed internally"
+                );
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-                res.render(Json(
-                    ClientError::from(ClientErrorCode::ServerError).with_description(e.to_string()),
-                ));
+                res.render(Json(ClientError::from(ClientErrorCode::ServerError)));
             }
             Self::ClientNotFound => {
                 res.status_code(StatusCode::UNAUTHORIZED);
                 res.render(Json(ClientError::from(ClientErrorCode::InvalidClient)));
             }
             Self::ClientCredentialsVerification(e) => {
-                res.status_code(StatusCode::UNAUTHORIZED);
-                res.render(Json(
-                    ClientError::from(ClientErrorCode::InvalidClient)
-                        .with_description(e.to_string()),
-                ));
+                if e.is_internal() {
+                    let error_chain = crate::salvo_utils::fancy_error::format_error_chain(&e);
+                    tracing::error!(
+                        request_id = %request_id,
+                        error = %error_chain,
+                        "OAuth introspection client credentials verification failed internally"
+                    );
+                    res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
+                    res.render(Json(ClientError::from(ClientErrorCode::ServerError)));
+                } else {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        error = %e,
+                        "OAuth introspection client credentials verification failed"
+                    );
+                    res.status_code(StatusCode::UNAUTHORIZED);
+                    res.render(Json(ClientError::from(ClientErrorCode::InvalidClient)));
+                }
             }
-            e @ Self::InvalidBearerToken => {
+            Self::InvalidBearerToken => {
                 res.status_code(StatusCode::UNAUTHORIZED);
-                res.render(Json(
-                    ClientError::from(ClientErrorCode::AccessDenied)
-                        .with_description(e.to_string()),
-                ));
+                res.render(Json(ClientError::from(ClientErrorCode::AccessDenied)));
             }
 
             Self::Inactive(ref inner) => {
@@ -122,11 +139,15 @@ impl Scribe for RouteError {
                     | IntrospectionError::CantLoadPersonalSession(_)
                     | IntrospectionError::CantLoadUser(_)
                     | IntrospectionError::CantLoadOAuthClient(_) => {
+                        let error_chain =
+                            crate::salvo_utils::fancy_error::format_error_chain(&self);
+                        tracing::error!(
+                            request_id = %request_id,
+                            error = %error_chain,
+                            "OAuth introspection failed while loading token state"
+                        );
                         res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-                        res.render(Json(
-                            ClientError::from(ClientErrorCode::ServerError)
-                                .with_description(self.to_string()),
-                        ));
+                        res.render(Json(ClientError::from(ClientErrorCode::ServerError)));
                     }
                     _ => {
                         INTROSPECTION_COUNTER.add(1, &[KeyValue::new(ACTIVE.clone(), false)]);
@@ -136,6 +157,11 @@ impl Scribe for RouteError {
             }
 
             Self::NotAllowed(_) => {
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %self,
+                    "OAuth client is not allowed to introspect"
+                );
                 res.status_code(StatusCode::UNAUTHORIZED);
                 res.render(Json(ClientError::from(ClientErrorCode::AccessDenied)));
             }
@@ -299,5 +325,37 @@ async fn handle_post(
 
 #[cfg(test)]
 mod tests {
-    // Tests would need to be updated for Salvo's test utilities
+    use salvo::test::ResponseExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn introspection_internal_errors_do_not_leak_details_or_ulids() {
+        let secret_ulid = Ulid::generate();
+        for err in [
+            RouteError::Internal(Box::new(std::io::Error::other("secret db connection"))),
+            RouteError::FailedToVerifyToken(anyhow::anyhow!("secret verifier failure")),
+            RouteError::Inactive(introspection_service::IntrospectionError::CantLoadUser(
+                secret_ulid,
+            )),
+            RouteError::ClientCredentialsVerification(
+                CredentialsVerificationError::AssertionReplayStore(
+                    "redis secret failure".to_owned(),
+                ),
+            ),
+        ] {
+            let mut res = Response::new();
+            err.render(&mut res);
+            assert_eq!(res.status_code, Some(StatusCode::INTERNAL_SERVER_ERROR));
+            let body = res.take_string().await.unwrap();
+            assert!(!body.contains("secret"));
+            assert!(!body.contains(&secret_ulid.to_string()));
+            let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(json["error"], "server_error");
+            assert_eq!(
+                json["error_description"],
+                ClientErrorCode::ServerError.default_description()
+            );
+        }
+    }
 }

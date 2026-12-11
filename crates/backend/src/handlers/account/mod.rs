@@ -9,6 +9,7 @@
 use coauth_data::{BoxRepository, Clock, SiteConfig, User};
 use salvo::prelude::{Depot, Request};
 use ulid::Ulid;
+use zeroize::Zeroizing;
 
 use crate::handlers::BoundActivityTracker;
 // Re-export shared types so that existing `crate::handlers::account::X` paths
@@ -96,7 +97,7 @@ pub async fn verify_password_if_needed(
     requester: &Requester,
     config: &SiteConfig,
     password_manager: &PasswordManager,
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
     user: &User,
     repo: &mut BoxRepository,
 ) -> Result<bool, RouteError> {

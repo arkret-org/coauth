@@ -476,6 +476,27 @@ pub fn password_recovery(scope: &Scope) -> View {
         auth_card(crate::translations::t("ui-reset-password"), children)
     })
 }
+fn email_auth_http_error(error: String) -> String {
+    if error == "unauthorized"
+        || error == "invalid_token"
+        || error.contains("(401")
+        || error.contains("(403")
+    {
+        crate::translations::t("ui-not-authenticated")
+    } else if error == "not_found" || error.contains("(404") {
+        crate::translations::t("ui-verification-not-found")
+    } else {
+        error
+    }
+}
+
+fn is_auth_rejection(error: &str) -> bool {
+    error == "unauthorized"
+        || error == "invalid_token"
+        || error.contains("(401")
+        || error.contains("(403")
+}
+
 pub fn email_verify(scope: &Scope, id: String) -> View {
     let request = id.clone();
     let data = ui::resource(scope, move || {
@@ -483,82 +504,143 @@ pub fn email_verify(scope: &Scope, id: String) -> View {
         async move { api::api_get::<UserEmailAuthentication>(&path).await }
     });
     let reload = data.clone();
-    ui::resource_body(data, move |scope, response| {
-        if response.completed_at.is_some() {
-            return auth_card(
-                crate::translations::t("ui-email-verified"),
+    ui::reactive(data.data, move |scope, result| match result {
+        None => copy("loading-screen", crate::translations::t("ui-loading")),
+        Some(Err(error)) => {
+            if is_auth_rejection(&error) {
+                return auth_card(
+                    crate::translations::t("ui-verify-your-email"),
+                    vec![
+                        alert(crate::translations::t("ui-not-authenticated"), false),
+                        link(
+                            crate::translations::t("ui-sign-in"),
+                            "/login",
+                            "btn btn-primary btn-block",
+                        ),
+                    ],
+                );
+            }
+            let retry = reload.clone();
+            auth_card(
+                crate::translations::t("ui-verify-your-email"),
                 vec![
-                    copy(
-                        "alert alert-success",
-                        crate::translations::t("ui-your-email-address-has-been-verified"),
-                    ),
-                    link(
-                        crate::translations::t("ui-back-to-settings"),
-                        "/settings",
-                        "btn btn-primary",
+                    alert(email_auth_http_error(error), false),
+                    button(
+                        crate::translations::t("ui-try-again"),
+                        "btn btn-secondary",
+                        move || retry.reload(),
                     ),
                 ],
-            );
+            )
         }
-        let mut children = vec![copy(
-            "text-secondary",
-            crate::translations::t_with("ui-verification-sent-to", &[("email", &response.email)]),
-        )];
-        let state = Action::new(scope);
-        let request = id.clone();
-        let reload = reload.clone();
-        children.push(ui::form(
-            scope,
-            "email-verify",
-            vec![Field::new(scope, crate::translations::t("ui-verification-code"), "").required()],
-            crate::translations::t("ui-verify-email"),
-            "btn btn-primary btn-block",
-            state,
-            move |values| {
-                let path = format!("/account/email-auth/{}/complete", encode(&request));
-                let reload = reload.clone();
-                async move {
-                    let response = api::api_post::<CompleteEmailAuthPayload>(
-                        &path,
-                        serde_json::json!({"code":values[0]}),
-                    )
-                    .await?;
-                    match response.status {
-                        CompleteEmailAuthStatus::Completed => {
-                            reload.reload();
-                            Ok(None)
-                        }
-                        CompleteEmailAuthStatus::InvalidCode => {
-                            Err(crate::translations::t("ui-invalid-verification-code"))
-                        }
-                        CompleteEmailAuthStatus::NotFound => {
-                            Err(crate::translations::t("ui-verification-not-found"))
+        Some(Ok(response)) => {
+            if response.completed_at.is_some() {
+                return auth_card(
+                    crate::translations::t("ui-email-verified"),
+                    vec![
+                        copy(
+                            "alert alert-success",
+                            crate::translations::t("ui-your-email-address-has-been-verified"),
+                        ),
+                        link(
+                            crate::translations::t("ui-back-to-settings"),
+                            "/settings",
+                            "btn btn-primary",
+                        ),
+                    ],
+                );
+            }
+            let mut children = vec![copy(
+                "text-secondary",
+                crate::translations::t_with(
+                    "ui-verification-sent-to",
+                    &[("email", &response.email)],
+                ),
+            )];
+            let state = Action::new(scope);
+            let request = id.clone();
+            let reload_on_complete = reload.clone();
+            children.push(ui::form(
+                scope,
+                "email-verify",
+                vec![
+                    Field::new(scope, crate::translations::t("ui-verification-code"), "")
+                        .required(),
+                ],
+                crate::translations::t("ui-verify-email"),
+                "btn btn-primary btn-block",
+                state,
+                move |values| {
+                    let path = format!("/account/email-auth/{}/complete", encode(&request));
+                    let reload = reload_on_complete.clone();
+                    async move {
+                        let response = api::api_post::<CompleteEmailAuthPayload>(
+                            &path,
+                            serde_json::json!({"code":values[0]}),
+                        )
+                        .await
+                        .map_err(email_auth_http_error)?;
+                        match response.status {
+                            CompleteEmailAuthStatus::Completed => {
+                                reload.reload();
+                                Ok(None)
+                            }
+                            CompleteEmailAuthStatus::InvalidCode => {
+                                Err(crate::translations::t("ui-invalid-verification-code"))
+                            }
+                            CompleteEmailAuthStatus::CodeExpired => Err(crate::translations::t(
+                                "ui-invalid-or-expired-code-please-try-again",
+                            )),
+                            CompleteEmailAuthStatus::RateLimited => Err(crate::translations::t(
+                                "ui-please-wait-a-moment-and-try-again",
+                            )),
+                            CompleteEmailAuthStatus::NotFound => {
+                                Err(crate::translations::t("ui-verification-not-found"))
+                            }
                         }
                     }
-                }
-            },
-        ));
-        let request = id.clone();
-        children.push(ui::action(
-            scope,
-            crate::translations::t("ui-resend-code"),
-            "btn btn-secondary btn-block",
-            state,
-            move || {
-                let path = format!("/account/email-auth/{}/resend", encode(&request));
-                async move {
-                    api::api_post::<ResendEmailAuthCodePayload>(&path, serde_json::json!({}))
-                        .await?;
-                    Ok(Some(crate::translations::t("ui-verification-code-sent")))
-                }
-            },
-        ));
-        children.push(link(
-            crate::translations::t("ui-back-to-settings"),
-            "/settings",
-            "link",
-        ));
-        auth_card(crate::translations::t("ui-verify-your-email"), children)
+                },
+            ));
+            let request = id.clone();
+            let reload_on_resend = reload.clone();
+            children.push(ui::action(
+                scope,
+                crate::translations::t("ui-resend-code"),
+                "btn btn-secondary btn-block",
+                state,
+                move || {
+                    let path = format!("/account/email-auth/{}/resend", encode(&request));
+                    let reload = reload_on_resend.clone();
+                    async move {
+                        let response = api::api_post::<ResendEmailAuthCodePayload>(
+                            &path,
+                            serde_json::json!({}),
+                        )
+                        .await
+                        .map_err(email_auth_http_error)?;
+                        match response.status.as_str() {
+                            "RESENT" => {
+                                Ok(Some(crate::translations::t("ui-verification-code-sent")))
+                            }
+                            "COMPLETED" => {
+                                reload.reload();
+                                Ok(None)
+                            }
+                            "RATE_LIMITED" => Err(crate::translations::t(
+                                "ui-please-wait-a-moment-and-try-again",
+                            )),
+                            other => Err(other.to_owned()),
+                        }
+                    }
+                },
+            ));
+            children.push(link(
+                crate::translations::t("ui-back-to-settings"),
+                "/settings",
+                "link",
+            ));
+            auth_card(crate::translations::t("ui-verify-your-email"), children)
+        }
     })
 }
 pub fn validate_passwords(password: &str, confirmation: &str) -> std::result::Result<(), String> {
@@ -597,5 +679,32 @@ fn password_error(status: &SetPasswordStatus) -> String {
             crate::translations::t("ui-invalid-recovery-ticket")
         }
         _ => crate::translations::t("ui-an-error-occurred-while-changing-your-password"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn email_auth_http_error_maps_401_403_and_404() {
+        assert!(is_auth_rejection("unauthorized"));
+        assert!(is_auth_rejection("invalid_token"));
+        assert!(is_auth_rejection("Request failed (401 Unauthorized)"));
+        assert!(is_auth_rejection("Request failed (403 Forbidden)"));
+        assert!(!is_auth_rejection("not_found"));
+
+        assert_eq!(
+            email_auth_http_error("unauthorized".to_owned()),
+            crate::translations::t("ui-not-authenticated")
+        );
+        assert_eq!(
+            email_auth_http_error("invalid_token".to_owned()),
+            crate::translations::t("ui-not-authenticated")
+        );
+        assert_eq!(
+            email_auth_http_error("not_found".to_owned()),
+            crate::translations::t("ui-verification-not-found")
+        );
     }
 }

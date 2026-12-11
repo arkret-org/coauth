@@ -158,13 +158,42 @@ impl Scribe for RouteError {
     fn render(self, res: &mut Response) {
         match self {
             Self::Internal(e) => InternalError::new(e).render(res),
-            e @ (Self::ProviderNotFound | Self::SessionNotFound) => {
-                GenericError::new(StatusCode::NOT_FOUND, e).render(res);
+            e @ Self::ProviderNotFound => {
+                GenericError::with_public_message(StatusCode::NOT_FOUND, e, "Provider not found")
+                    .render(res);
+            }
+            e @ Self::SessionNotFound => {
+                GenericError::with_public_message(StatusCode::NOT_FOUND, e, "Session not found")
+                    .render(res);
             }
             e @ Self::NonStandardProviderDisabled { .. } => {
-                GenericError::new(StatusCode::FORBIDDEN, e).render(res);
+                GenericError::with_public_message(
+                    StatusCode::FORBIDDEN,
+                    e,
+                    "Upstream OAuth provider is disabled",
+                )
+                .render(res);
             }
-            e => GenericError::new(StatusCode::BAD_REQUEST, e).render(res),
+            e @ (Self::ProviderMismatch
+            | Self::AlreadyCompleted
+            | Self::StateMismatch
+            | Self::MissingState
+            | Self::MissingCode
+            | Self::ExtractSubject(_)
+            | Self::EmptySubject
+            | Self::ClientError { .. }
+            | Self::MissingCookie
+            | Self::MissingQueryParams
+            | Self::MissingFormParams
+            | Self::InvalidResponseMode { .. }
+            | Self::InsecureUpstreamEndpoint { .. }) => {
+                GenericError::with_public_message(
+                    StatusCode::BAD_REQUEST,
+                    e,
+                    "Invalid upstream OAuth callback request",
+                )
+                .render(res);
+            }
         }
     }
 }

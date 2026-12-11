@@ -8,6 +8,7 @@ use coauth_keyring::Keyring;
 use coauth_principal::ConnectorAdmin;
 use rand_chacha::rand_core::CryptoRngCore;
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 use crate::handlers::common::Requester;
 use crate::handlers::passwords::PasswordManager;
@@ -46,7 +47,7 @@ pub async fn deactivate_current_account(
     station: &dyn ConnectorAdmin,
     keyring: &Keyring,
     service_id: &str,
-    password: Option<String>,
+    password: Option<Zeroizing<String>>,
     principal_erase: bool,
     issuer_context: &crate::services::account_status_publication::AccountStatusIssuerContext,
 ) -> Result<DeactivateAccountOutcome, AccountProfileError> {

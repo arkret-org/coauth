@@ -35,9 +35,10 @@ async function setup(page,{dark=false,locale='en',overrides={},csp=false,base='h
       if(p==='/account/password-recovery/resend')return reply({status:'SENT',progress_url:'/recover/progress/recovery-1'});
       if(p.includes('/recovery/')&&p.endsWith('/resend'))return reply({status:'resent'});
       if(p==='/self/viewer/password'||p==='/account/password-recovery/set')return reply({status:body?.current_password==='wrong'?'WRONG_PASSWORD':'ALLOWED'});
-      if(p.includes('/email-auth/')&&p.endsWith('/complete'))return reply({status:body.code==='123456'?'COMPLETED':'INVALID_CODE'});
+      if(p.includes('/email-auth/')&&p.endsWith('/complete'))return reply({status:body.code==='123456'?'COMPLETED':body.code==='expired'?'CODE_EXPIRED':body.code==='limited'?'RATE_LIMITED':'INVALID_CODE'});
+      if(p.includes('/email-auth/')&&p.endsWith('/resend'))return reply({status:'RESENT'});
       if(p.endsWith('/resend'))return reply({status:'resent'});
-      if(p==='/account/email-auth/start')return reply({status:'ADDED',email:{id:'email-2',email:body.email,confirmed_at:null,is_primary:false},violations:null});
+      if(p==='/account/email-auth/start')return reply({status:'STARTED',authentication:{id:'email-2',email:body.email},violations:null});
       if(p.startsWith('/user-emails/'))return reply({status:'REMOVED'});
       if(p.startsWith('/linked-accounts/'))return reply({status:'success'});
       if(p.startsWith('/self/browser-sessions/')){if(p==='/self/browser-sessions/browser-1')loggedIn=false;return reply({status:'ENDED'});}

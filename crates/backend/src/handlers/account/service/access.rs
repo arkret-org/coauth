@@ -12,7 +12,7 @@ use thiserror::Error;
 use ulid::Ulid;
 use zeroize::Zeroizing;
 
-use crate::handlers::passwords::{PasswordManager, PasswordVerificationResult};
+use crate::handlers::passwords::{LoginPasswordVerification, PasswordManager};
 use crate::handlers::{Limiter, RequesterFingerprint, arkret};
 
 #[derive(Debug)]
@@ -121,21 +121,22 @@ pub async fn login_with_password(
         return Ok(PasswordLoginOutcome::InvalidCredentials);
     };
 
-    match password_manager
-        .verify(
+    let rehashed = match password_manager
+        .verify_for_login(
+            &mut *rng,
             user_password.version,
             request.password,
             user_password.hashed_password.clone(),
         )
         .await
     {
-        Ok(PasswordVerificationResult::Matched) => {}
-        Ok(PasswordVerificationResult::NotMatched) => {
+        Ok(LoginPasswordVerification::Matched { rehashed }) => rehashed,
+        Ok(LoginPasswordVerification::NotMatched) => {
             limiter.record_failed_login(&user).await;
             return Ok(PasswordLoginOutcome::InvalidCredentials);
         }
         Err(error) => return Err(PasswordLoginError::Password(error)),
-    }
+    };
 
     // The password verified and the account was not locked out when we
     // checked, so this run is over. Ordering matters: reaching this after a
@@ -157,6 +158,13 @@ pub async fn login_with_password(
         .browser_session()
         .add(&mut *rng, clock, &user, request.user_agent)
         .await?;
+
+    if let Some((version, hash)) = rehashed {
+        // Updating the verified row keeps a concurrent password reset active.
+        repo.user_password()
+            .rehash(&user_password, version, hash)
+            .await?;
+    }
 
     repo.browser_session()
         .authenticate_with_password(&mut *rng, clock, &user_session, &user_password)
@@ -346,5 +354,270 @@ mod lockout_wiring_tests {
             ),
             "past the threshold even a correct password must be refused"
         );
+    }
+
+    #[tokio::test]
+    async fn login_with_password_rehashes_legacy_scheme_and_rejects_bad_candidates_without_error() {
+        setup();
+        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let mut state = TestState::from_pool(pool.clone()).await.unwrap();
+        let legacy_hasher = crate::handlers::passwords::Hasher::bcrypt(
+            Some(4),
+            Some(Zeroizing::new(b"old-pep".to_vec())),
+        );
+        let legacy_only = PasswordManager::new(0, legacy_hasher.clone());
+
+        let localpart = format!("rehash-{}", Ulid::generate().to_string().to_lowercase());
+        let mut repo = state.repository().await.unwrap();
+        let user = repo
+            .user()
+            .add(&mut state.rng(), &state.clock, localpart.clone())
+            .await
+            .unwrap();
+        let (version, legacy_hash) = legacy_only
+            .hash(state.rng(), Zeroizing::new(PASSWORD.to_owned()))
+            .await
+            .unwrap();
+        repo.user_password()
+            .add(&mut state.rng(), &state.clock, &user, version, legacy_hash)
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+
+        // Advance clock so PgUserPasswordRepository::active selects the rehashed row.
+        state.clock.advance(chrono::Duration::seconds(10));
+        state.password_manager = PasswordManager::with_legacy(
+            0,
+            crate::handlers::passwords::Hasher::argon2id(Some(Zeroizing::new(b"new-pep".to_vec()))),
+            vec![legacy_hasher],
+        );
+
+        let mut rate_limits = coauth_config::RateLimitingConfig::default();
+        rate_limits.login.per_ip.burst = NonZeroU32::new(20).unwrap();
+        let limiter = Limiter::new(&rate_limits).unwrap();
+
+        // Over-limit and NUL candidate passwords on both existing and unknown users return
+        // InvalidCredentials (not Err/500).
+        let over_limit = "x".repeat(5000);
+        assert!(matches!(
+            attempt(&state, &limiter, &localpart, &over_limit).await,
+            PasswordLoginOutcome::InvalidCredentials
+        ));
+        assert!(matches!(
+            attempt(&state, &limiter, "nonexistent-user", "abc\0def").await,
+            PasswordLoginOutcome::InvalidCredentials
+        ));
+
+        // Successful login under legacy scheme atomically rehashes to Argon2id.
+        assert!(matches!(
+            attempt(&state, &limiter, &localpart, PASSWORD).await,
+            PasswordLoginOutcome::Authenticated { .. }
+        ));
+
+        let mut repo = state.repository().await.unwrap();
+        let active = repo.user_password().active(&user).await.unwrap().unwrap();
+        assert!(active.hashed_password.starts_with("$argon2id$"));
+        repo.cancel().await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod postgres_contract_tests {
+    use std::num::NonZeroU32;
+
+    use coauth_data::RepositoryFactory as _;
+    use coauth_data::clock::MockClock;
+    use coauth_storage_postgres::PgRepositoryFactory;
+    use rand_chacha::ChaChaRng;
+    use rand_core::SeedableRng;
+
+    use super::*;
+    use crate::handlers::passwords::Hasher;
+    use crate::handlers::test_utils::test_site_config;
+    use crate::services::principal_facade::DbConnectorAdmin;
+
+    const PASSWORD: &str = "this is a good enough password";
+
+    #[tokio::test]
+    async fn login_rehash_and_bcrypt_rollback_and_bad_candidates_work_against_postgres() {
+        crate::handlers::test_utils::setup();
+        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let repo_factory = PgRepositoryFactory::new(pool.clone());
+        let clock = MockClock::default();
+        let mut rng = ChaChaRng::seed_from_u64(99);
+        let site_config = test_site_config();
+        let arkret_config = ArkretConfig::default();
+        let url_builder = UrlBuilder::new("https://auth.example.com/".parse().unwrap(), None, None);
+        let station = DbConnectorAdmin::new(
+            site_config.server_name.clone(),
+            repo_factory.clone().boxed(),
+            arkret_config.clone(),
+            crate::reqwest_client(),
+        );
+        let mut rate_limits = coauth_config::RateLimitingConfig::default();
+        rate_limits.login.per_ip.burst = NonZeroU32::new(50).unwrap();
+        let limiter = Limiter::new(&rate_limits).unwrap();
+
+        let legacy_bcrypt = Hasher::bcrypt(Some(4), Some(Zeroizing::new(b"old-pep".to_vec())));
+        let active_argon = Hasher::argon2id(Some(Zeroizing::new(b"new-pep".to_vec())));
+
+        let mut repo = repo_factory.create().await.unwrap();
+        let localpart = format!("pw-mig-{}", Ulid::generate().to_string().to_lowercase());
+        let user = repo
+            .user()
+            .add(&mut rng, &clock, localpart.clone())
+            .await
+            .unwrap();
+        let (v, legacy_hash) = PasswordManager::new(0, legacy_bcrypt.clone())
+            .hash(&mut rng, Zeroizing::new(PASSWORD.to_owned()))
+            .await
+            .unwrap();
+        let legacy_password = repo
+            .user_password()
+            .add(&mut rng, &clock, &user, v, legacy_hash)
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+
+        clock.advance(chrono::Duration::seconds(5));
+        let migrated_pm =
+            PasswordManager::with_legacy(0, active_argon.clone(), vec![legacy_bcrypt]);
+
+        // Bad candidates (NUL and over-limit) return InvalidCredentials without Err.
+        for bad_pw in ["abc\0def".to_owned(), "x".repeat(5000)] {
+            let outcome = login_with_password(
+                repo_factory.create().await.unwrap(),
+                &mut rng,
+                &clock,
+                &migrated_pm,
+                &limiter,
+                &station,
+                &url_builder,
+                &arkret_config,
+                &site_config,
+                PasswordLoginRequestBody {
+                    username_or_email: localpart.clone(),
+                    password: Zeroizing::new(bad_pw.clone()),
+                    user_agent: None,
+                    requester: RequesterFingerprint::EMPTY,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(matches!(outcome, PasswordLoginOutcome::InvalidCredentials));
+
+            let unknown_outcome = login_with_password(
+                repo_factory.create().await.unwrap(),
+                &mut rng,
+                &clock,
+                &migrated_pm,
+                &limiter,
+                &station,
+                &url_builder,
+                &arkret_config,
+                &site_config,
+                PasswordLoginRequestBody {
+                    username_or_email: "no-such-user".to_owned(),
+                    password: Zeroizing::new(bad_pw),
+                    user_agent: None,
+                    requester: RequesterFingerprint::EMPTY,
+                },
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                unknown_outcome,
+                PasswordLoginOutcome::InvalidCredentials
+            ));
+        }
+
+        // Valid login under legacy bcrypt atomically rehashes to Argon2id.
+        let outcome = login_with_password(
+            repo_factory.create().await.unwrap(),
+            &mut rng,
+            &clock,
+            &migrated_pm,
+            &limiter,
+            &station,
+            &url_builder,
+            &arkret_config,
+            &site_config,
+            PasswordLoginRequestBody {
+                username_or_email: localpart.clone(),
+                password: Zeroizing::new(PASSWORD.to_owned()),
+                user_agent: None,
+                requester: RequesterFingerprint::EMPTY,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            outcome,
+            PasswordLoginOutcome::Authenticated { .. }
+        ));
+
+        let mut repo = repo_factory.create().await.unwrap();
+        let active = repo.user_password().active(&user).await.unwrap().unwrap();
+        assert_eq!(active.id, legacy_password.id);
+        assert!(active.hashed_password.starts_with("$argon2id$"));
+
+        // Rollback scenario: user with an 80-byte Argon2id password logs in while active scheme is
+        // bcrypt.
+        let long_pw = "L".repeat(80);
+        let long_user_name = format!("pw-long-{}", Ulid::generate().to_string().to_lowercase());
+        let long_user = repo
+            .user()
+            .add(&mut rng, &clock, long_user_name.clone())
+            .await
+            .unwrap();
+        let (v, long_argon_hash) = PasswordManager::new(0, active_argon.clone())
+            .hash(&mut rng, Zeroizing::new(long_pw.clone()))
+            .await
+            .unwrap();
+        repo.user_password()
+            .add(&mut rng, &clock, &long_user, v, long_argon_hash.clone())
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+
+        clock.advance(chrono::Duration::seconds(5));
+        let rollback_pm =
+            PasswordManager::with_legacy(0, Hasher::bcrypt(Some(4), None), vec![active_argon]);
+        let rollback_outcome = login_with_password(
+            repo_factory.create().await.unwrap(),
+            &mut rng,
+            &clock,
+            &rollback_pm,
+            &limiter,
+            &station,
+            &url_builder,
+            &arkret_config,
+            &site_config,
+            PasswordLoginRequestBody {
+                username_or_email: long_user_name,
+                password: Zeroizing::new(long_pw),
+                user_agent: None,
+                requester: RequesterFingerprint::EMPTY,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            rollback_outcome,
+            PasswordLoginOutcome::Authenticated { .. }
+        ));
+        let mut repo = repo_factory.create().await.unwrap();
+        let still_argon = repo
+            .user_password()
+            .active(&long_user)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(still_argon.hashed_password, long_argon_hash);
+        repo.cancel().await.unwrap();
     }
 }

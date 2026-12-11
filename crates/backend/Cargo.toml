@@ -19,6 +19,7 @@ horme.workspace = true
 # Arkret v1 SDK: shared protocol DTOs, RFC 9421 signatures, and typed
 # identity helpers used by the account, peer-protocol, and WebVH bridges.
 anyhow = { workspace = true }
+arc-swap = { workspace = true }
 argon2 = { workspace = true }
 arkret-auth = { workspace = true }
 arkret-canonical = { workspace = true }
@@ -36,7 +37,7 @@ arkret-policy = { workspace = true }
 arkret-retry = { workspace = true }
 arkret-schema = { workspace = true }
 arkret-signatures = { workspace = true, features = ["signer", "service-identity"] }
-arkret-wire = { workspace = true }
+arkret-wire = { workspace = true, features = ["openapi-projection"] }
 async-trait = { workspace = true }
 base64ct = { workspace = true }
 bcrypt = { workspace = true }
@@ -146,12 +147,7 @@ vergen-gitcl = { workspace = true }
 
 [dev-dependencies]
 arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto", features = ["identity-root"] }
-coland-test-support = { path = "../../../coland/crates/test-support" }
-coland-http = { path = "../../../coland/crates/http", features = ["test-support"] }
-coland-services = { path = "../../../coland/crates/services", features = ["test-support"] }
-coland-storage-postgres = { path = "../../../coland/crates/storage-postgres", features = ["test-support"] }
 syn = { workspace = true, features = ["full", "visit"] }
-cotest-test-support = { path = "../../../cotest/crates/test-support" }
 arkret-wire = { workspace = true, features = ["test-support"] }
 coauth-config = { workspace = true, features = ["test-support"] }
 coauth-storage-postgres = { workspace = true, features = ["test-support"] }

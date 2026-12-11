@@ -94,61 +94,10 @@ jobs:
         with:
           path: arkret-org/coauth
       - name: Checkout arkret-rust-sdk
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/arkret-rust-sdk
-          path: arkret-org/arkret-rust-sdk
-          ref: ${{ github.ref_type == 'tag' && '5a2d1665e1831ff6e6cefe8a0b09a4d37989b611' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout coland
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/coland
-          path: arkret-org/coland
-          ref: ${{ github.ref_type == 'tag' && '3cdc2265f5134b7f7c53b563474c58cdc0070d06' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout cotest
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/cotest
-          path: arkret-org/cotest
-          ref: ${{ github.ref_type == 'tag' && '6014fd04077aeca6a5f5f5e0dc5e7f84c9a07ec0' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout garth
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/garth
-          path: arkret-org/garth
-          ref: ${{ github.ref_type == 'tag' && '960e007b4905f91b2ffc52ccf91db0b3cf5ca44d' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout floria
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/floria
-          path: arkret-org/floria
-          ref: ${{ github.ref_type == 'tag' && '74cdcef3be19397ff7b813779c3e1ec734ed487b' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout arkret
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/arkret
-          path: arkret-org/arkret
-          ref: ${{ github.ref_type == 'tag' && 'fa57d06e1aec58970e588d503621e65ba3445a32' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout bridges
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/bridges
-          path: arkret-org/bridges
-          ref: ${{ github.ref_type == 'tag' && 'ffc924755307dd76a092c36aedb9c7b464539d9f' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout savfox
-        uses: actions/checkout@v6
-        with:
-          repository: savfox-ai/savfox
-          path: savfox-ai/savfox
-          ref: ${{ github.ref_type == 'tag' && '05f25d778e9bf90afde4240da9aa2179ec8e0fff' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
+        shell: bash
+        env:
+          CI_REPO_TOKEN: ${{ secrets.CI_REPO_TOKEN || github.token }}
+        run: bash .ci/checkout-sibling.sh arkret-rust-sdk ../arkret-rust-sdk
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -242,61 +191,10 @@ jobs:
         with:
           path: arkret-org/coauth
       - name: Checkout arkret-rust-sdk
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/arkret-rust-sdk
-          path: arkret-org/arkret-rust-sdk
-          ref: ${{ github.ref_type == 'tag' && '5a2d1665e1831ff6e6cefe8a0b09a4d37989b611' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout coland
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/coland
-          path: arkret-org/coland
-          ref: ${{ github.ref_type == 'tag' && '3cdc2265f5134b7f7c53b563474c58cdc0070d06' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout cotest
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/cotest
-          path: arkret-org/cotest
-          ref: ${{ github.ref_type == 'tag' && '6014fd04077aeca6a5f5f5e0dc5e7f84c9a07ec0' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout garth
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/garth
-          path: arkret-org/garth
-          ref: ${{ github.ref_type == 'tag' && '960e007b4905f91b2ffc52ccf91db0b3cf5ca44d' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout floria
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/floria
-          path: arkret-org/floria
-          ref: ${{ github.ref_type == 'tag' && '74cdcef3be19397ff7b813779c3e1ec734ed487b' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout arkret
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/arkret
-          path: arkret-org/arkret
-          ref: ${{ github.ref_type == 'tag' && 'fa57d06e1aec58970e588d503621e65ba3445a32' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout bridges
-        uses: actions/checkout@v6
-        with:
-          repository: ${{ github.repository_owner }}/bridges
-          path: arkret-org/bridges
-          ref: ${{ github.ref_type == 'tag' && 'ffc924755307dd76a092c36aedb9c7b464539d9f' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
-      - name: Checkout savfox
-        uses: actions/checkout@v6
-        with:
-          repository: savfox-ai/savfox
-          path: savfox-ai/savfox
-          ref: ${{ github.ref_type == 'tag' && '05f25d778e9bf90afde4240da9aa2179ec8e0fff' || 'main' }}
-          token: ${{ secrets.CI_REPO_TOKEN || github.token }}
+        shell: bash
+        env:
+          CI_REPO_TOKEN: ${{ secrets.CI_REPO_TOKEN || github.token }}
+        run: bash .ci/checkout-sibling.sh arkret-rust-sdk ../arkret-rust-sdk
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"

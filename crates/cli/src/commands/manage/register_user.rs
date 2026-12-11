@@ -339,6 +339,7 @@ pub(super) async fn handle_register_user(
     yes: bool,
     ignore_password_complexity: bool,
 ) -> anyhow::Result<ExitCode> {
+    let password = password.map(Zeroizing::new);
     let clock = SystemClock::default();
     let mut rng = rand_chacha::ChaChaRng::from_entropy();
 
@@ -351,12 +352,16 @@ pub(super) async fn handle_register_user(
     let pool = diesel_pool_from_config(&database_config).await?;
     let mut repo = PgRepository::from_pool(pool.clone());
 
-    if let Some(password) = &password
-        && !ignore_password_complexity
-        && !password_manager.is_password_complex_enough(password)?
-    {
-        tracing::error!("That password is too weak.");
-        return Ok(ExitCode::from(1));
+    if let Some(password) = &password {
+        if let Err(err) = password_manager.validate_new_password(password) {
+            tracing::error!("{err}");
+            return Ok(ExitCode::from(1));
+        }
+
+        if !ignore_password_complexity && !password_manager.is_password_complex_enough(password)? {
+            tracing::error!("That password is too weak.");
+            return Ok(ExitCode::from(1));
+        }
     }
 
     // If the handle is provided, check if it's available and normalize it.
@@ -411,7 +416,6 @@ pub(super) async fn handle_register_user(
 
     // Hash the password if it's provided
     let hashed_password = if let Some(password) = password {
-        let password = Zeroizing::new(password);
         Some(password_manager.hash(&mut rng, password).await?)
     } else {
         None
@@ -481,6 +485,16 @@ pub(super) async fn handle_register_user(
                 })
                 .await??;
                 let password = Zeroizing::new(password);
+                if let Err(err) = password_manager.validate_new_password(&password) {
+                    warn!("{err}");
+                    continue;
+                }
+                if !ignore_password_complexity
+                    && !password_manager.is_password_complex_enough(&password)?
+                {
+                    warn!("That password is too weak.");
+                    continue;
+                }
                 req.hashed_password = Some(password_manager.hash(&mut rng, password).await?);
             }
             Action::SetDisplayName => {

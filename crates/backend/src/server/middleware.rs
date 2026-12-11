@@ -69,11 +69,27 @@ fn arkret_request_id(req: &Request) -> String {
         )
 }
 
+pub(crate) fn request_id_from_depot(depot: &Depot) -> Option<&str> {
+    depot
+        .get::<String>("arkret_request_id")
+        .ok()
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
+pub(crate) fn request_id_from_response(res: &Response) -> Option<&str> {
+    res.headers()
+        .get(ARKRET_REQUEST_ID_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+}
+
 /// Establish one correlation id before any Arkret handler or error renderer
 /// runs. A caller-provided id is preserved; otherwise the server allocates a
 /// protocol-shaped UUIDv7 id. Setting the response header before `call_next`
-/// lets [`ArkretRouteError`](crate::handlers::arkret::ArkretRouteError) copy the
-/// same id into the standard error envelope.
+/// lets error renderers copy or log the same id.
 #[handler]
 pub(crate) async fn arkret_request_id_middleware(
     req: &mut Request,
@@ -82,12 +98,15 @@ pub(crate) async fn arkret_request_id_middleware(
     ctrl: &mut FlowCtrl,
 ) {
     let request_id = arkret_request_id(req);
-    depot.insert("arkret_request_id", request_id.clone());
-    res.headers_mut().insert(
-        ARKRET_REQUEST_ID_HEADER,
-        HeaderValue::from_str(&request_id).expect("generated request id is a valid header value"),
-    );
+    let header_value =
+        HeaderValue::from_str(&request_id).expect("generated request id is a valid header value");
+    depot.insert("arkret_request_id", request_id);
+    res.headers_mut()
+        .insert(ARKRET_REQUEST_ID_HEADER, header_value.clone());
     ctrl.call_next(req, depot, res).await;
+    res.headers_mut()
+        .entry(ARKRET_REQUEST_ID_HEADER)
+        .or_insert(header_value);
 }
 
 #[handler]
@@ -190,17 +209,26 @@ pub async fn log_response_middleware(
     ctrl.call_next(req, depot, res).await;
 
     let status_code = res.status_code.unwrap_or(StatusCode::OK);
+    let request_id = request_id_from_depot(depot)
+        .or_else(|| request_id_from_response(res))
+        .unwrap_or("unavailable");
     match status_code.as_u16() {
         100..=399 => tracing::info!(
             name: "http.server.response",
+            request_id = %request_id,
+            arkret_request_id = %request_id,
             "\"{method} {path} HTTP/{version}\" {status_code} {user_agent_str:?}",
         ),
         400..=499 => tracing::warn!(
             name: "http.server.response",
+            request_id = %request_id,
+            arkret_request_id = %request_id,
             "\"{method} {path} HTTP/{version}\" {status_code} {user_agent_str:?}",
         ),
         500..=599 => tracing::error!(
             name: "http.server.response",
+            request_id = %request_id,
+            arkret_request_id = %request_id,
             "\"{method} {path} HTTP/{version}\" {status_code} {user_agent_str:?}",
         ),
         _ => { /* This shouldn't happen */ }
@@ -228,12 +256,17 @@ pub async fn tracing_middleware(
 
     // Query inputs can contain credentials; never record raw query strings.
     let query: Option<String> = None;
+    let request_id = request_id_from_depot(depot)
+        .or_else(|| request_id_from_response(res))
+        .map(ToOwned::to_owned);
 
     let span = tracing::info_span!(
         "http.server.request",
         "otel.kind" = "server",
         "otel.name" = format!("{method} {path}"),
         "otel.status_code" = tracing::field::Empty,
+        "arkret_request_id" = tracing::field::Empty,
+        "request_id" = tracing::field::Empty,
         { NETWORK_PROTOCOL_NAME } = "http",
         { NETWORK_PROTOCOL_VERSION } = version,
         { HTTP_REQUEST_METHOD } = method,
@@ -244,6 +277,11 @@ pub async fn tracing_middleware(
         { URL_SCHEME } = scheme,
         { USER_AGENT_ORIGINAL } = tracing::field::Empty,
     );
+
+    if let Some(ref request_id) = request_id {
+        span.record("arkret_request_id", request_id.as_str());
+        span.record("request_id", request_id.as_str());
+    }
 
     if let Some(ref q) = query {
         span.record(URL_QUERY, q.as_str());
@@ -288,9 +326,16 @@ pub async fn sentry_middleware(
 ) {
     let path = telemetry_path(req.uri().path()).to_owned();
     let method = otel_http_method(req.method());
+    let request_id = request_id_from_depot(depot)
+        .or_else(|| request_id_from_response(res))
+        .map(ToOwned::to_owned);
 
     sentry::configure_scope(|scope| {
         scope.set_transaction(Some(&format!("{method} {path}")));
+        if let Some(ref request_id) = request_id {
+            scope.set_tag("arkret_request_id", request_id);
+            scope.set_tag("request_id", request_id);
+        }
     });
 
     ctrl.call_next(req, depot, res).await;
@@ -580,7 +625,7 @@ pub(super) struct OpenApiYaml {
 }
 
 impl OpenApiYaml {
-    pub(super) fn from_doc(doc: &salvo::oapi::OpenApi) -> Self {
+    pub(super) fn from_doc<T: serde::Serialize>(doc: &T) -> Self {
         Self {
             yaml: serde_saphyr::to_string(doc).expect("OpenAPI document should serialize"),
         }

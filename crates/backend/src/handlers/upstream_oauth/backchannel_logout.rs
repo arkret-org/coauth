@@ -53,21 +53,45 @@ pub enum RouteError {
 
 impl Scribe for RouteError {
     fn render(self, res: &mut Response) {
+        let request_id = crate::server::request_id_from_response(res)
+            .unwrap_or("unavailable")
+            .to_owned();
         let sentry_event_id = record_error!(self, Self::Internal(_));
 
         match self {
             Self::Internal(e) => {
+                let error_chain = crate::salvo_utils::fancy_error::format_error_chain(e.as_ref());
+                tracing::error!(
+                    request_id = %request_id,
+                    error = %error_chain,
+                    "Upstream backchannel logout failed internally"
+                );
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
+                res.render(Json(ClientError::from(ClientErrorCode::ServerError)));
+            }
+
+            Self::InvalidRequestBody(ref err) => {
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %err,
+                    "Invalid upstream backchannel logout request body"
+                );
+                res.status_code(StatusCode::BAD_REQUEST);
                 res.render(Json(
-                    ClientError::from(ClientErrorCode::ServerError).with_description(e.to_string()),
+                    ClientError::from(ClientErrorCode::InvalidRequest)
+                        .with_description("invalid request body".to_owned()),
                 ));
             }
 
             e @ (Self::InvalidLogoutToken(_)
             | Self::LogoutTokenVerification(_)
-            | Self::InvalidRequestBody(_)
             | Self::InvalidLogoutTokenClaims(_)
             | Self::NoSubOrSidClaim) => {
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %crate::salvo_utils::fancy_error::format_error_chain(&e),
+                    "Invalid upstream backchannel logout token"
+                );
                 res.status_code(StatusCode::BAD_REQUEST);
                 res.render(Json(
                     ClientError::from(ClientErrorCode::InvalidRequest)
@@ -284,4 +308,30 @@ pub async fn post(req: &mut Request, depot: &mut Depot) -> Result<(), RouteError
     repo.save().await?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use salvo::test::ResponseExt as _;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn backchannel_logout_internal_and_form_errors_sanitize_body() {
+        let mut internal_res = Response::new();
+        RouteError::Internal(Box::new(std::io::Error::other("secret backend error")))
+            .render(&mut internal_res);
+        assert_eq!(
+            internal_res.status_code,
+            Some(StatusCode::INTERNAL_SERVER_ERROR)
+        );
+        let internal_body = internal_res.take_string().await.unwrap();
+        assert!(!internal_body.contains("secret backend error"));
+
+        let mut form_res = Response::new();
+        RouteError::InvalidRequestBody("raw parser failure".to_owned()).render(&mut form_res);
+        assert_eq!(form_res.status_code, Some(StatusCode::BAD_REQUEST));
+        let form_body = form_res.take_string().await.unwrap();
+        assert!(!form_body.contains("raw parser failure"));
+    }
 }

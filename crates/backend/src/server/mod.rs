@@ -22,6 +22,7 @@ mod app_state_tests;
 
 pub(crate) use middleware::{
     ARKRET_REQUEST_ID_HEADER, arkret_operation_binding_middleware, arkret_request_id_middleware,
+    request_id_from_depot, request_id_from_response,
 };
 use middleware::{
     DeploymentPrefix, InjectAppState, RequestTimeout, StationTrustGate, favicon_handler,
@@ -282,18 +283,22 @@ pub fn build_listeners(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::net::TcpListener;
 
     use coauth_config::http::BindConfig;
     use coauth_data::UrlBuilder;
     use http::StatusCode;
     use http::header::{ACCESS_CONTROL_ALLOW_HEADERS, ACCESS_CONTROL_ALLOW_ORIGIN, CONTENT_TYPE};
-    use salvo::prelude::Router;
+    use salvo::prelude::{Router, handler};
     use salvo::test::{ResponseExt, TestClient};
 
     use super::build_listeners;
+    use super::middleware::oidc_preflight_handler;
     use super::routers::{
-        absolute_redirect_location, build_account_api_router, build_admin_router,
+        absolute_redirect_location, account_api_subrouters, build_account_api_router,
+        build_admin_router, collect_arkret_protocol_routes, finish_arkret_routes,
+        try_build_arkret_protocol_openapi_doc,
     };
 
     #[test]
@@ -390,6 +395,33 @@ mod tests {
         assert_eq!(not_found.status_code, Some(StatusCode::NOT_FOUND));
     }
 
+    #[handler]
+    async fn dummy_protocol_goal() -> StatusCode {
+        StatusCode::NO_CONTENT
+    }
+
+    fn collect_doc_routes(doc: &serde_json::Value) -> BTreeSet<(String, String)> {
+        const HTTP_METHODS: [&str; 8] = [
+            "get", "put", "post", "delete", "options", "head", "patch", "trace",
+        ];
+
+        let mut routes = BTreeSet::new();
+        let paths = doc["paths"]
+            .as_object()
+            .expect("OpenAPI document must carry a paths object");
+        for (path, path_item) in paths {
+            let item_obj = path_item
+                .as_object()
+                .expect("OpenAPI path item must be an object");
+            for (method, _) in item_obj {
+                if HTTP_METHODS.contains(&method.as_str()) {
+                    routes.insert((method.to_ascii_uppercase(), path.clone()));
+                }
+            }
+        }
+        routes
+    }
+
     #[tokio::test]
     async fn arkret_protocol_openapi_yaml_is_served_from_well_known_path() {
         let service = salvo::Service::new(build_account_api_router(Router::new()));
@@ -408,16 +440,223 @@ mod tests {
         );
 
         let body = response.take_string().await.unwrap();
-        // It MUST publish the protocol surface, never the product-private admin
-        // API. The `/_arkret/*` handlers are currently `#[handler]` rather than
-        // `#[endpoint]`, so `merge_router` cannot yet introspect their path
-        // operations — the document carries the correct protocol identity with
-        // an (intentionally) empty `paths` until the protocol handlers gain
-        // OpenAPI annotations. The load-bearing contract today is that this
-        // path no longer leaks the admin API.
-        assert!(body.contains("title: Arkret Protocol API"), "{body}");
         assert!(!body.contains("title: coauth Admin API"), "{body}");
         assert!(!body.contains("/_coauth/admin/"), "{body}");
+
+        let doc: serde_json::Value =
+            serde_saphyr::from_str(&body).expect("well-known YAML must decode cleanly");
+        assert_eq!(doc["info"]["title"], "Arkret Protocol API");
+        assert!(doc.get("security").is_none());
+
+        arkret_wire::validate_closed_openapi_refs(&doc)
+            .expect("served protocol OpenAPI document must have closed refs");
+
+        let (arkret_router, _) = account_api_subrouters();
+        let live_routes = collect_arkret_protocol_routes(&arkret_router)
+            .expect("live arkret router must yield canonical routes");
+        let live_route_set: BTreeSet<(String, String)> = live_routes
+            .iter()
+            .map(|route| (route.method.clone(), route.path.clone()))
+            .collect();
+        let doc_route_set = collect_doc_routes(&doc);
+
+        assert!(
+            !doc_route_set.is_empty(),
+            "well-known protocol OpenAPI paths must not be empty"
+        );
+        assert_eq!(
+            doc_route_set, live_route_set,
+            "OpenAPI paths must be bijectively equal to live arkret_router routes"
+        );
+
+        let mut used_schemes = BTreeSet::new();
+        for (method, path) in &doc_route_set {
+            assert!(
+                path.starts_with("/_arkret/"),
+                "protocol OpenAPI path must stay under /_arkret/: {path}"
+            );
+            assert!(
+                !path.starts_with("/_coauth/") && !path.starts_with("/oauth/"),
+                "private or OAuth route leaked into protocol OpenAPI: {path}"
+            );
+
+            let operation_id = arkret_wire::resolve_canonical_http_operation(method, path)
+                .expect("every live route must resolve to a canonical ServiceOperationId");
+            let operation = &doc["paths"][path][method.to_ascii_lowercase()];
+            assert_eq!(operation["operationId"], operation_id.as_str());
+
+            if let Some(security_list) = operation["security"].as_array() {
+                for req in security_list {
+                    for scheme in req.as_object().unwrap().keys() {
+                        used_schemes.insert(scheme.clone());
+                    }
+                }
+            }
+
+            let responses = operation["responses"].as_object().unwrap();
+            for descriptor in operation_id.http_responses() {
+                let status_key = descriptor.status.to_string();
+                let raw_response = responses.get(&status_key).unwrap_or_else(|| {
+                    panic!("missing response status {status_key} for {operation_id}")
+                });
+                let response_obj = if let Some(ref_str) = raw_response["$ref"].as_str() {
+                    let name = ref_str
+                        .strip_prefix("#/components/responses/")
+                        .unwrap_or_else(|| panic!("unexpected response $ref {ref_str}"));
+                    &doc["components"]["responses"][name]
+                } else {
+                    raw_response
+                };
+                let has_problem_body = response_obj["content"]
+                    .as_object()
+                    .is_some_and(|content| content.contains_key("application/problem+json"));
+                assert_eq!(
+                    has_problem_body, descriptor.problem_body,
+                    "problem+json mismatch on {operation_id} status {status_key}"
+                );
+                let headers = response_obj["headers"].as_object();
+                for expected_header in descriptor.headers {
+                    assert!(
+                        headers.is_some_and(|map| map.contains_key(*expected_header)),
+                        "missing header {expected_header} on {operation_id} status {status_key}"
+                    );
+                }
+                for required_header in descriptor.required_headers {
+                    let header_obj = headers
+                        .and_then(|map| map.get(*required_header))
+                        .unwrap_or_else(|| {
+                            panic!("missing required header {required_header} on {operation_id}")
+                        });
+                    let resolved_header = if let Some(ref_str) = header_obj["$ref"].as_str() {
+                        let name = ref_str
+                            .strip_prefix("#/components/headers/")
+                            .unwrap_or_else(|| panic!("unexpected header $ref {ref_str}"));
+                        &doc["components"]["headers"][name]
+                    } else {
+                        header_obj
+                    };
+                    assert_eq!(
+                        resolved_header["required"].as_bool(),
+                        Some(true),
+                        "missing required header {required_header} on {operation_id} status {status_key}"
+                    );
+                }
+            }
+
+            let carrier = &operation["x-arkret-idempotency-carrier"];
+            match operation_id.idempotency_carrier() {
+                None => assert!(
+                    carrier.is_null(),
+                    "unexpected idempotency carrier on {operation_id}"
+                ),
+                Some(arkret_wire::IdempotencyCarrier::Header(name)) => {
+                    assert_eq!(carrier["kind"], "header");
+                    assert_eq!(carrier["header_name"], name);
+                }
+                Some(arkret_wire::IdempotencyCarrier::Body(pointer)) => {
+                    assert_eq!(carrier["kind"], "body");
+                    assert_eq!(carrier["json_pointer"], pointer);
+                }
+            }
+        }
+
+        let defined_schemes: BTreeSet<String> = doc["components"]["securitySchemes"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(
+            defined_schemes, used_schemes,
+            "projected OpenAPI must contain no redundant securitySchemes"
+        );
+    }
+
+    #[test]
+    fn protocol_openapi_projection_rejects_unregistered_removed_mismatched_and_private_routes() {
+        // 1. Adding an unregistered /_arkret/ route must fail closed.
+        let unregistered = finish_arkret_routes(
+            Router::with_path("/_arkret")
+                .push(Router::with_path("gate/account/register").post(dummy_protocol_goal))
+                .push(Router::with_path("gate/account/unregistered").post(dummy_protocol_goal)),
+        );
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&unregistered).is_err(),
+            "unregistered /_arkret/ route must be rejected"
+        );
+
+        // 2. Deleting all routes (leaving only the catch-all) fails projection, and deleting one
+        //    route causes bidirectional set divergence from live.
+        let empty = finish_arkret_routes(Router::with_path("/_arkret"));
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&empty).is_err(),
+            "router with no mounted protocol operations must be rejected"
+        );
+        let (full_arkret_router, coauth_router) = account_api_subrouters();
+        let full_doc = try_build_arkret_protocol_openapi_doc(&full_arkret_router).unwrap();
+        let full_routes = collect_doc_routes(&full_doc);
+        let reduced = finish_arkret_routes(
+            Router::with_path("/_arkret")
+                .push(Router::with_path("gate/account/register").post(dummy_protocol_goal)),
+        );
+        let reduced_doc = try_build_arkret_protocol_openapi_doc(&reduced).unwrap();
+        assert_ne!(
+            collect_doc_routes(&reduced_doc),
+            full_routes,
+            "removing mounted routes must change projected paths and break bijective equality"
+        );
+
+        // 3. Mounting a canonical path with the wrong HTTP method must fail closed.
+        let wrong_method = finish_arkret_routes(
+            Router::with_path("/_arkret").push(
+                Router::with_path("gate/account/register")
+                    .options(oidc_preflight_handler)
+                    .get(dummy_protocol_goal),
+            ),
+        );
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&wrong_method).is_err(),
+            "wrong HTTP method on canonical path must be rejected"
+        );
+
+        // 4. Mounting a wrong path template / renamed placeholder must fail closed.
+        let wrong_placeholder =
+            finish_arkret_routes(Router::with_path("/_arkret").push(
+                Router::with_path("self/committed-events/{wrong_id}").get(dummy_protocol_goal),
+            ));
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&wrong_placeholder).is_err(),
+            "mismatched path parameter template must be rejected"
+        );
+
+        // 5. Mixing in private /_coauth/ or /oauth/ routes, unbound goals, or wildcards must fail
+        //    closed.
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&coauth_router).is_err(),
+            "coauth_router must be rejected from protocol OpenAPI projection"
+        );
+        let mixed_private = Router::new()
+            .push(
+                Router::with_path("/_arkret")
+                    .push(Router::with_path("gate/account/register").post(dummy_protocol_goal)),
+            )
+            .push(Router::with_path("/oauth/token").post(dummy_protocol_goal));
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&mixed_private).is_err(),
+            "non-/_arkret/ route mixed into protocol router must be rejected"
+        );
+        let unbound_goal = Router::with_path("/_arkret")
+            .push(Router::with_path("gate/account/register").goal(dummy_protocol_goal));
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&unbound_goal).is_err(),
+            "unbound goal without method filter must be rejected"
+        );
+        let illegal_wildcard = Router::with_path("/_arkret")
+            .push(Router::with_path("gate/{**wild}").post(dummy_protocol_goal));
+        assert!(
+            try_build_arkret_protocol_openapi_doc(&illegal_wildcard).is_err(),
+            "illegal wildcard route must be rejected"
+        );
     }
 
     #[tokio::test]

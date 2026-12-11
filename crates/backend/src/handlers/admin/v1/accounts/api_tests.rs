@@ -386,4 +386,48 @@ mod tests {
             .unwrap();
         assert!(principal_user.deactivated);
     }
+
+    #[tokio::test]
+    async fn test_set_password_enforces_input_contract_even_when_skip_password_check_is_true() {
+        setup();
+        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let mut state = TestState::from_pool(pool.clone()).await.unwrap();
+        state.password_manager = PasswordManager::new(
+            0,
+            crate::handlers::passwords::Hasher::bcrypt(
+                Some(4),
+                Some(Zeroizing::new(b"secret-pep".to_vec())),
+            ),
+        );
+        let token = state.token_with_scope("urn:coauth:admin").await;
+
+        let mut repo = state.repository().await.unwrap();
+        let user = repo
+            .user()
+            .add(&mut state.rng(), &state.clock, "adminbounds".to_owned())
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+
+        // 71 - 10 = 61 max bytes; 62 bytes, NUL, and empty must all return 400 even with
+        // skip_password_check=true.
+        for bad_pw in ["a".repeat(62), "abc\0def".to_owned(), String::new()] {
+            let request =
+                Request::post(format!("/_coauth/admin/accounts/{}/set-password", user.id))
+                    .bearer(&token)
+                    .json(serde_json::json!({
+                        "password": bad_pw,
+                        "skip_password_check": true,
+                    }));
+            let response = state.request(request).await;
+            response.assert_status(StatusCode::BAD_REQUEST);
+            let body: serde_json::Value = response.json();
+            let title = body["errors"][0]["title"].as_str().unwrap_or("");
+            assert!(!title.contains("10"));
+            assert!(!title.contains("61"));
+            assert!(!title.contains("secret-pep"));
+        }
+    }
 }

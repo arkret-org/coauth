@@ -163,7 +163,13 @@ passwords:
   minimum_complexity: 3
   scheme:
     algorithm: argon2id
+  legacy_schemes: []
 ```
+
+默认激活方案为 `argon2id`。`legacy_schemes` 为可选的旧方案列表；登录验证命中旧方案后，
+会在同一事务中自动 rehash 为当前 `scheme`。若配置使用 `bcrypt`，`cost` 须在 `4..=31`
+之间，`secret` / `secret_file` pepper 不得包含 NUL 字节且长度须小于 71 字节，新写入与
+rehash 的口令须满足 `UTF-8 字节数 + pepper 字节数 <= 71` 且不含 NUL 字节（不会静默截断）。
 
 ## `account`
 

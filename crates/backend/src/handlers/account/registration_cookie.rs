@@ -28,7 +28,7 @@ impl UserRegistrationSessions {
             Err(e) => {
                 tracing::warn!(
                     error = &e as &dyn std::error::Error,
-                    "Invalid upstream sessions cookie"
+                    "Invalid user registration sessions cookie"
                 );
                 Self::default()
             }
@@ -69,11 +69,24 @@ impl UserRegistrationSessions {
         self
     }
 
-    /// Add a new session, for a provider and a random state
+    /// Add a new session for a registration
     #[must_use]
     #[allow(clippy::should_implement_trait)]
     pub fn add(mut self, user_registration: &UserRegistration) -> Self {
         self.0.insert(user_registration.id);
+        self
+    }
+
+    /// Returns true if the cookie owns the given registration ID.
+    #[must_use]
+    pub fn contains(&self, registration_id: Ulid) -> bool {
+        self.0.contains(&registration_id)
+    }
+
+    /// Remove a registration ID from the cookie.
+    #[must_use]
+    pub fn remove(mut self, registration_id: Ulid) -> Self {
+        self.0.remove(&registration_id);
         self
     }
 }

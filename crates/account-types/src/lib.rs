@@ -122,7 +122,7 @@ pub enum UpstreamLinkState {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
 pub struct LoginReqBody {
     pub handle: String,
@@ -131,6 +131,16 @@ pub struct LoginReqBody {
     /// provider configured.
     #[serde(default)]
     pub captcha_token: Option<String>,
+}
+
+impl std::fmt::Debug for LoginReqBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginReqBody")
+            .field("handle", &self.handle)
+            .field("password", &"<redacted>")
+            .field("captcha_token", &self.captcha_token)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -592,7 +602,7 @@ pub struct UpdateNotificationPreferencesOutcome {
 
 /// Start a password registration while durably preserving the authenticated
 /// flow that must resume after the account is created.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
 pub struct RegisterInput {
     pub handle: String,
@@ -606,6 +616,20 @@ pub struct RegisterInput {
     pub captcha_token: Option<String>,
     #[serde(default)]
     pub post_auth_action: Option<PostAuthAction>,
+}
+
+impl std::fmt::Debug for RegisterInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegisterInput")
+            .field("handle", &self.handle)
+            .field("email", &self.email)
+            .field("phone", &self.phone)
+            .field("password", &"<redacted>")
+            .field("password_confirm", &"<redacted>")
+            .field("captcha_token", &self.captcha_token)
+            .field("post_auth_action", &self.post_auth_action)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -741,6 +765,32 @@ mod tests {
             .unwrap()
             .remove("client_id");
         assert!(serde_json::from_value::<OAuthClientDetail>(missing_client_id).is_err());
+    }
+
+    #[test]
+    fn login_and_register_debug_redact_passwords() {
+        let login = LoginReqBody {
+            handle: "alice".to_owned(),
+            password: "super-secret-login-pw".to_owned(),
+            captcha_token: None,
+        };
+        let login_debug = format!("{login:?}");
+        assert!(login_debug.contains("<redacted>"));
+        assert!(!login_debug.contains("super-secret-login-pw"));
+
+        let register = RegisterInput {
+            handle: "alice".to_owned(),
+            email: None,
+            phone: None,
+            password: "super-secret-register-pw".to_owned(),
+            password_confirm: "super-secret-register-confirm".to_owned(),
+            captcha_token: None,
+            post_auth_action: None,
+        };
+        let register_debug = format!("{register:?}");
+        assert!(register_debug.contains("<redacted>"));
+        assert!(!register_debug.contains("super-secret-register-pw"));
+        assert!(!register_debug.contains("super-secret-register-confirm"));
     }
 
     #[test]

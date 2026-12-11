@@ -52,13 +52,14 @@ permit(
     resource
 );
 
-// 禁止用户名少于 3 个字符
+// 禁止特定域名后缀的邮箱注册（需先通过管理 API 写入允许列表或直接匹配后缀）
 forbid(
     principal,
     action == Action::"register",
     resource
 ) when {
-    context.username.size() < 3
+    context has email &&
+    context.email like "*@banned-domain.com"
 };
 
 // 允许所有邮箱添加
@@ -100,27 +101,31 @@ permit(
 
 策略仅在面向用户的上下文中评估，管理上下文不受策略限制。如需绕过策略限制，可以使用管理 API 或 CLI。
 
-## 策略数据
+## 动态策略数据
 
-可以通过配置文件或管理 API 向策略引擎传递数据。这些数据可在策略规则中引用：
+Cedar 后端支持在运行时通过数据库与管理 API（`PUT /_coauth/admin/policy-data`）加载动态 JSON 对象数据。该数据会被注入到 Cedar 求值上下文的 `context.data` 中（仅接受 JSON Object，非对象载荷将被拒绝）：
 
-```yaml
-policy:
-  data:
-    admin_clients:
-      - "client_id_1"
-    allowed_domains:
-      - "example.com"
-```
-
-在 OPA Rego 策略中使用：
-
-```rego
-package register
-
-violation contains {"msg": "email domain not allowed"} if {
-    email := input.registration_request.email
-    domain := split(email, "@")[1]
-    not domain in data.allowed_domains
+```json
+{
+  "data": {
+    "blocked_ips": ["192.0.2.1"],
+    "allowed_ips": ["198.51.100.10"]
+  }
 }
 ```
+
+在 Cedar 策略中通过 `context.data` 引用动态数据：
+
+```cedar
+permit(principal, action, resource);
+
+forbid(principal, action, resource)
+when {
+    context.requester has ip_address &&
+    context.data.blocked_ips.contains(context.requester.ip_address)
+};
+```
+
+当策略引用了 `context.data.*` 但尚未加载动态数据、缺少对应键，或求值过程中产生诊断错误时，策略引擎会按 fail-closed 原则返回受控的求值失败错误，并在服务端记录脱敏诊断日志；拒绝结果对外仅返回统一脱敏文案，不暴露内部策略 ID 或求值异常细节。
+
+仓内 `policies/cedar/` 目录下提供了与上述运行时上下文合同一致的策略样例（`default.cedar`、`time_based_access.cedar`、`device_limit.cedar`、`ip_blacklist.cedar`、`ip_whitelist.cedar`）。

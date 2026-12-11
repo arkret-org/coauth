@@ -23,6 +23,15 @@ repository_impl! {
         /// Returns [`Self::Error`] if underlying repository fails
         async fn active(&mut self, user: &User) -> Result<Option<Password>, Self::Error>;
 
+        /// Upgrade the exact verified password hash in place. A hash changed by
+        /// another transaction is left intact.
+        async fn rehash(
+            &mut self,
+            verified: &Password,
+            version: u16,
+            hashed_password: String,
+        ) -> Result<(), Self::Error>;
+
         /// Set a new password for a user
         ///
         /// Returns the newly created [`Password`]

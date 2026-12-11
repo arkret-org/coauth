@@ -33,7 +33,8 @@ impl Scribe for RouteError {
     fn render(self, res: &mut Response) {
         match self {
             e @ Self::ProviderNotFound => {
-                GenericError::new(StatusCode::NOT_FOUND, e).render(res);
+                GenericError::with_public_message(StatusCode::NOT_FOUND, e, "Provider not found")
+                    .render(res);
             }
             Self::Internal(e) => {
                 InternalError::new(e).render(res);
