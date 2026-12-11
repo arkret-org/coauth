@@ -36,7 +36,8 @@ fn authentication_required() -> ArkretRouteError {
     )
 }
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn issue_recovery_policy_approval(
     req: &mut Request,
     depot: &Depot,

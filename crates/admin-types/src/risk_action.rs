@@ -18,7 +18,7 @@ use crate::envelope::Resource;
 /// Stage a new risk-action proposal against an account.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema),
     serde(rename = "AccountRiskActionProposalRequestBody")
 )]
@@ -39,15 +39,15 @@ pub struct AccountRiskActionProposalRequestBody {
     /// Optional approver identifier. Leave empty while the request is still a
     /// draft proposal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub approved_by: Option<DidCoreId>,
 }
 
 /// Approve a previously staged risk-action proposal.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema),
     serde(rename = "AccountRiskActionApprovalRequestBody")
 )]
@@ -63,8 +63,8 @@ pub struct AccountRiskActionApprovalRequestBody {
     /// Optional approver identifier. If present, the backend requires it to
     /// match the authenticated caller's stable admin identity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub approved_by: Option<DidCoreId>,
 
     /// Human approval note for the audit trail.
@@ -84,7 +84,7 @@ pub struct AccountRiskActionApprovalRequestBody {
 /// Execute an approved risk-action proposal.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema),
     serde(rename = "AccountRiskActionExecuteRequestBody")
 )]
@@ -105,7 +105,7 @@ pub struct AccountRiskActionExecuteRequestBody {
 /// Outcome of staging a new risk-action proposal.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AccountRiskActionProposalOutcome {
@@ -136,8 +136,8 @@ pub struct AccountRiskActionProposalOutcome {
 
     /// Optional approver identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub approved_by: Option<DidCoreId>,
 
     /// When the proposal was requested.
@@ -146,8 +146,8 @@ pub struct AccountRiskActionProposalOutcome {
 
     /// Admin identifier that submitted the proposal, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub requested_by: Option<DidCoreId>,
 
     /// Admin handle that submitted the proposal, if available.
@@ -182,7 +182,7 @@ pub struct AccountRiskActionProposalOutcome {
 /// Outcome of approving a previously staged risk-action proposal.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AccountRiskActionApprovalOutcome {
@@ -229,8 +229,8 @@ pub struct AccountRiskActionApprovalOutcome {
 
     /// Admin identifier that approved the proposal, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub approved_by: Option<DidCoreId>,
 
     /// Admin handle that approved the proposal, if available.
@@ -253,7 +253,7 @@ pub struct AccountRiskActionApprovalOutcome {
 /// missing fields as "no transition has been recorded yet".
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AccountRiskActionCurrentOutcome {
@@ -307,8 +307,8 @@ pub struct AccountRiskActionCurrentOutcome {
 
     /// Admin identifier associated with the latest state record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub recorded_by: Option<DidCoreId>,
 
     /// Admin handle associated with the latest state record.
@@ -335,7 +335,7 @@ impl Resource for AccountRiskActionCurrentOutcome {
 /// Page of risk-action transitions for an account.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AccountRiskActionHistoryOutcome {
@@ -346,7 +346,7 @@ pub struct AccountRiskActionHistoryOutcome {
 /// One persisted entry in the risk-action transition history.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AccountRiskActionTransitionRecord {
@@ -395,8 +395,8 @@ pub struct AccountRiskActionTransitionRecord {
 
     /// Admin identifier associated with the transition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub recorded_by: Option<DidCoreId>,
 
     /// Admin handle associated with the transition.

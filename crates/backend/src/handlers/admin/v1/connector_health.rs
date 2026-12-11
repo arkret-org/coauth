@@ -11,6 +11,7 @@ use salvo::prelude::*;
 use crate::JsonResult;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 
 /// Try to obtain a [`ConnectorRegistry`] from the depot.
 fn get_registry(depot: &Depot) -> Option<ConnectorRegistry> {

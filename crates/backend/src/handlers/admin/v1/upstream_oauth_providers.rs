@@ -12,7 +12,6 @@ use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_oauth_types::scope::Scope;
 use salvo::http::StatusCode;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use url::Url;
 
@@ -23,6 +22,7 @@ use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
 use crate::handlers::common::DepotExt as _;
+use crate::salvo_utils::endpoint;
 use crate::{AppError, AppResult, CreatedJsonResult, JsonResult};
 
 /// Fetch a single upstream OAuth provider by its identifier.
@@ -48,7 +48,8 @@ pub async fn get_provider(
 }
 
 /// Query-string filters for the provider list endpoint.
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "UpstreamOAuthProviderFilter")]
 pub struct FilterParams {
     /// When set, only return providers matching this enabled/disabled state
@@ -127,7 +128,8 @@ pub async fn list_providers(
 /// Mirrors [`UpstreamOAuthProviderParams`] but accepts the client secret in
 /// plaintext (the server encrypts it before persisting) and accepts enums as
 /// strings to keep the API stable across data-layer refactors.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "UpstreamOAuthProviderRequest")]
 pub struct ProviderRequestBody {
     oidc_issuer_uri: Option<String>,
@@ -151,7 +153,7 @@ pub struct ProviderRequestBody {
     /// Claims-import configuration as JSON. See
     /// [`provider::ClaimsImports`].
     #[serde(default)]
-    #[schemars(with = "serde_json::Value")]
+    #[cfg_attr(feature = "openapi", schemars(with = "serde_json::Value"))]
     claims_imports: serde_json::Value,
     authorization_endpoint_override: Option<Url>,
     token_endpoint_override: Option<Url>,

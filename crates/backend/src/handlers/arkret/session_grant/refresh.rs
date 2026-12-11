@@ -131,7 +131,8 @@ fn ensure_refreshable_credential_class(
 ///   (`cnf.jkt` on the old grant must match the new proof's `jkt`).
 /// * A request body carrying the prior opaque credential, the bound `device_id`, and a fresh
 ///   human-device DID proof over the soft-logout restore transcript.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject, responses((status_code = 200, description = "Accepted", body = arkret_models_identity::SessionGrantResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn refresh_session_grant(
     req: &mut Request,
     depot: &Depot,

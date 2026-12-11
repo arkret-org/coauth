@@ -11,9 +11,7 @@ use coauth_data::audit::{AdminOperation, NewAdminOperationLog};
 use coauth_data::{BoxClock, BoxRepository};
 use coauth_principal::ConnectorProvisionRequest;
 use rand::distributions::{Alphanumeric, DistString};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 use url::Url;
@@ -23,12 +21,14 @@ use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::model::UserRegistrationToken;
 use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::admin_invite_review::EnqueueAdminInviteReview;
 use crate::util::handle_valid;
 use crate::{AppError, CreatedJsonResult};
 
 /// # JSON payload for the `POST /_coauth/admin/accounts` endpoint
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "AddAccountRequest")]
 pub struct AddRequestBody {
     /// The handle of the account to add.
@@ -118,7 +118,8 @@ pub async fn add_account(
 }
 
 /// # JSON payload for the `POST /_coauth/admin/accounts/batch-invite` endpoint
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "BatchInviteRequestBody")]
 pub struct BatchInviteRequestBody {
     /// Number of registration tokens to create (1-100)
@@ -143,16 +144,17 @@ pub struct BatchInviteRequestBody {
 
 /// Local registration review metadata. It carries no holder permission proof;
 /// token minting and holder-side native invite admission remain independent.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct BatchInviteConsentGate {
     /// DID of the requesting peer (the admin / service issuing this
     /// batch on behalf of someone). Triggers the gate when set.
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
     pub peer_principal_id: DidCoreId,
 
     /// Principal DID recorded for the local administrator's review.
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
     pub target_holder_principal_id: DidCoreId,
 
     /// Opaque local administrator review reference; never a native Consent selector.
@@ -160,7 +162,7 @@ pub struct BatchInviteConsentGate {
 
     /// Concrete purpose recorded for administrator review. This is not a grant.
     #[serde(default = "default_invite_scope")]
-    #[schemars(with = "String")]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
     pub scope: ConsentScope,
 
     /// Override the first configured Station endpoint per request. Useful
@@ -184,7 +186,11 @@ fn default_require_consent() -> bool {
 }
 
 /// Response containing the list of created registration tokens
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct BatchInviteOutcome {
     /// The list of created registration tokens
     pub data: Vec<SingleOutcome<UserRegistrationToken>>,

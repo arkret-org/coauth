@@ -26,3 +26,19 @@ impl Scribe for ArkretCanonicalJson {
             .expect("canonical JSON response body is writable");
     }
 }
+
+// This response replays bytes, so the endpoint supplies any more specific
+// DTO description; the generic documentation stays honest about the format.
+#[cfg(feature = "openapi")]
+impl salvo::oapi::EndpointOutRegister for ArkretCanonicalJson {
+    fn register(_components: &mut salvo::oapi::Components, operation: &mut salvo::oapi::Operation) {
+        use salvo::oapi::{BasicType, Content, Object, Response};
+        operation.responses.insert(
+            "200",
+            Response::new("Accepted").add_content(
+                "application/json",
+                Content::new(Object::new().schema_type(BasicType::Object)),
+            ),
+        );
+    }
+}

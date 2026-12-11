@@ -13,8 +13,6 @@ use coauth_data::personal::PersonalAccessToken as DataModelPersonalAccessToken;
 use coauth_data::personal::session::{
     PersonalSession as DataModelPersonalSession, PersonalSessionOwner,
 };
-use salvo::oapi::ToSchema;
-use schemars::JsonSchema;
 use serde::Serialize;
 use thiserror::Error;
 use ulid::Ulid;
@@ -71,13 +69,17 @@ pub fn to_upstream_oauth_link(value: coauth_data::UpstreamOAuthLink) -> Upstream
     }
 }
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct PolicyData {
     #[serde(skip)]
     id: Ulid,
     created_at: DateTime<Utc>,
-    #[schemars(with = "serde_json::Value")]
-    #[salvo(schema(value_type = Object))]
+    #[cfg_attr(feature = "openapi", schemars(with = "serde_json::Value"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Object)))]
     data: PolicyDataDocument,
 }
 

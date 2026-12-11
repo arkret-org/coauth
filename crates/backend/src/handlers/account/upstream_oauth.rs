@@ -8,7 +8,6 @@ use std::sync::LazyLock;
 use coauth_account_types::{UpstreamLinkActionOutcome, UpstreamLinkState as LinkState};
 use opentelemetry::metrics::Counter;
 use opentelemetry::{Key, KeyValue};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
@@ -17,8 +16,8 @@ use super::{DepotExt, RouteError, extract_bound_activity_tracker, make_clock, ma
 use crate::handlers::METER;
 use crate::handlers::account::registration_cookie::UserRegistrationSessions;
 use crate::handlers::upstream_oauth::UpstreamSessionsCookie;
-use crate::salvo_utils::SessionInfoExt;
 use crate::salvo_utils::cookies::{CookieJar, TimedCookie};
+use crate::salvo_utils::{SessionInfoExt, endpoint};
 use crate::services::upstream_link::{
     LoadUpstreamLinkOutcome, SubmitUpstreamLinkError, SubmitUpstreamLinkOutcome,
     UpstreamLinkAction, UpstreamLinkContextInput, UpstreamLinkRegistrationAction,
@@ -42,13 +41,15 @@ static REGISTRATION_COUNTER: LazyLock<Counter<u64>> = LazyLock::new(|| {
 });
 const PROVIDER: Key = Key::from_static_str("provider");
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct LinkOutcome {
     #[serde(flatten)]
     pub state: LinkState,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum LinkAction {
     Link,

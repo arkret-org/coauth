@@ -227,7 +227,8 @@ async fn retained_issue_outcome(
 
 /// `POST /_arkret/gate/account/session-grants` — canonical session-grant
 /// issuance. Returns the SDK `SessionGrantResponseBody`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject, responses((status_code = 200, description = "Accepted", body = arkret_models_identity::SessionGrantResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn issue_session_grant_endpoint(
     req: &mut Request,
     depot: &Depot,

@@ -8,7 +8,6 @@ use coauth_data::audit::AdminOperation;
 use coauth_data::user::UserRegistrationTokenFilter;
 use rand::distributions::{Alphanumeric, DistString};
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 
 use crate::handlers::admin::CreatedJson;
@@ -18,10 +17,12 @@ use crate::handlers::admin::parameters::{IncludeCount, extract_pagination, extra
 use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
+use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
 /// Payload for `POST /_coauth/admin/user-registration-tokens`.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "AddUserRegistrationTokenRequest")]
 pub struct AddRequestBody {
     /// Explicit token string. A random one is generated when omitted.
@@ -125,7 +126,8 @@ pub async fn get_token(
 }
 
 /// Query-string filters for the registration-token list endpoint.
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "RegistrationTokenFilter")]
 pub struct FilterParams {
     /// Whether the token has been redeemed at least once
@@ -334,7 +336,8 @@ where
 }
 
 /// Payload for `PUT /_coauth/admin/user-registration-tokens/{id}`.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "EditUserRegistrationTokenRequest")]
 pub struct UpdateRequestBody {
     /// Updated expiration timestamp, or `null` to clear it

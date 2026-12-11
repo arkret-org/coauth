@@ -7,7 +7,6 @@ use std::num::NonZeroUsize;
 use coauth_data::pagination::PaginationDirection;
 use salvo::http::StatusCode;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use ulid::Ulid;
 
@@ -36,7 +35,8 @@ pub fn extract_ulid_param(req: &Request) -> Result<Ulid, UlidPathParamRejection>
 /// The default page size if not specified
 const DEFAULT_PAGE_SIZE: usize = 10;
 
-#[derive(Deserialize, JsonSchema, Clone, Copy, Default, Debug)]
+#[derive(Deserialize, Clone, Copy, Default, Debug)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 pub enum IncludeCount {
     /// Include the total number of items (default)
     #[default]
@@ -64,16 +64,17 @@ impl IncludeCount {
     }
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 struct PaginationParams {
     /// Retrieve the items before the given ID
     #[serde(rename = "page[before]")]
-    #[schemars(with = "Option<super::schema::Ulid>")]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<super::schema::Ulid>"))]
     before: Option<Ulid>,
 
     /// Retrieve the items after the given ID
     #[serde(rename = "page[after]")]
-    #[schemars(with = "Option<super::schema::Ulid>")]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<super::schema::Ulid>"))]
     after: Option<Ulid>,
 
     /// Retrieve the first N items

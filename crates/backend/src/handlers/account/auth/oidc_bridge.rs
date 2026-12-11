@@ -40,6 +40,7 @@ use crate::handlers::oauth::token_service::{
 use crate::oidc_client::requests::discovery;
 use crate::oidc_client::types::client_credentials::ClientCredentials;
 use crate::outbound_http::{self, RequestBuilderExt as _};
+use crate::salvo_utils::endpoint;
 use crate::services::upstream_oidc::UpstreamOidcExchangeMode;
 use crate::services::upstream_oidc_mapping::{TrustedIssuerPolicySet, map_upstream_id_token};
 

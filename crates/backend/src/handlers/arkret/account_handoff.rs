@@ -39,7 +39,8 @@ const HANDOFF_ATTEMPT_RETENTION: Duration = Duration::days(7);
 use super::canonical_response::ArkretCanonicalJson;
 
 /// `POST /_arkret/gate/account/did-binding-challenges`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DidBindingChallengeRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn issue_did_binding_challenge(
     req: &mut Request,
     depot: &Depot,
@@ -165,7 +166,8 @@ pub async fn issue_did_binding_challenge(
 }
 
 /// `POST /_arkret/gate/account/authentication-handoffs`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountHandoffRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_identity::AccountHandoffResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn create_account_handoff(
     req: &mut Request,
     depot: &Depot,
@@ -541,7 +543,8 @@ async fn create_local_account_handoff(
 /// no client checkpoint participates in the projection. A handoff consumed by
 /// its completed register command remains valid for this read-only projection
 /// until its original expiry so response-loss recovery can observe `bound`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint)]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn account_onboarding_state(
     req: &Request,
     depot: &Depot,
@@ -592,7 +595,8 @@ pub async fn account_onboarding_state(
     Ok(Json(snapshot))
 }
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = IdentityBindingChallengeRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn issue_identity_binding_challenge(
     req: &mut Request,
     depot: &Depot,
@@ -737,7 +741,8 @@ pub async fn issue_identity_binding_challenge(
 }
 
 /// `POST /_arkret/gate/account/identity-abandonments`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = IdentityAbandonmentRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn abandon_identity_creation(
     req: &mut Request,
     depot: &Depot,

@@ -2,17 +2,19 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::common::DepotExt;
-use crate::salvo_utils::InternalError;
+use crate::salvo_utils::{InternalError, endpoint};
 
 /// Payload returned by the version endpoint.
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct Version {
     /// Semver string of the running application
     pub version: &'static str,

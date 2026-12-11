@@ -6,7 +6,6 @@
 //! results to JSON responses.
 
 use coauth_account_types::{ChangeRegistrationEmailOutcome, RegisterInput, RegisterOutcome};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
@@ -25,8 +24,8 @@ use crate::handlers::account::service::registration::{
     next_registration_step, resend_registration_verification, submit_registration_display_name,
     submit_registration_email_code, submit_registration_phone_code,
 };
-use crate::salvo_utils::SessionInfoExt;
 use crate::salvo_utils::cookies::CookieJar;
+use crate::salvo_utils::{SessionInfoExt, endpoint};
 
 fn require_registration_owner(
     req: &Request,
@@ -190,7 +189,8 @@ pub async fn post_register(
 
 // ── GET /_coauth/account/auth/register/:id ──────────────────────────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RegistrationStatusOutcome {
     pub id: String,
     pub handle: String,
@@ -239,12 +239,14 @@ pub async fn get_registration(
 
 // ── POST /_coauth/account/auth/register/:id/verify-email ────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct VerifyEmailInput {
     pub code: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct VerifyEmailOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -314,7 +316,8 @@ pub async fn post_verify_email(
 
 // ── POST /_coauth/account/auth/register/:id/resend-verification ────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ResendVerificationOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -382,7 +385,8 @@ pub async fn post_resend_verification(
 
 // ── POST /_coauth/account/auth/register/:id/change-email ──────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ChangeRegistrationEmailInput {
     pub email: String,
 }
@@ -462,12 +466,14 @@ pub async fn post_change_email(
 
 // ── POST /_coauth/account/auth/register/:id/verify-phone ────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct VerifyPhoneInput {
     pub code: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct VerifyPhoneOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -537,7 +543,8 @@ pub async fn post_verify_phone(
 
 // ── POST /_coauth/account/auth/register/:id/display-name ────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DisplayNameInput {
     #[serde(default)]
     pub display_name: Option<String>,
@@ -545,7 +552,8 @@ pub struct DisplayNameInput {
     pub skip: Option<bool>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DisplayNameOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -608,7 +616,8 @@ pub async fn post_display_name(
 
 // ── POST /_coauth/account/auth/register/:id/finish ──────────────────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct FinishRegistrationOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -620,7 +629,8 @@ pub struct FinishRegistrationOutcome {
     pub post_auth_action: Option<coauth_account_types::PostAuthAction>,
 }
 
-#[derive(Default, Deserialize, ToSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct FinishRegistrationInput {
     #[serde(default)]
     pub bootstrap_admin_token: Option<String>,

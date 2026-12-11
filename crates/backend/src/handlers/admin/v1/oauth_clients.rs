@@ -18,14 +18,13 @@ use std::collections::BTreeMap;
 use coauth_data::audit::AdminOperation;
 use coauth_data::oauth::OAuthClientRepository;
 use coauth_data::{LocalizableField, LocalizedClientMetadata};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
+use crate::salvo_utils::endpoint;
 use crate::{AppError, JsonResult};
 
 /// JSON shape for the localised metadata of a single OAuth client.
@@ -35,7 +34,11 @@ use crate::{AppError, JsonResult};
 /// tag (e.g. `"ja"`, `"zh-Hans"`, `"en-GB"`) and the values are plain
 /// strings — URL fields are validated server-side at write time so the
 /// admin UI can stay schema-free.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "OAuthClientLocalizedMetadata")]
 pub struct LocalizedMetadataPayload {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -121,7 +124,11 @@ fn parse_url(
 /// path *per resource instance*. The localised metadata is a sub-resource
 /// of an OAuth client and has no independent identity, so a flat
 /// `{ data: ... }` envelope is a better fit.
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct LocalizedMetadataOutcome {
     pub data: LocalizedMetadataPayload,
 }

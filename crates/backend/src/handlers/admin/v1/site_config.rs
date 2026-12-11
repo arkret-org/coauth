@@ -2,18 +2,20 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Serialize;
 
 use crate::handlers::account::DepotExt;
 use crate::handlers::admin::call_context::extract_call_context;
-use crate::salvo_utils::InternalError;
+use crate::salvo_utils::{InternalError, endpoint};
 
 /// Response payload describing the current site-level settings.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct SiteConfig {
     /// Station authority that this deployment serves.
     server_name: String,
@@ -59,7 +61,7 @@ pub struct SiteConfig {
     pub captcha_enabled: bool,
 
     /// Required minimum password strength (0-4, per zxcvbn scoring)
-    #[schemars(range(min = 0, max = 4))]
+    #[cfg_attr(feature = "openapi", schemars(range(min = 0, max = 4)))]
     pub minimum_password_complexity: u8,
 }
 

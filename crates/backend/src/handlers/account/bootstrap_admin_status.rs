@@ -1,12 +1,13 @@
 use coauth_data::user::UserFilter;
 use coauth_data::{BoxRepository, RepositoryAccess, RepositoryError, SiteConfig};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::Serialize;
 
 use super::{DepotExt, RouteError};
+use crate::salvo_utils::endpoint;
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct BootstrapAdminStatusOutcome {
     pub has_admin: bool,
     pub token_configured: bool,

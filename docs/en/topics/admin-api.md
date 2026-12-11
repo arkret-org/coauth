@@ -39,14 +39,18 @@ http:
 ## Reference documentation
 
 The API is documented using the [OpenAPI specification](https://spec.openapis.org/oas/v3.1.0).
-When the admin API resource is enabled, `coauth` serves the same generated
-specification at these runtime paths:
+The runtime document and Swagger UI are not included in default builds. Build
+with `cargo build --features openapi` and enable the `adminapi` listener resource
+to serve the following paths:
 
-- `GET /_coauth/admin/openapi.yaml` for the Arkret-native admin API contract.
-- `GET /.well-known/arkret/openapi.yaml` for discovery by `codmin` and
-  service automation.
+- `GET /_coauth/admin/openapi.yaml` for a description of the mounted admin API.
 - `GET /api-doc/admin/openapi.json` for Swagger tooling.
 - `GET /admin-swagger-ui/` for the hosted Swagger UI.
+
+The same feature enables separate protocol documentation at
+`/.well-known/arkret/openapi.yaml` on the account API listener. That document
+covers only mounted `/_arkret/*` routes and does not describe the admin API.
+Admin discovery and API access do not require this feature.
 
 ## Admin bridge discovery examples
 

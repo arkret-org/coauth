@@ -12,7 +12,7 @@ publish.workspace = true
 
 [features]
 default = []
-schema = ["dep:salvo"]
+openapi = ["dep:salvo", "salvo/oapi"]
 
 [dependencies]
 salvo = { workspace = true, optional = true }

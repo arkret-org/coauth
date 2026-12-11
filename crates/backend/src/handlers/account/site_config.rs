@@ -3,6 +3,7 @@ use coauth_data::SiteConfig;
 use salvo::prelude::*;
 
 use super::{DepotExt, RouteError};
+use crate::salvo_utils::endpoint;
 
 /// Build a [`SiteConfigOutcome`] from the domain [`SiteConfig`].
 #[must_use]

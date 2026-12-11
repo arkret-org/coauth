@@ -128,6 +128,7 @@ impl InternalError {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl salvo::oapi::EndpointOutRegister for InternalError {
     fn register(
         _components: &mut salvo::oapi::Components,

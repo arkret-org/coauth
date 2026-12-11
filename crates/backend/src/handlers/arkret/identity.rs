@@ -11,7 +11,8 @@ use super::*;
 use crate::handlers::common::{DepotExt, extract_bound_activity_tracker};
 use crate::services::did_binding;
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = IdentityResolveRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn identity_resolve(
     req: &mut Request,
     depot: &Depot,
@@ -71,7 +72,8 @@ fn map_did_binding_read_error(
     }
 }
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(parameters(("did" = String, Query, description = "Document DID"))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn identity_document(
     req: &mut Request,
     depot: &Depot,

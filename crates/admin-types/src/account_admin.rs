@@ -32,7 +32,7 @@ use serde::{Deserialize, Serialize};
 /// added server-side surfaces as a new variant rather than a decode failure.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -111,7 +111,7 @@ impl std::fmt::Display for AdminAccountStatus {
 /// JSON:API envelope (`SingleResource::id`).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminAccountAttributes {
@@ -157,14 +157,14 @@ pub struct AdminAccountAttributes {
 
     /// Primary principal identifier once DID binding storage is available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub primary_principal_id: Option<DidCoreId>,
 
     /// Bound principal identifiers.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub principal_ids: Vec<DidCoreId>,
 }
 

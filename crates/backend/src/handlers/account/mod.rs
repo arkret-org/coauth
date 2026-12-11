@@ -33,6 +33,7 @@ pub mod journey;
 pub mod linked_accounts;
 pub mod notification_prefs;
 pub mod oauth_clients;
+#[cfg(feature = "openapi")]
 pub mod openapi;
 pub mod password;
 pub mod primary_handle;

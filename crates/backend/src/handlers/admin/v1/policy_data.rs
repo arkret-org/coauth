@@ -5,7 +5,6 @@
 use coauth_data::audit::AdminOperation;
 use coauth_data::{PolicyDataDocument, RepositoryAccess};
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::handlers::admin::CreatedJson;
@@ -14,6 +13,7 @@ use crate::handlers::admin::model::PolicyData;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
 /// Fetch a single policy data record by its ULID.
@@ -57,11 +57,12 @@ fn data_example() -> serde_json::Value {
 }
 
 /// Request body for creating a new policy data record.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "SetPolicyDataRequestBody")]
 pub struct SetPolicyDataRequestBody {
-    #[schemars(example = data_example())]
-    #[schemars(with = "serde_json::Value")]
+    #[cfg_attr(feature = "openapi", schemars(example = data_example()))]
+    #[cfg_attr(feature = "openapi", schemars(with = "serde_json::Value"))]
     pub data: PolicyDataDocument,
 }
 

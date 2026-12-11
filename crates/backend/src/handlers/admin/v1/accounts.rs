@@ -22,9 +22,7 @@ use coauth_admin_types::{
 };
 use coauth_data::user::UserFilter;
 use coauth_data::{AdminUserPatch, RepositoryAccess};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
@@ -37,6 +35,7 @@ use crate::handlers::admin::response::{
 };
 use crate::handlers::admin::v1::account_dids::primary_did_for_user;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::account_claims::{
     AccountClaimFilter, AccountClaimRecord as StoredAccountClaimRecord,
 };
@@ -60,7 +59,11 @@ use crate::{AppError, JsonResult};
 /// shared crate documents — `Serialize` of `AccountRecord` produces the
 /// same `username` / `status` / `created_at` / ... keys at the top
 /// level of the attributes object.
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct AccountRecord {
     #[serde(skip)]
     id: Ulid,
@@ -123,7 +126,8 @@ impl Resource for AccountRecord {
     }
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum AccountFilterStatus {
     Active,
@@ -147,7 +151,8 @@ impl std::fmt::Display for AccountFilterStatus {
     }
 }
 
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "AccountFilter")]
 pub struct AccountFilterParams {
     /// Retrieve accounts with or without the admin flag set.

@@ -26,6 +26,7 @@ use crate::handlers::account::{
 };
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::cookies::CookieExpiration;
+use crate::salvo_utils::endpoint;
 use crate::salvo_utils::session::SessionInfoExt;
 use crate::services::webauthn::WebauthnError;
 use crate::{AppError, JsonResult};

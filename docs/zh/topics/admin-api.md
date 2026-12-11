@@ -8,12 +8,15 @@
 
 ## API 文档
 
-完整 API 文档以 OpenAPI 规范提供。启用 `adminapi` 后，运行时会暴露这些路径：
+默认构建不包含运行时 OpenAPI 文档或 Swagger UI。用 `cargo build --features openapi`
+显式构建并启用监听器的 `adminapi` 资源后，可访问以下路径：
 
-- `GET /_coauth/admin/openapi.yaml`：Arkret-native 管理 API 合约。
-- `GET /.well-known/arkret/openapi.yaml`：供 `codmin` 和服务自动化发现。
+- `GET /_coauth/admin/openapi.yaml`：根据实际挂载的管理 API 生成的文档。
 - `GET /api-doc/admin/openapi.json`：兼容 Swagger 工具的 JSON 版本。
 - `GET /admin-swagger-ui/`：服务内置 Swagger UI。
+
+账户 API 监听器上的 `/.well-known/arkret/openapi.yaml` 也仅在启用该 feature 时提供，
+只描述实际挂载的 `/_arkret/*` 路由，不包含管理 API。发现与调用管理 API 不依赖此 feature。
 
 Arkret-native 管理面现在包含 `GET /_coauth/admin/accounts`、
 `GET /_coauth/admin/accounts/{id}`、`POST /_coauth/admin/accounts/{id}/lock` 和

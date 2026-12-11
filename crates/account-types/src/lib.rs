@@ -12,7 +12,7 @@ use ulid::Ulid;
 
 /// Describes what should happen after a user completes authentication.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum PostAuthAction {
     ContinueAuthorizationGrant {
@@ -40,7 +40,7 @@ impl PostAuthAction {
 
 /// Account-management destination carried by [`PostAuthAction::ManageAccount`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum AccountAction {
     Profile,
@@ -51,7 +51,7 @@ pub enum AccountAction {
 
 /// Field-specific validation failures returned by upstream account linking.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct UpstreamLinkFieldErrors {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -71,7 +71,7 @@ impl UpstreamLinkFieldErrors {
 
 /// Closed response for the upstream account-link action.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum UpstreamLinkActionOutcome {
     Success {
@@ -86,8 +86,8 @@ pub enum UpstreamLinkActionOutcome {
 
 /// Current state returned by `GET /_coauth/self/upstream-oauth/link/:id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
-#[cfg_attr(feature = "schema", salvo(schema(name = LinkState)))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", salvo(schema(name = LinkState)))]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum UpstreamLinkState {
     Redirect {
@@ -123,7 +123,7 @@ pub enum UpstreamLinkState {
 }
 
 #[derive(Clone, PartialEq, Eq, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct LoginReqBody {
     pub handle: String,
     pub password: String,
@@ -144,7 +144,7 @@ impl std::fmt::Debug for LoginReqBody {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct LoginOutcome {
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,7 +181,7 @@ impl LoginOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ViewerInfo {
     pub id: String,
     pub handle: String,
@@ -194,7 +194,7 @@ pub struct ViewerInfo {
 // ── Combined viewer response ───────────────────────────────────────────────
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ViewerOutcome {
     pub viewer: Viewer,
     pub viewer_session: ViewerSession,
@@ -202,7 +202,7 @@ pub struct ViewerOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "__typename")]
 #[allow(clippy::large_enum_variant)]
 pub enum Viewer {
@@ -221,13 +221,13 @@ impl Viewer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct AnonymousViewer {
     pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ViewerUser {
     pub id: String,
     pub username: String,
@@ -251,14 +251,14 @@ pub struct ViewerUser {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PrincipalUser {
     pub principal_address: String,
     pub display_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ViewerUserProfile {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
@@ -268,7 +268,7 @@ pub struct ViewerUserProfile {
 
 /// Response from `PATCH /_coauth/self/viewer/profile`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PatchViewerProfileOutcome {
     pub profile: ViewerUserProfile,
     pub principal: PrincipalUser,
@@ -276,7 +276,7 @@ pub struct PatchViewerProfileOutcome {
 
 /// Response from `GET /_coauth/account/email-auth/:id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct EmailAuthStatusOutcome {
     pub id: String,
     pub email: String,
@@ -285,8 +285,8 @@ pub struct EmailAuthStatusOutcome {
 
 /// Response from `GET /_coauth/self/oauth-clients/:id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
-#[cfg_attr(feature = "schema", salvo(schema(name = OAuthClientOutcome)))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", salvo(schema(name = OAuthClientOutcome)))]
 pub struct OAuthClientDetail {
     pub id: String,
     pub client_id: String,
@@ -300,8 +300,8 @@ pub struct OAuthClientDetail {
 /// Response from `GET /_coauth/self/viewer/security` and the same security
 /// projection embedded in the viewer overview.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
-#[cfg_attr(feature = "schema", salvo(schema(name = SecuritySummaryData)))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", salvo(schema(name = SecuritySummaryData)))]
 pub struct SecuritySummaryOutcome {
     pub has_password: bool,
     pub active_sessions_count: usize,
@@ -311,7 +311,7 @@ pub struct SecuritySummaryOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "__typename")]
 #[allow(clippy::large_enum_variant)]
 pub enum ViewerSession {
@@ -330,7 +330,7 @@ impl ViewerSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct BrowserSession {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -350,7 +350,7 @@ pub struct BrowserSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct UserAgent {
     pub name: Option<String>,
     pub model: Option<String>,
@@ -359,7 +359,7 @@ pub struct UserAgent {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum DeviceType {
     Pc,
@@ -368,21 +368,21 @@ pub enum DeviceType {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct AuthenticationInfo {
     pub id: String,
     pub created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "__typename")]
 pub enum AppSession {
     OAuthSession(OAuthSession),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct OAuthSession {
     pub id: String,
     pub finished_at: Option<String>,
@@ -397,7 +397,7 @@ pub struct OAuthSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct OAuthClient {
     pub id: String,
     pub client_id: String,
@@ -407,7 +407,7 @@ pub struct OAuthClient {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "__typename")]
 #[allow(clippy::large_enum_variant)]
 pub enum Session {
@@ -417,7 +417,7 @@ pub enum Session {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct UserEmail {
     pub id: String,
     pub email: String,
@@ -426,21 +426,21 @@ pub struct UserEmail {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct EmailConnection {
     pub total_count: i32,
     pub edges: Vec<EmailEdge>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct EmailEdge {
     pub cursor: String,
     pub node: UserEmail,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct BrowserSessionConnection {
     pub total_count: i32,
     pub edges: Vec<BrowserSessionEdge>,
@@ -448,14 +448,14 @@ pub struct BrowserSessionConnection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct BrowserSessionEdge {
     pub cursor: String,
     pub node: BrowserSession,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct AppSessionConnection {
     pub total_count: i32,
     pub edges: Vec<AppSessionEdge>,
@@ -463,14 +463,14 @@ pub struct AppSessionConnection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct AppSessionEdge {
     pub cursor: String,
     pub node: AppSession,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct SiteConfigOutcome {
     pub id: Option<String>,
     pub email_change_allowed: bool,
@@ -489,7 +489,7 @@ pub struct SiteConfigOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct BootstrapAdminStatus {
     pub has_admin: bool,
     pub token_configured: bool,
@@ -497,7 +497,7 @@ pub struct BootstrapAdminStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct LogoutOutcome {
     pub status: String,
 }
@@ -511,7 +511,7 @@ impl LogoutOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ProvidersOutcome {
     pub providers: Vec<ProviderInfo>,
     pub password_login_enabled: bool,
@@ -529,7 +529,7 @@ pub struct ProvidersOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct CurrentAccountInfo {
     pub id: String,
     pub username: String,
@@ -539,7 +539,7 @@ pub struct CurrentAccountInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ProviderInfo {
     pub id: String,
     #[serde(default)]
@@ -550,7 +550,7 @@ pub struct ProviderInfo {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct LinkedAccount {
     pub id: String,
     pub provider_id: String,
@@ -562,40 +562,40 @@ pub struct LinkedAccount {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct LinkedAccountsOutcome {
     pub accounts: Vec<LinkedAccount>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct UnlinkOutcome {
     pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ChannelAvailability {
     pub channel: String,
     pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ChannelPreference {
     pub channel: String,
     pub enabled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct NotificationPreferencesOutcome {
     pub available_channels: Vec<ChannelAvailability>,
     pub preferences: Vec<ChannelPreference>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct UpdateNotificationPreferencesOutcome {
     pub preferences: Vec<ChannelPreference>,
 }
@@ -603,7 +603,7 @@ pub struct UpdateNotificationPreferencesOutcome {
 /// Start a password registration while durably preserving the authenticated
 /// flow that must resume after the account is created.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RegisterInput {
     pub handle: String,
     #[serde(default)]
@@ -633,7 +633,7 @@ impl std::fmt::Debug for RegisterInput {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RegisterOutcome {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -645,7 +645,7 @@ pub struct RegisterOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ChangeRegistrationEmailOutcome {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -653,7 +653,7 @@ pub struct ChangeRegistrationEmailOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RecoveryStatusOutcome {
     pub id: String,
     pub email: String,
@@ -661,7 +661,7 @@ pub struct RecoveryStatusOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RecoveryTicketStatusOutcome {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -669,7 +669,7 @@ pub struct RecoveryTicketStatusOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DeviceLinkOutcome {
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -677,7 +677,7 @@ pub struct DeviceLinkOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PageInfo {
     pub has_next_page: bool,
     pub has_previous_page: bool,

@@ -15,7 +15,6 @@ use coauth_data::journey::{
     StageValidationError as DomainStageValidationError,
 };
 use coauth_data::new_id;
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,6 +25,7 @@ use crate::app_state::DepotExt as _;
 use crate::handlers::journey::{
     CaptchaVerifyContext, JourneyExecutor, JourneyPlan, JourneyState, SESSIONS,
 };
+use crate::salvo_utils::endpoint;
 
 // ---------------------------------------------------------------------------
 // Request / response types
@@ -36,7 +36,8 @@ use crate::handlers::journey::{
 /// This is intentionally separate from the data-model journey types. The journey
 /// engine continues using domain enums from `coauth_data`, while the REST
 /// API exposes a stable schema DTO that can be documented via `OpenAPI`.
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum IdentificationField {
     Username,
@@ -54,7 +55,8 @@ impl From<DomainIdentificationField> for IdentificationField {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum PromptFieldType {
     Text,
@@ -78,7 +80,8 @@ impl From<DomainPromptFieldType> for PromptFieldType {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PromptField {
     pub field_key: String,
     pub label: String,
@@ -101,7 +104,8 @@ impl From<DomainPromptField> for PromptField {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JourneyChallenge {
     Identification {
@@ -170,7 +174,8 @@ impl From<DomainStageChallenge> for JourneyChallenge {
     }
 }
 
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct JourneyValidationError {
     pub field: Option<String>,
     pub message: String,
@@ -187,7 +192,8 @@ impl From<DomainStageValidationError> for JourneyValidationError {
     }
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct JourneyOutcome {
     /// The session identifier (ULID).
     pub session_id: String,
@@ -205,7 +211,8 @@ pub struct JourneyOutcome {
 }
 
 /// Request body for `POST /_coauth/self/journey/session/:id/respond`.
-#[derive(Debug, Clone, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JourneyStageRequestBody {
     Identification {
@@ -230,7 +237,7 @@ pub enum JourneyStageRequestBody {
         granted: bool,
     },
     Prompt {
-        #[salvo(schema(value_type = Object))]
+        #[cfg_attr(feature = "openapi", salvo(schema(value_type = Object)))]
         data: Value,
     },
     EnrollmentToken {
@@ -271,7 +278,8 @@ impl From<JourneyStageRequestBody> for DomainStageSubmission {
     }
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RespondInput {
     /// The stage response submitted by the client.
     pub response: JourneyStageRequestBody,

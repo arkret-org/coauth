@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 /// stringly-typed comparisons.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -44,7 +44,7 @@ impl ConnectorHealthStatus {
 /// message when the provider is unhealthy.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct ConnectorHealthView {
@@ -68,7 +68,7 @@ impl ConnectorHealthView {
 /// Top-level response for `GET /_coauth/admin/connector-health`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct ConnectorHealthReport {

@@ -234,8 +234,10 @@ just build-all
 | `/_arkret/find/directory/resolve-handle` | Handle -> DID resolution |
 | `/_arkret/gate/account/session-grants/introspect` | Station session grant validation |
 | `/_coauth/admin/*` | Admin API for `codmin` and service automation |
-| `/_coauth/admin/openapi.yaml` | Coauth admin API OpenAPI document |
-| `/.well-known/arkret/openapi.yaml` | Admin API discovery document for `codmin` |
+| `/_coauth/admin/openapi.yaml` | Optional Coauth admin API documentation (build with `--features openapi`) |
+| `/.well-known/arkret/openapi.yaml` | Optional documentation for mounted `/_arkret/*` routes only |
+
+Runtime OpenAPI and Swagger UI are off by default. Use `cargo build --features openapi` to include them; the configured listener resources still determine which documentation surface is served. The generated documentation is informational, not protocol discovery or a replacement for the Arkret specification.
 
 ## Documentation
 

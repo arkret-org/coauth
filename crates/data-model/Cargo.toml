@@ -12,7 +12,7 @@ publish.workspace = true
 
 [features]
 default = []
-schema = ["dep:salvo", "dep:schemars"]
+openapi = ["dep:salvo", "salvo/oapi", "dep:schemars"]
 
 [dependencies]
 arkret-models-collaboration = { workspace = true }

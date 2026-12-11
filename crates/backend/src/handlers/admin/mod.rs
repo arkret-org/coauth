@@ -4,8 +4,8 @@
 //! OAuth clients, upstream providers, and policy data. All endpoints
 //! require the `urn:coauth:admin` scope or a Arkret admin scope.
 //!
-//! The API specification is available as an OpenAPI document served by the
-//! [`swagger`] handler.
+//! With the `openapi` feature, the admin listener can also serve a generated
+//! OpenAPI document.
 
 use salvo::prelude::*;
 use serde::Serialize;
@@ -14,6 +14,7 @@ mod call_context;
 mod model;
 mod parameters;
 mod response;
+#[cfg(feature = "openapi")]
 mod schema;
 /// Version 1 of the Admin API endpoints.
 pub mod v1;
@@ -58,6 +59,7 @@ impl<T: Serialize + Send> Scribe for CreatedJson<T> {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl<T: Serialize + Send + salvo::oapi::ToSchema + 'static> salvo::oapi::EndpointOutRegister
     for CreatedJson<T>
 {
@@ -97,6 +99,7 @@ impl<T: Serialize + Send> Scribe for WriteOutcomeJson<T> {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl<T: Serialize + Send + salvo::oapi::ToSchema + 'static> salvo::oapi::EndpointOutRegister
     for WriteOutcomeJson<T>
 {

@@ -18,18 +18,18 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct OrganizationPrincipalControl {
     pub id: String,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_id: DidCoreId,
     /// Exact resolvable organization DID accepted at the bootstrap identity
     /// evidence boundary.
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_did: Did,
     pub principal_control_realm_id: String,
     pub control_stream_ref: String,
@@ -39,8 +39,8 @@ pub struct OrganizationPrincipalControl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bootstrap_delegation_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub executed_by: Option<DidCoreId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bootstrap_proof_digest: Option<String>,
@@ -69,37 +69,37 @@ impl From<coauth_data_model::OrganizationPrincipalControl> for OrganizationPrinc
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct OrganizationDelegation {
     pub id: String,
     pub delegation_ref: String,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_id: DidCoreId,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub delegate_id: DidCoreId,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub issuer_role: RealmOrganizationIssuerRole,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub purposes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_relationships: Vec<RealmOrganizationRelationship>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_control_scopes: Vec<RealmOrganizationControlScope>,
     pub status: OrganizationDelegationStatus,
     pub valid_from: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub valid_until: Option<DateTime<Utc>>,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub created_by: DidCoreId,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -132,7 +132,7 @@ impl From<coauth_data_model::OrganizationDelegation> for OrganizationDelegation 
 /// How a bootstrap request authorizes the organization PCR genesis.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case", tag = "kind")]
@@ -148,18 +148,18 @@ pub enum BootstrapAuthorizationInput {
 /// Request body for `POST /_coauth/admin/organizations/bootstrap`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct BootstrapOrganizationRequest {
     /// Stable identity of the organization principal being bootstrapped.
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_id: DidCoreId,
     /// Exact resolvable organization DID accepted at this bootstrap identity
     /// boundary. Its canonical projection MUST equal `organization_id`.
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_did: Did,
     /// Event-derived Principal Control Realm id. It must equal a retype of
     /// `control_stream_ref` at bootstrap.
@@ -178,7 +178,7 @@ pub struct BootstrapOrganizationRequest {
 /// `POST /_coauth/admin/organizations/{organization_id}/delegations`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct RecordOrganizationDelegationRequest {
@@ -186,25 +186,25 @@ pub struct RecordOrganizationDelegationRequest {
     pub delegation_ref: String,
     /// Stable identity of the delegated principal (Account Authority /
     /// governance service).
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub delegate_id: DidCoreId,
     /// Issuer role the delegate may act as.
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub issuer_role: RealmOrganizationIssuerRole,
     /// Declared delegation purposes (e.g. `principal_control_realm_bootstrap`).
     #[serde(default)]
     pub purposes: Vec<String>,
     /// Relationships the delegation authorizes.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_relationships: Vec<RealmOrganizationRelationship>,
     /// Control scopes the delegation authorizes.
     #[serde(default)]
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_control_scopes: Vec<RealmOrganizationControlScope>,
     /// Start of the validity window. Defaults to now when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -218,7 +218,7 @@ pub struct RecordOrganizationDelegationRequest {
 /// `POST /_coauth/admin/organizations/{organization_id}/delegations/{ref}/renew`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct RenewOrganizationDelegationRequest {
@@ -238,7 +238,7 @@ pub struct RenewOrganizationDelegationRequest {
 /// instead of a silent erasure of a live control stream.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct RotateOrganizationControllerRequest {
@@ -258,7 +258,7 @@ pub struct RotateOrganizationControllerRequest {
 /// type — no admin-private wire struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct IssueOrganizationStatementRequest {
@@ -267,18 +267,18 @@ pub struct IssueOrganizationStatementRequest {
     /// Stable id of this statement (audit identity). Generated when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub statement_id: Option<String>,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub relationship: RealmOrganizationRelationship,
     #[serde(default = "default_active_status")]
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub status: RealmOrganizationStatus,
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub control_scopes: Vec<RealmOrganizationControlScope>,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub issuer_role: RealmOrganizationIssuerRole,
     /// REQUIRED for delegated issuer roles; MUST be absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -305,7 +305,7 @@ fn default_active_status() -> RealmOrganizationStatus {
 /// Response body for `GET /_coauth/admin/organizations/{organization_id}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct OrganizationControlView {
@@ -319,7 +319,7 @@ pub struct OrganizationControlView {
 /// `GET /_coauth/admin/organizations/{organization_id}/delegations`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct ListOrganizationDelegationsOutcome {

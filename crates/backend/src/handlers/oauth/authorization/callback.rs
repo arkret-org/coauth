@@ -26,7 +26,8 @@ pub struct RedirectInfo {
 }
 
 /// A trusted callback for a browser navigation or an actual form POST.
-#[derive(Debug, Serialize, salvo::oapi::ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct BrowserCallback {
     pub redirect_url: String,
     pub response_mode: &'static str,

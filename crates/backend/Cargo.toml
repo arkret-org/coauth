@@ -10,6 +10,15 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
+default = []
+openapi = [
+    "salvo/oapi",
+    "arkret-models-collaboration/openapi",
+    "arkret-models-identity/openapi",
+    "arkret-wire/openapi",
+    "coauth-account-types/openapi",
+    "coauth-admin-types/openapi",
+]
 # Policy engine backends
 cedar = ["dep:cedar-policy"]
 
@@ -37,7 +46,7 @@ arkret-policy = { workspace = true }
 arkret-retry = { workspace = true }
 arkret-schema = { workspace = true }
 arkret-signatures = { workspace = true, features = ["signer", "service-identity"] }
-arkret-wire = { workspace = true, features = ["openapi-projection"] }
+arkret-wire = { workspace = true }
 async-trait = { workspace = true }
 base64ct = { workspace = true }
 bcrypt = { workspace = true }
@@ -45,8 +54,8 @@ bytes = { workspace = true }
 camino = { workspace = true }
 cedar-policy = { workspace = true, optional = true }
 chrono = { workspace = true }
-coauth-account-types = { workspace = true, features = ["schema"] }
-coauth-admin-types = { workspace = true, features = ["schema"] }
+coauth-account-types = { workspace = true }
+coauth-admin-types = { workspace = true }
 coauth-config = { workspace = true }
 coauth-data = { workspace = true }
 coauth-email-types = { workspace = true }

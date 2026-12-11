@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 /// land in this file in the same commit so rustc enforces the move.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminAccountClaimRecord {
@@ -116,7 +116,7 @@ impl AdminAccountClaimRecord {
 /// Top-level response for `GET .../accounts/{id}/claims`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminAccountClaimsOutcome {

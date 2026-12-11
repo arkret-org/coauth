@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// Finish endpoints derive the account from server-side ceremony state
 /// instead of trusting another caller-supplied hint.
 #[derive(Default, Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename = "AuthPasskeyAccountHint", deny_unknown_fields)]
 pub struct PasskeyAccountHint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -31,7 +31,7 @@ pub struct PasskeyAccountHint {
 /// authenticated browser session. `display_name` only controls the
 /// human-readable name shown by the authenticator.
 #[derive(Default, Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename = "AuthPasskeyRegisterStartRequest", deny_unknown_fields)]
 pub struct PasskeyRegisterStartRequestBody {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,7 +41,7 @@ pub struct PasskeyRegisterStartRequestBody {
 /// Body for `passkey/register/finish`: the opaque ceremony id plus the browser
 /// attestation produced by `navigator.credentials.create`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename = "AuthPasskeyRegisterFinishRequest", deny_unknown_fields)]
 pub struct PasskeyRegisterFinishRequestBody {
     pub ceremony_id: String,
@@ -53,7 +53,7 @@ pub struct PasskeyRegisterFinishRequestBody {
 /// Body for `passkey/auth/finish`: the opaque ceremony id plus the browser
 /// assertion produced by `navigator.credentials.get`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename = "AuthPasskeyAuthFinishRequest", deny_unknown_fields)]
 pub struct PasskeyAuthFinishRequestBody {
     pub ceremony_id: String,
@@ -64,7 +64,7 @@ pub struct PasskeyAuthFinishRequestBody {
 /// `CreationChallengeResponse` JSON the browser feeds into
 /// `navigator.credentials.create({ publicKey: ... })`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasskeyRegisterStartOutcome {
     pub ceremony_id: String,
     pub account_id: String,
@@ -74,7 +74,7 @@ pub struct PasskeyRegisterStartOutcome {
 
 /// Outcome of `passkey/register/finish`: the persisted credential.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasskeyRegisterFinishOutcome {
     pub account_id: String,
     pub id: String,
@@ -86,7 +86,7 @@ pub struct PasskeyRegisterFinishOutcome {
 /// `RequestChallengeResponse` JSON the browser feeds into
 /// `navigator.credentials.get({ publicKey: ... })`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasskeyAuthStartOutcome {
     pub ceremony_id: String,
     pub account_id: String,
@@ -97,7 +97,7 @@ pub struct PasskeyAuthStartOutcome {
 /// Outcome of `passkey/auth/finish`: the credential id that satisfied the
 /// assertion.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasskeyAuthFinishOutcome {
     pub status: String,
     pub account_id: String,
@@ -107,7 +107,7 @@ pub struct PasskeyAuthFinishOutcome {
 /// User-facing credential metadata. Credential public keys and full credential
 /// ids are deliberately not exposed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasskeySummary {
     pub id: String,
     #[serde(default)]
@@ -121,13 +121,13 @@ pub struct PasskeySummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasskeyListOutcome {
     pub passkeys: Vec<PasskeySummary>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct PasskeyRenameRequestBody {
     #[serde(default)]
@@ -162,7 +162,7 @@ mod tests {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(salvo::oapi::ToSchema))]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasskeyMutationOutcome {
     pub status: String,
     pub id: String,

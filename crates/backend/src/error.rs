@@ -2,6 +2,7 @@ use std::error::Error as StdError;
 use std::fmt;
 
 use salvo::http::StatusCode;
+#[cfg(feature = "openapi")]
 use salvo::oapi::{self, BasicType, Content, EndpointOutRegister, Object};
 use salvo::prelude::{Json, Response, Scribe};
 
@@ -202,6 +203,7 @@ impl Scribe for AppError {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl EndpointOutRegister for AppError {
     fn register(_components: &mut oapi::Components, operation: &mut oapi::Operation) {
         let error_schema = Object::new().property(

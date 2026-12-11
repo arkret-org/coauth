@@ -12,7 +12,6 @@
 use coauth_data::audit::AdminOperation;
 use salvo::http::StatusCode;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
@@ -20,6 +19,7 @@ use crate::handlers::admin::audit_helper::record_admin_operation_signed;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::station_trust::owning_station_did_for;
 use crate::{AppError, AppResult};
 
@@ -37,11 +37,12 @@ fn audit_signing_context(
 }
 
 /// # JSON payload for the `POST /_coauth/admin/accounts/:id/set-password` endpoint
-#[derive(Deserialize, JsonSchema)]
-#[schemars(rename = "SetAccountPasswordRequest")]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "openapi", schemars(rename = "SetAccountPasswordRequest"))]
 pub struct SetPasswordRequestBody {
     /// The password to set for the user
-    #[schemars(example = &"hunter2")]
+    #[cfg_attr(feature = "openapi", schemars(example = &"hunter2"))]
     password: String,
 
     /// Skip the password complexity check

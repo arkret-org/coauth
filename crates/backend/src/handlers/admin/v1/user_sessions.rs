@@ -6,7 +6,6 @@ use coauth_data::RepositoryAccess;
 use coauth_data::audit::AdminOperation;
 use coauth_data::user::BrowserSessionFilter;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use ulid::Ulid;
 
@@ -16,6 +15,7 @@ use crate::handlers::admin::parameters::{IncludeCount, extract_pagination, extra
 use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
+use crate::salvo_utils::endpoint;
 use crate::{AppError, JsonResult};
 
 /// End an active browser session. Returns an error when the session does not
@@ -97,7 +97,8 @@ pub async fn get_session(
     ))))
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum UserSessionStatus {
     Active,
@@ -114,12 +115,16 @@ impl std::fmt::Display for UserSessionStatus {
 }
 
 /// Query-string filters accepted by the list endpoint.
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "UserSessionFilter")]
 pub struct FilterParams {
     /// Only return sessions belonging to this user
     #[serde(rename = "filter[user]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     user: Option<Ulid>,
 
     /// Restrict results by lifecycle state.

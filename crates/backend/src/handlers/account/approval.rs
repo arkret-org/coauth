@@ -6,7 +6,6 @@
 use coauth_account_types::DeviceLinkOutcome;
 use coauth_data::user::BrowserSessionRepository as _;
 use coauth_data::{RepositoryAccess as _, UserProfilePatch};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
@@ -23,10 +22,12 @@ use crate::handlers::oauth::access::{
 use crate::handlers::oauth::authorization::callback::BrowserCallback;
 use crate::handlers::oauth::authorization::consent_cookie::PendingConsents;
 use crate::salvo_utils::cookies::TimedCookie as _;
+use crate::salvo_utils::endpoint;
 
 // ── Response types ─────────────────────────────────────────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ClientInfo {
     pub id: String,
     pub client_id: String,
@@ -38,14 +39,16 @@ pub struct ClientInfo {
     pub logo_uri: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct UserInfo {
     pub principal_address: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ApprovalGetOutcome {
     pub grant_id: String,
     pub client: ClientInfo,
@@ -58,32 +61,37 @@ pub struct ApprovalGetOutcome {
     pub response_mode: Option<String>,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ApprovalPostRequestBody {
     pub action: String,
     pub csrf_token: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ApprovalPostOutcome {
     pub status: &'static str,
     #[serde(flatten)]
     pub callback: BrowserCallback,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DeviceLinkQuery {
     #[serde(default)]
     pub code: Option<String>,
 }
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DeviceApprovalPostRequestBody {
     pub action: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DeviceApprovalPostOutcome {
     pub status: &'static str,
 }

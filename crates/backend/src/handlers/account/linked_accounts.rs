@@ -11,6 +11,7 @@ use super::{RouteError, make_clock};
 use crate::handlers::account::service::connections::{
     LinkedAccountError, list_linked_accounts as list_linked_accounts_service, unlink_linked_account,
 };
+use crate::salvo_utils::endpoint;
 
 // ── GET /_coauth/self/linked-accounts ─────────────────────────────────
 

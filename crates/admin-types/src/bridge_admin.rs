@@ -37,7 +37,7 @@ pub const ADMIN_BRIDGE_RISK_ACTION_APPROVAL_MODE: &str = "durable_proposal_requi
 /// rename/reorder lands in lock-step with the consumer.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminBridgeDescribe {
@@ -92,7 +92,7 @@ pub struct AdminBridgeDescribe {
     /// Machine-readable request examples for the risk-action REST workflow.
     #[serde(default)]
     #[cfg_attr(
-        feature = "schema",
+        feature = "openapi",
         schemars(example = admin_bridge_risk_action_examples())
     )]
     pub risk_action_examples: AdminBridgeRiskActionExamples,
@@ -101,14 +101,14 @@ pub struct AdminBridgeDescribe {
 /// Bundle of three example payloads — one per risk-action verb.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminBridgeRiskActionExamples {
     /// Example payload for `POST /risk-action`.
     #[serde(default)]
     #[cfg_attr(
-        feature = "schema",
+        feature = "openapi",
         schemars(example = admin_bridge_risk_action_proposal_example())
     )]
     pub proposal_request: AdminBridgeRiskActionProposalExample,
@@ -116,7 +116,7 @@ pub struct AdminBridgeRiskActionExamples {
     /// Example payload for `POST /risk-action/{proposal_id}/approve`.
     #[serde(default)]
     #[cfg_attr(
-        feature = "schema",
+        feature = "openapi",
         schemars(example = admin_bridge_risk_action_approval_example())
     )]
     pub approve_request: AdminBridgeRiskActionApprovalExample,
@@ -124,7 +124,7 @@ pub struct AdminBridgeRiskActionExamples {
     /// Example payload for `POST /risk-action/{proposal_id}/execute`.
     #[serde(default)]
     #[cfg_attr(
-        feature = "schema",
+        feature = "openapi",
         schemars(example = admin_bridge_risk_action_execute_example())
     )]
     pub execute_request: AdminBridgeRiskActionExecuteExample,
@@ -136,7 +136,7 @@ pub struct AdminBridgeRiskActionExamples {
 /// omit the approver (it is filled in at the approve stage).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminBridgeRiskActionProposalExample {
@@ -153,7 +153,7 @@ pub struct AdminBridgeRiskActionProposalExample {
 /// Example shape for the approve request body.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminBridgeRiskActionApprovalExample {
@@ -172,7 +172,7 @@ pub struct AdminBridgeRiskActionApprovalExample {
 /// Example shape for the execute request body.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminBridgeRiskActionExecuteExample {

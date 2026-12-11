@@ -1,5 +1,4 @@
 use coauth_data::Pagination;
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -12,10 +11,12 @@ use crate::handlers::account::service::sessions::{
     end_oauth_session as end_oauth_session_service, list_active_oauth_sessions_for_requester,
     load_browser_session_detail, load_oauth_session_detail, set_oauth_session_human_name,
 };
+use crate::salvo_utils::endpoint;
 
 // ── Response types ─────────────────────────────────────────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(tag = "__typename")]
 pub enum SessionDetailOutcome {
     BrowserSession(BrowserSessionDetail),
@@ -23,7 +24,8 @@ pub enum SessionDetailOutcome {
     OAuthSession(OAuthSessionDetail),
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct BrowserSessionDetail {
     pub id: String,
     pub display_name: Option<String>,
@@ -34,13 +36,15 @@ pub struct BrowserSessionDetail {
     pub last_authentication: Option<AuthenticationData>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct AuthenticationData {
     pub id: String,
     pub created_at: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct OAuthSessionDetail {
     pub id: String,
     pub finished_at: Option<String>,
@@ -54,7 +58,8 @@ pub struct OAuthSessionDetail {
     pub created_at: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct OAuthClientBrief {
     pub id: String,
     pub client_id: String,
@@ -99,7 +104,8 @@ fn oauth_session_detail_response(
 
 // ── GET /_coauth/self/oauth-sessions ─────────────────────────────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct OAuthSessionList {
     pub sessions: Vec<OAuthSessionDetail>,
     pub next_cursor: Option<String>,
@@ -229,7 +235,8 @@ pub async fn get_session(
 
 // ── DELETE /_coauth/self/browser-sessions/:id ────────────────────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct EndSessionOutcome {
     pub status: &'static str,
 }
@@ -281,12 +288,14 @@ pub async fn end_oauth_session(
 
 // ── PUT /_coauth/self/oauth-sessions/:id/name ───────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct SetSessionNameInput {
     pub human_name: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct SetSessionNameOutcome {
     pub status: &'static str,
 }

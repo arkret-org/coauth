@@ -16,7 +16,7 @@ default = []
 # `#[salvo::endpoint]` can populate the OpenAPI document; pure clients
 # (e.g. codmin) leave it off to avoid pulling salvo + schemars. The
 # The storage-neutral domain enums enable matching schema derives.
-schema = ["dep:schemars", "dep:salvo", "coauth-data-model/schema"]
+openapi = ["dep:schemars", "dep:salvo", "salvo/oapi", "coauth-data-model/openapi"]
 
 [dependencies]
 arkret-identifiers = { workspace = true }

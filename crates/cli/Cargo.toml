@@ -13,6 +13,7 @@ build = "build.rs"
 
 [features]
 default = ["cedar"]
+openapi = ["coauth-backend/openapi"]
 
 # Features used in the Docker image
 docker = ["coauth-config/docker"]

@@ -36,7 +36,8 @@ use crate::services::session_grant::{
 };
 use crate::services::station_trust::owning_station_id_for;
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = RecoveryCompletionGrantRequestBody, responses((status_code = 200, description = "Accepted", body = IssueRecoveryCompletionGrantResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn issue_recovery_completion_grant_endpoint(
     req: &mut Request,
     depot: &Depot,

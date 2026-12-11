@@ -35,7 +35,7 @@ use coauth_data::organization_control::{
     OrganizationPrincipalControl as DomainOrganizationPrincipalControl, RotatedOrganizationControl,
 };
 use coauth_data::{BoxRepository, RepositoryAccess};
-use salvo::oapi::extract::PathParam;
+use salvo::extract::PathParam;
 use salvo::prelude::*;
 use serde::Serialize;
 
@@ -43,6 +43,7 @@ use crate::JsonResult;
 use crate::error::AppError;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::common::{DepotExt, make_clock, make_rng};
+use crate::salvo_utils::endpoint;
 use crate::services::did_binding_proof::verify_detached_jws_with_sdk;
 use crate::services::organization_bootstrap::{
     AuthorizedBootstrap, BootstrapAttempt, authorize_bootstrap,
@@ -510,10 +511,8 @@ pub async fn rotate_controller_handler(
     }
 }
 
-// `#[handler]` (not `#[endpoint]`): the response is the SDK
-// `RealmOrganizationPayload`, which only derives `salvo::oapi::ToSchema` behind
-// the SDK's own `salvo` feature (not enabled in coauth's build). Protocol-typed
-// responses use `#[handler]` across coauth for exactly this reason.
+// The generated SDK RealmOrganizationPayload does not expose a Salvo
+// schema; keep the runtime route independent of optional documentation.
 #[handler]
 #[tracing::instrument(name = "handler.admin.v1.organizations.issue_statement", skip_all)]
 pub async fn issue_statement_handler(

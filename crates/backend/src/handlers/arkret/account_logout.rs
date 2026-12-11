@@ -16,7 +16,8 @@ fn unavailable() -> ArkretRouteError {
     )
 }
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountLogoutRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn logout_account(
     req: &mut Request,
     depot: &Depot,

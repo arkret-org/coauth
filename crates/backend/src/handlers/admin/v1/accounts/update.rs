@@ -5,7 +5,6 @@
 //! Update endpoint: `PATCH /accounts/{id}` (profile / lifecycle patch).
 use arkret_models_collaboration::objects::account_status::AccountStatus;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::AccountRecord;
@@ -14,22 +13,27 @@ use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::station_trust::{owning_station_did_for, owning_station_id_for};
 use crate::{AppError, JsonResult};
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 pub struct UpdateRequestBody {
     #[serde(default, with = "serde_with::rust::double_option")]
-    #[schemars(with = "Option<Option<String>>")]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<Option<String>>"))]
     display_name: Option<Option<String>>,
     #[serde(default, with = "serde_with::rust::double_option")]
-    #[schemars(with = "Option<Option<String>>")]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<Option<String>>"))]
     avatar_url: Option<Option<String>>,
     #[serde(default, with = "serde_with::rust::double_option")]
-    #[schemars(with = "Option<Option<String>>")]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<Option<String>>"))]
     preferred_locale: Option<Option<String>>,
     admin: Option<bool>,
-    #[schemars(with = "Option<coauth_admin_types::AdminAccountStatus>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<coauth_admin_types::AdminAccountStatus>")
+    )]
     status: Option<AccountStatus>,
     locked: Option<bool>,
     deactivated: Option<bool>,

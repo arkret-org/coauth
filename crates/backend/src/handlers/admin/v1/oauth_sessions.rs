@@ -10,7 +10,6 @@ use coauth_data::oauth::OAuthSessionFilter;
 use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
 use coauth_oauth_types::scope::{Scope, ScopeToken};
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use ulid::Ulid;
 
@@ -20,6 +19,7 @@ use crate::handlers::admin::parameters::{IncludeCount, extract_pagination, extra
 use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
+use crate::salvo_utils::endpoint;
 use crate::{AppError, JsonResult};
 
 /// Terminate an active OAuth session. If the session is associated with a
@@ -108,7 +108,8 @@ pub async fn get_session(
     ))))
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum OAuthSessionStatus {
     Active,
@@ -124,7 +125,8 @@ impl std::fmt::Display for OAuthSessionStatus {
     }
 }
 
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum OAuthClientKind {
     Dynamic,
@@ -140,17 +142,24 @@ impl std::fmt::Display for OAuthClientKind {
     }
 }
 
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "OAuthSessionFilter")]
 pub struct FilterParams {
     /// Retrieve the items for the given user
     #[serde(rename = "filter[user]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     user: Option<Ulid>,
 
     /// Retrieve the items for the given client
     #[serde(rename = "filter[client]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     client: Option<Ulid>,
 
     /// Retrieve the items only for a specific client kind
@@ -159,7 +168,10 @@ pub struct FilterParams {
 
     /// Retrieve the items started from the given browser session
     #[serde(rename = "filter[user-session]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     user_session: Option<Ulid>,
 
     /// Retrieve the items with the given scope

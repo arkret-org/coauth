@@ -11,7 +11,6 @@ use coauth_account_types::{
 use coauth_data::account::AccountSecuritySummary;
 use coauth_data::user::BrowserSessionRepository;
 use coauth_data::{Page, Pagination, RepositoryAccess, Ulid};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::Serialize;
 
@@ -22,6 +21,7 @@ use crate::handlers::account::service::sessions::{
     OAuthSessionDetailData, ViewerSessionPage, load_viewer_session_connections,
 };
 use crate::handlers::arkret;
+use crate::salvo_utils::endpoint;
 use crate::services::user_profile::load_viewer_profile;
 
 /// Rows per session connection when the caller names no `session_limit`.
@@ -363,34 +363,39 @@ pub async fn get_security_summary(
 // ── Response types for viewer overview ─────────────────────
 
 /// Summary of the user for the overview dashboard.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ViewerUserSummary {
     pub id: String,
     pub has_password: bool,
 }
 
 /// Summary of contact points for the overview.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ContactsSummary {
     pub total: usize,
     pub verified: usize,
 }
 
 /// Summary of identity bindings for the overview.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct IdentitiesSummary {
     pub total: usize,
 }
 
 /// Summary of pending workflows for the overview.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct WorkflowsSummary {
     pub pending_count: usize,
 }
 
 /// Unified overview response combining security, contacts, identities, and
 /// workflow summaries into a single payload for the account dashboard.
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ViewerOverviewOutcome {
     pub user: ViewerUserSummary,
     pub security: SecuritySummaryData,

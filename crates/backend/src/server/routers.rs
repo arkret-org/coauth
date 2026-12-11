@@ -2,7 +2,9 @@ use coauth_data::UrlBuilder;
 use coauth_templates::Templates;
 use salvo::prelude::*;
 
-use super::middleware::{OpenApiYaml, oidc_preflight_handler, public_oidc_browser_cors};
+#[cfg(feature = "openapi")]
+use super::middleware::OpenApiYaml;
+use super::middleware::{oidc_preflight_handler, public_oidc_browser_cors};
 use crate::handlers::arkret;
 use crate::listener::ConnectionInfo;
 
@@ -127,25 +129,20 @@ pub(crate) fn build_account_api_routes(router: Router) -> Router {
 }
 
 pub(super) fn build_account_api_router(router: Router) -> Router {
-    use crate::handlers::account::openapi;
-
     let (arkret_router, coauth_router) = account_api_subrouters();
-
-    let docs_router = openapi::build_openapi_router(&coauth_router);
-
-    // The `/.well-known/arkret/openapi.yaml` path is a *protocol-surface*
-    // contract: it MUST publish the Arkret protocol API (`/_arkret/*`), not the
-    // product-private admin API. Generate the protocol-face OpenAPI document
-    // from `arkret_router` and serve it from the well-known path here, keeping
-    // the admin document (`/_coauth/admin/openapi.yaml`) strictly separate.
-    let arkret_doc = build_arkret_protocol_openapi_doc(&arkret_router);
-    let arkret_doc_yaml = OpenApiYaml::from_doc(&arkret_doc);
-
-    router
-        .push(arkret_router)
-        .push(coauth_router)
-        .push(docs_router)
-        .push(Router::with_path("/.well-known/arkret/openapi.yaml").get(arkret_doc_yaml))
+    #[cfg(feature = "openapi")]
+    let router = {
+        let account_docs = crate::handlers::account::openapi::build_openapi_router(&coauth_router);
+        // Describe only the live protocol subrouter, never account or admin routes.
+        let protocol_doc =
+            salvo::oapi::OpenApi::new("Arkret Protocol API", env!("CARGO_PKG_VERSION"))
+                .merge_router(&arkret_router);
+        router.push(account_docs).push(
+            Router::with_path("/.well-known/arkret/openapi.yaml")
+                .get(OpenApiYaml::from_doc(&protocol_doc)),
+        )
+    };
+    router.push(arkret_router).push(coauth_router)
 }
 
 pub(super) fn account_api_subrouters() -> (Router, Router) {
@@ -668,6 +665,7 @@ mod method_boundary_tests {
     }
 }
 
+#[cfg(all(test, feature = "openapi"))]
 fn join_route_path(prefix: &str, segment: &str) -> String {
     let trimmed = segment.trim_matches('/');
     if trimmed.is_empty() {
@@ -679,9 +677,10 @@ fn join_route_path(prefix: &str, segment: &str) -> String {
     }
 }
 
+#[cfg(all(test, feature = "openapi"))]
 pub(super) fn collect_arkret_protocol_routes(
     arkret_router: &Router,
-) -> anyhow::Result<Vec<arkret_wire::MountedHttpRoute>> {
+) -> anyhow::Result<Vec<(String, String)>> {
     let mut routes = Vec::new();
     collect_arkret_routes_node(arkret_router, "", &[], &mut routes)?;
     if routes.is_empty() {
@@ -690,11 +689,12 @@ pub(super) fn collect_arkret_protocol_routes(
     Ok(routes)
 }
 
+#[cfg(all(test, feature = "openapi"))]
 fn collect_arkret_routes_node(
     router: &Router,
     current_path: &str,
     inherited_methods: &[http::Method],
-    routes: &mut Vec<arkret_wire::MountedHttpRoute>,
+    routes: &mut Vec<(String, String)>,
 ) -> anyhow::Result<()> {
     use salvo::routing::FilterInfo;
 
@@ -762,10 +762,7 @@ fn collect_arkret_routes_node(
                         method.as_str()
                     );
                 }
-                routes.push(arkret_wire::MountedHttpRoute::new(
-                    method.as_str(),
-                    next_path.clone(),
-                ));
+                routes.push((method.as_str().to_owned(), next_path.clone()));
             }
         }
     } else if router.routers().is_empty() {
@@ -777,23 +774,6 @@ fn collect_arkret_routes_node(
     }
 
     Ok(())
-}
-
-pub(super) fn try_build_arkret_protocol_openapi_doc(
-    arkret_router: &Router,
-) -> anyhow::Result<serde_json::Value> {
-    let routes = collect_arkret_protocol_routes(arkret_router)?;
-    let options = arkret_wire::OpenApiProjectionOptions {
-        title: Some("Arkret Protocol API".to_owned()),
-        version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-        ..Default::default()
-    };
-    Ok(arkret_wire::project_canonical_openapi(&routes, &options)?)
-}
-
-pub(super) fn build_arkret_protocol_openapi_doc(arkret_router: &Router) -> serde_json::Value {
-    try_build_arkret_protocol_openapi_doc(arkret_router)
-        .expect("live Arkret protocol router must project cleanly from canonical OpenAPI")
 }
 
 /// Mount the admin API routes without the generated OpenAPI document and the
@@ -808,18 +788,19 @@ pub(crate) fn build_admin_routes(router: Router) -> Router {
 pub(super) fn build_admin_router(router: Router) -> Router {
     let admin_router = admin_subrouter();
 
-    // Generate OpenAPI spec and Swagger UI for the admin API
-    let admin_doc = build_admin_openapi_doc(&admin_router);
-    let admin_doc_yaml = OpenApiYaml::from_doc(&admin_doc);
-
-    router
-        .push(admin_router)
-        .push(admin_doc.clone().into_router("/api-doc/admin/openapi.json"))
-        .push(Router::with_path("/_coauth/admin/openapi.yaml").get(admin_doc_yaml))
-        .push(
-            salvo::oapi::swagger_ui::SwaggerUi::new("/api-doc/admin/openapi.json")
-                .into_router("admin-swagger-ui"),
-        )
+    #[cfg(feature = "openapi")]
+    let router = {
+        let admin_doc = build_admin_openapi_doc(&admin_router);
+        let admin_doc_yaml = OpenApiYaml::from_doc(&admin_doc);
+        router
+            .push(admin_doc.into_router("/api-doc/admin/openapi.json"))
+            .push(Router::with_path("/_coauth/admin/openapi.yaml").get(admin_doc_yaml))
+            .push(
+                salvo::oapi::swagger_ui::SwaggerUi::new("/api-doc/admin/openapi.json")
+                    .into_router("admin-swagger-ui"),
+            )
+    };
+    router.push(admin_router)
 }
 
 fn admin_subrouter() -> Router {
@@ -1099,6 +1080,7 @@ fn admin_subrouter() -> Router {
         )
 }
 
+#[cfg(feature = "openapi")]
 pub(super) fn build_admin_openapi_doc(admin_router: &Router) -> salvo::oapi::OpenApi {
     salvo::oapi::OpenApi::new("coauth Admin API", env!("CARGO_PKG_VERSION"))
         .merge_router(admin_router)
@@ -1131,7 +1113,7 @@ pub(super) async fn connection_info_handler(req: &Request) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "openapi"))]
 mod collaboration_capability_route_tests {
     use super::*;
 

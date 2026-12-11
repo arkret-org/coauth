@@ -691,6 +691,7 @@ impl Scribe for ArkretRouteError {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl salvo::oapi::EndpointOutRegister for ArkretRouteError {
     fn register(_components: &mut salvo::oapi::Components, operation: &mut salvo::oapi::Operation) {
         use salvo::oapi::{BasicType, Content, Object, Response};

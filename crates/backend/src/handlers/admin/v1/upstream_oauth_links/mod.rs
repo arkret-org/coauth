@@ -7,7 +7,6 @@ use coauth_data::audit::AdminOperation;
 use coauth_data::upstream_oauth::UpstreamOAuthLinkFilter;
 use salvo::http::StatusCode;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use ulid::Ulid;
 
@@ -18,18 +17,26 @@ use crate::handlers::admin::parameters::{IncludeCount, extract_pagination, extra
 use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
+use crate::salvo_utils::endpoint;
 use crate::{AppError, AppResult, JsonResult};
 
 /// JSON body accepted by `POST /_coauth/admin/upstream-oauth-links`.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "AddUpstreamOauthLinkRequest")]
 pub struct AddRequestBody {
     /// Identifier of the user to associate with this link.
-    #[schemars(with = "crate::handlers::admin::schema::Ulid")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "crate::handlers::admin::schema::Ulid")
+    )]
     user_id: Ulid,
 
     /// Identifier of the upstream OAuth provider.
-    #[schemars(with = "crate::handlers::admin::schema::Ulid")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "crate::handlers::admin::schema::Ulid")
+    )]
     provider_id: Ulid,
 
     /// The subject (sub) claim identifying the user at the provider.
@@ -233,17 +240,24 @@ pub async fn get_link(
 }
 
 /// Query-string filters for the upstream OAuth link list endpoint.
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "UpstreamOAuthLinkFilter")]
 pub struct FilterParams {
     /// Narrow results to links belonging to this user
     #[serde(rename = "filter[user]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     user: Option<Ulid>,
 
     /// Narrow results to links from this provider
     #[serde(rename = "filter[provider]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     provider: Option<Ulid>,
 
     /// Narrow results to links matching this subject claim

@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 /// can differentiate them from the long-lived primary identity.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -76,7 +76,7 @@ impl DidBindingKind {
 /// source of binding state.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -124,7 +124,7 @@ impl DidBindingState {
 /// (e.g. local-only DIDs).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -164,7 +164,7 @@ impl DidBindingVerificationStatus {
 /// public DID resolver.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -198,7 +198,7 @@ impl DidBindingResolverMode {
 /// at the top of the response).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct DidBindingResolverDescriptor {
@@ -218,7 +218,7 @@ pub struct DidBindingResolverDescriptor {
 /// DID binding row returned by `GET .../accounts/{id}/dids`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminAccountDidBinding {
@@ -286,7 +286,7 @@ pub struct AdminAccountDidBinding {
 /// Top-of-response meta block.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminAccountDidBindingsMeta {
@@ -307,7 +307,7 @@ pub struct AdminAccountDidBindingsMeta {
 /// Top-level response for `GET .../accounts/{id}/dids`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminAccountDidBindingsOutcome {

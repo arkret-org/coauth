@@ -10,7 +10,6 @@ use coauth_data::queue::{ProvisionUserJob, QueueJobRepositoryExt as _};
 use coauth_data::user::UserEmailFilter;
 use salvo::http::StatusCode;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use ulid::Ulid;
 
@@ -20,18 +19,23 @@ use crate::handlers::admin::parameters::{IncludeCount, extract_pagination, extra
 use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
+use crate::salvo_utils::endpoint;
 use crate::{AppError, AppResult, CreatedJsonResult, JsonResult};
 
 /// JSON body accepted by `POST /_coauth/admin/user-emails`.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "AddUserEmailRequest")]
 pub struct AddRequestBody {
     /// Identifier of the user who should own this email.
-    #[schemars(with = "crate::handlers::admin::schema::Ulid")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "crate::handlers::admin::schema::Ulid")
+    )]
     user_id: Ulid,
 
     /// The email address to attach.
-    #[schemars(email)]
+    #[cfg_attr(feature = "openapi", schemars(email))]
     email: String,
 }
 
@@ -177,12 +181,16 @@ pub async fn get_email(req: &mut Request, depot: &Depot) -> JsonResult<SingleOut
 }
 
 /// Query-string parameters for filtering user email results.
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "UserEmailFilter")]
 pub struct FilterParams {
     /// Narrow results to emails belonging to this user
     #[serde(rename = "filter[user]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     user: Option<Ulid>,
 
     /// Narrow results to a specific email address

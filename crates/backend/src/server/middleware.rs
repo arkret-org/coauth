@@ -619,11 +619,13 @@ mod station_trust_gate_tests {
     }
 }
 
+#[cfg(feature = "openapi")]
 #[derive(Clone)]
 pub(super) struct OpenApiYaml {
     yaml: String,
 }
 
+#[cfg(feature = "openapi")]
 impl OpenApiYaml {
     pub(super) fn from_doc<T: serde::Serialize>(doc: &T) -> Self {
         Self {
@@ -632,6 +634,7 @@ impl OpenApiYaml {
     }
 }
 
+#[cfg(feature = "openapi")]
 #[salvo::async_trait]
 impl Handler for OpenApiYaml {
     async fn handle(

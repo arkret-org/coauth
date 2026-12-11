@@ -15,6 +15,7 @@ use crate::handlers::admin::audit_helper::{
 };
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::station_trust::owning_station_did_for;
 use crate::{AppError, JsonResult};
 

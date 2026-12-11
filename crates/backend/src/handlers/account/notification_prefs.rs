@@ -12,6 +12,7 @@ use salvo::prelude::*;
 use serde::Deserialize;
 
 use super::{DepotExt, RouteError, make_clock, make_rng};
+use crate::salvo_utils::endpoint;
 use crate::services::user_profile::{
     self, NotificationPreferenceState, notification_channel_from_key, notification_channel_key,
 };
@@ -19,7 +20,8 @@ use crate::services::user_profile::{
 // ── Response / request types ─────────────────────────────────
 
 /// Request body for `PATCH /_coauth/self/viewer/preferences`.
-#[derive(Deserialize, salvo::oapi::ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PatchNotificationPreferencesRequestBody {
     /// The per-channel preferences to update.
     pub preferences: Vec<ChannelPreference>,

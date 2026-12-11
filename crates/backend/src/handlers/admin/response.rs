@@ -19,8 +19,6 @@ pub use coauth_admin_types::{PaginatedOutcome, SingleOutcome};
 use coauth_admin_types::{PaginationLinks, Resource, SingleResource};
 use coauth_data::Pagination;
 use coauth_data::pagination::Edge;
-use salvo::oapi::ToSchema;
-use schemars::JsonSchema;
 use serde::Serialize;
 
 fn url_with_pagination(base: &str, pagination: Pagination) -> String {
@@ -99,7 +97,11 @@ pub fn paginated_response_for_count_only<T>(count: usize, base: &str) -> Paginat
 }
 
 /// A single error
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 struct Error {
     /// A human-readable title for the error
     title: String,
@@ -114,7 +116,11 @@ impl Error {
 }
 
 /// A top-level response with a list of errors
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct ErrorOutcome {
     /// The list of errors
     errors: Vec<Error>,

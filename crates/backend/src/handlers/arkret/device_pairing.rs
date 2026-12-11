@@ -92,7 +92,8 @@ fn valid_stage_idempotency_key(value: &str) -> bool {
 }
 
 /// `ak.open.device_pairing.command.stage.v1`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingStageRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::DevicePairingStageResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn stage_device_pairing(
     req: &mut Request,
     depot: &Depot,
@@ -313,7 +314,8 @@ fn internal_not_found() -> ArkretRouteError {
 }
 
 /// `ak.gate.account.command.finalize_device_pairing.v1`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn finalize_device_pairing(
     req: &mut Request,
     depot: &Depot,
@@ -449,7 +451,8 @@ pub async fn finalize_device_pairing(
 }
 
 /// `ak.gate.account.command.pair_device.v1`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountDevicePairRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::AccountDevicePairResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn pair_device(
     req: &mut Request,
     depot: &Depot,
@@ -1081,7 +1084,8 @@ fn require_pairing_credentials_current(
 }
 
 /// `ak.gate.account.read.claim_device_pairing_code.v1`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn claim_device_pairing_code(
     req: &mut Request,
     depot: &Depot,
@@ -1489,7 +1493,6 @@ mod tests {
         assert!(private_adapters.contains("authenticated_pairing_station"));
         for forbidden in [
             "ServiceOperationId",
-
             "source-service-id",
             "SignatureVerificationPolicy",
         ] {

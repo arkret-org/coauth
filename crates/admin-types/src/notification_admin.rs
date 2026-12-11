@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 /// flags that imply this channel can be delivered.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct NotificationChannelStatus {
@@ -35,7 +35,7 @@ pub struct NotificationChannelStatus {
 /// Top-level response for `GET /_coauth/admin/notification-channels`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct NotificationChannelsOutcome {
@@ -51,7 +51,7 @@ pub struct NotificationChannelsOutcome {
 /// UI catalog.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct NotificationTemplateEntry {
@@ -64,7 +64,7 @@ pub struct NotificationTemplateEntry {
 /// Top-level response for `GET /_coauth/admin/notification-templates`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct NotificationTemplatesOutcome {
@@ -80,7 +80,7 @@ pub struct NotificationTemplatesOutcome {
 /// the persisted row as [`PublishedTemplateOutcome`].
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct PublishTemplateRequestBody {
@@ -124,7 +124,7 @@ impl PublishTemplateRequestBody {
 /// generated identity + timestamps.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct PublishedTemplateOutcome {

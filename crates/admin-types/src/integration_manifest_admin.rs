@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 /// `coauth/crates/backend/src/handlers/account/auth/oidc_bridge.rs`.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct IntegrationManifest {
@@ -43,7 +43,7 @@ pub struct IntegrationManifest {
 /// resolver.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct IntegrationManifestDependency {
@@ -62,7 +62,7 @@ pub struct IntegrationManifestDependency {
 /// One advertised REST surface inside the manifest.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct IntegrationManifestSurface {

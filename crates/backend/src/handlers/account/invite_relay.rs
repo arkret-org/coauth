@@ -16,7 +16,6 @@ use arkret_models_collaboration::governance::membership_invite::{
 use arkret_models_identity::service_identity::CanonicalServiceUrl;
 use arkret_wire::{DidCoreId, EventKind};
 use coauth_config::ArkretConfig;
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -24,6 +23,7 @@ use url::Url;
 
 use super::{DepotExt, RouteError, make_clock};
 use crate::handlers::arkret;
+use crate::salvo_utils::endpoint;
 use crate::services::peer_protocol_client::PeerProtocolClient;
 use crate::services::station_trust::{self, StationTrustResolver};
 
@@ -122,7 +122,8 @@ fn invite_delivery_target(
     ))
 }
 
-#[derive(Debug, Serialize, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct InviteRelayHttpOutcome {
     pub status: &'static str,
     pub forwarded_ok: bool,

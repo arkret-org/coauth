@@ -70,8 +70,23 @@ impl Scribe for ErasureAcceptanceCanonicalJson {
     }
 }
 
+#[cfg(feature = "openapi")]
+impl salvo::oapi::EndpointOutRegister for ErasureAcceptanceCanonicalJson {
+    fn register(components: &mut salvo::oapi::Components, operation: &mut salvo::oapi::Operation) {
+        use salvo::oapi::{Content, Response, ToSchema};
+        operation.responses.insert(
+            "200",
+            Response::new("Erasure requested").add_content(
+                "application/json",
+                Content::new(AccountRequestErasureResponseBody::to_schema(components)),
+            ),
+        );
+    }
+}
+
 /// `POST /_arkret/gate/account/erasure-requests`.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountRequestErasureRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn request_account_erasure(
     req: &mut Request,
     depot: &Depot,

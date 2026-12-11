@@ -3,6 +3,7 @@ use salvo::prelude::*;
 
 use super::{DepotExt, NodeType, RouteError};
 use crate::handlers::account::service::connections::{OAuthClientLookupError, load_oauth_client};
+use crate::salvo_utils::endpoint;
 
 /// GET /_coauth/self/oauth-clients/:id
 #[endpoint]

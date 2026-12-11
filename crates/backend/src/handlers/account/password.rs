@@ -1,7 +1,6 @@
 use coauth_account_types::RecoveryTicketStatusOutcome;
 use coauth_data::user::UserRecoveryRepository;
 use coauth_data::{Clock, RepositoryAccess};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -16,17 +15,20 @@ use crate::handlers::account::service::recovery::{
     ResendAccountRecoveryByTicketError, complete_account_recovery,
     resend_account_recovery_by_ticket,
 };
+use crate::salvo_utils::endpoint;
 
 // ── POST /_coauth/self/viewer/password ───────────────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct SetPasswordInput {
     pub user_id: String,
     pub current_password: Option<String>,
     pub new_password: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct SetPasswordOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -56,7 +58,8 @@ impl SetPasswordOutcome {
     }
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasswordRecoveryTrustBoundaryOutcome {
     pub recovery_credential_kind: &'static str,
     pub account_password_reset: bool,
@@ -217,7 +220,8 @@ pub async fn get_recovery_ticket_status(
 
 // ── POST /_coauth/account/password-recovery/set ─────────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct SetPasswordByRecoveryInput {
     pub ticket: String,
     pub new_password: String,
@@ -225,7 +229,8 @@ pub struct SetPasswordByRecoveryInput {
     pub requested_trust_boundary: PasswordRecoveryTrustBoundaryRequest,
 }
 
-#[derive(Default, Deserialize, ToSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct PasswordRecoveryTrustBoundaryRequest {
     #[serde(default)]
     pub device_trust_reset: bool,
@@ -321,12 +326,14 @@ pub async fn set_password_by_recovery(
 
 // ── POST /_coauth/account/password-recovery/resend ──────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ResendRecoveryInput {
     pub ticket: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ResendRecoveryOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

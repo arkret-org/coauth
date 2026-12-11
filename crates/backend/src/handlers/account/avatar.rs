@@ -5,13 +5,15 @@ use super::{
     DepotExt, RouteError, extract_bound_activity_tracker, extract_session_info, get_requester,
     make_clock,
 };
+use crate::salvo_utils::endpoint;
 use crate::storage;
 
 // ── POST /_coauth/self/viewer/avatar ────────────────────────────────
 
 const MAX_AVATAR_SIZE: usize = 5 * 1024 * 1024; // 5 MB
 
-#[derive(Serialize, salvo::oapi::ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct UploadAvatarOutcome {
     pub avatar_url: String,
 }

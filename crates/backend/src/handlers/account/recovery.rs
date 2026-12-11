@@ -17,6 +17,7 @@ use crate::handlers::account::service::recovery::{
     load_account_recovery_session, recovery_session_status, resend_account_recovery,
     start_account_recovery,
 };
+use crate::salvo_utils::endpoint;
 
 // ── POST /_coauth/account/auth/recovery/start ───────────────────────────
 

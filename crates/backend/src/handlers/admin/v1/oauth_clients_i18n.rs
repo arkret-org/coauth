@@ -23,18 +23,21 @@ use std::collections::BTreeMap;
 
 use coauth_data::audit::AdminOperation;
 use coauth_data::oauth::{OAuthClientI18n, OAuthClientI18nEntry, OAuthClientRepository};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
+use crate::salvo_utils::endpoint;
 use crate::{AppError, JsonResult};
 
 /// Wire-format entry for one locale's worth of admin-curated display
 /// strings. `description` is optional (clear by sending `null`).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "OAuthClientI18nEntry")]
 pub struct I18nEntryDto {
     pub display_name: String,
@@ -51,7 +54,11 @@ impl From<OAuthClientI18nEntry> for I18nEntryDto {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "OAuthClientI18nUpsertRequest")]
 pub struct UpsertRequestBody {
     pub locale: String,
@@ -60,7 +67,11 @@ pub struct UpsertRequestBody {
     pub description: Option<String>,
 }
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "OAuthClientI18nResponse")]
 pub struct I18nOutcome {
     pub data: BTreeMap<String, I18nEntryDto>,

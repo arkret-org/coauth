@@ -13,9 +13,7 @@ use coauth_admin_types::{
 };
 use coauth_data::audit::AdminOperation;
 use coauth_data::{AdminUserPatch, RepositoryAccess};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Serialize;
 use ulid::Ulid;
 
@@ -24,6 +22,7 @@ use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::did_binding_proof::verify_detached_jws_with_sdk;
 use crate::services::did_resolver::DidResolverService;
 use crate::services::risk_action_proposals::{
@@ -35,7 +34,11 @@ use crate::{AppError, JsonResult};
 
 mod native_approval;
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct AccountRiskActionExecuteOutcome {
     /// Stable persisted state-record identifier for this risk-action state
     /// machine.

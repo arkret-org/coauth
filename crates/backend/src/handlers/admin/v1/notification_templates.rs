@@ -17,6 +17,7 @@ use salvo::prelude::*;
 
 use crate::handlers::admin::CreatedJson;
 use crate::handlers::admin::call_context::extract_call_context;
+use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
 /// List all known notification template keys.

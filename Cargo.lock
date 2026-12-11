@@ -447,6 +447,7 @@ dependencies = [
  "chrono-tz",
  "hmac 0.13.0",
  "regex",
+ "salvo-oapi",
  "serde",
  "serde_json",
  "serde_path_to_error",

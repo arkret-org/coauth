@@ -14,7 +14,6 @@ use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
 use coauth_oauth_types::scope::{Scope, ScopeToken};
 use coauth_principal::ConnectorAdmin;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 use tracing::error;
 use ulid::Ulid;
@@ -26,6 +25,7 @@ use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
 /// Derives the [`PersonalSessionOwner`] from the caller's active session,
@@ -44,11 +44,15 @@ pub(crate) fn personal_session_owner_from_caller(caller: &CallerSession) -> Pers
 }
 
 /// Request body accepted by `POST /_coauth/admin/personal-sessions`.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "CreatePersonalSessionRequest")]
 pub struct AddRequestBody {
     /// The user this session acts on behalf of
-    #[schemars(with = "crate::handlers::admin::schema::Ulid")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "crate::handlers::admin::schema::Ulid")
+    )]
     actor_user_id: Ulid,
 
     /// A human-friendly label for the session
@@ -181,7 +185,8 @@ pub async fn get_session(
 }
 
 /// Whether a personal session is currently active or has been revoked.
-#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[derive(Deserialize, Clone, Copy)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 enum PersonalSessionStatus {
     Active,
@@ -198,22 +203,32 @@ impl std::fmt::Display for PersonalSessionStatus {
 }
 
 /// Query-string parameters that control filtering on the list endpoint.
-#[derive(Deserialize, JsonSchema, Default)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "PersonalSessionFilter")]
 pub struct FilterParams {
     /// Narrow results to sessions owned by this user
     #[serde(rename = "filter[owner_user]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     owner_user: Option<Ulid>,
 
     /// Narrow results to sessions owned by this OAuth client
     #[serde(rename = "filter[owner_client]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     owner_client: Option<Ulid>,
 
     /// Narrow results to sessions where the acting user matches
     #[serde(rename = "filter[actor_user]")]
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     actor_user: Option<Ulid>,
 
     /// Only return sessions whose scope contains every listed token
@@ -419,7 +434,8 @@ pub async fn list_sessions(
 }
 
 /// Optional payload for the regenerate endpoint.
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 #[serde(rename = "RegeneratePersonalSessionRequest")]
 pub struct RegenerateRequestBody {
     /// Lifetime of the new token in seconds; omit for a non-expiring token.

@@ -13,7 +13,7 @@
 //! grant types live in `arkret-rust-sdk` and are not duplicated here.
 //!
 //! Schema derives (`schemars::JsonSchema`, `salvo::oapi::ToSchema`) are
-//! gated behind the `schema` feature so that pure clients like `codmin`
+//! gated behind the `openapi` feature so that pure clients like `codmin`
 //! do not transitively pull salvo + schemars.
 
 pub mod account_admin;

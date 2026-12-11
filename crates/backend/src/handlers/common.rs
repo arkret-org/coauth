@@ -211,6 +211,7 @@ impl Scribe for RouteError {
     }
 }
 
+#[cfg(feature = "openapi")]
 impl salvo::oapi::EndpointOutRegister for RouteError {
     fn register(
         _components: &mut salvo::oapi::Components,

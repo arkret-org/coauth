@@ -9,7 +9,7 @@ pub const PRINCIPAL_CONTROL_REALM_BOOTSTRAP_PURPOSE: &str = "principal_control_r
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -39,17 +39,17 @@ impl OrganizationBootstrapAuthorization {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct OrganizationPrincipalControl {
     pub id: String,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_id: DidCoreId,
     /// Exact resolvable organization DID accepted as bootstrap evidence.
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_did: Did,
     pub principal_control_realm_id: String,
     /// Current organization control-stream head. Bootstrap seeds it with the
@@ -62,8 +62,8 @@ pub struct OrganizationPrincipalControl {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bootstrap_delegation_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Option<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Option<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     pub executed_by: Option<DidCoreId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bootstrap_proof_digest: Option<String>,
@@ -73,7 +73,7 @@ pub struct OrganizationPrincipalControl {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 #[serde(rename_all = "snake_case")]
@@ -103,37 +103,37 @@ impl OrganizationDelegationStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct OrganizationDelegation {
     pub id: String,
     pub delegation_ref: String,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub organization_id: DidCoreId,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub delegate_id: DidCoreId,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub issuer_role: RealmOrganizationIssuerRole,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub purposes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_relationships: Vec<RealmOrganizationRelationship>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "schema", schemars(with = "Vec<String>"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = Vec<String>)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "Vec<String>"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_control_scopes: Vec<RealmOrganizationControlScope>,
     pub status: OrganizationDelegationStatus,
     pub valid_from: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub valid_until: Option<DateTime<Utc>>,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub created_by: DidCoreId,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,

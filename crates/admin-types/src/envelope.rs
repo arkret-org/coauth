@@ -42,7 +42,7 @@ pub trait Resource {
 /// Self-link block — `{ "self": "..." }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct SelfLinks {
@@ -53,7 +53,7 @@ pub struct SelfLinks {
 /// Pagination link block — `{ "self", "first", "last", "next", "prev" }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct PaginationLinks {
@@ -72,7 +72,7 @@ pub struct PaginationLinks {
 /// Pagination meta — `{ "count": ... }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct PaginationMeta {
@@ -90,7 +90,7 @@ impl PaginationMeta {
 /// Per-resource cursor metadata — `{ "page": { "cursor": "..." } }`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct SingleResourceMetaPage {
@@ -101,7 +101,7 @@ pub struct SingleResourceMetaPage {
 /// Per-resource meta block.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct SingleResourceMeta {
@@ -125,7 +125,7 @@ impl SingleResourceMeta {
 /// generic envelope types — auto-deriving them imposes `T: 'static`,
 /// `T: Default`, and the equivalent schema bounds on every concrete `T`,
 /// which we don't want here. Backend installs minimal hand-written
-/// schema impls when the `schema` feature is on (see below).
+/// schema impls when the `openapi` feature is on (see below).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(serialize = "T: Serialize", deserialize = "T: serde::Deserialize<'de>"))]
 pub struct SingleResource<T> {
@@ -254,7 +254,7 @@ impl<T> PaginatedOutcome<T> {
 // These intentionally describe the wrapper shape only and leave the
 // inner `attributes` slot as a generic object — same trade-off the
 // backend made before this crate existed.
-#[cfg(feature = "schema")]
+#[cfg(feature = "openapi")]
 mod schema_impls {
     use std::borrow::Cow;
 

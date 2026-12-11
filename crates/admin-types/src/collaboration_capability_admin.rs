@@ -12,16 +12,16 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct CollaborationCapabilityTemplate {
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub action: CapabilityActionId,
     pub category: String,
-    #[cfg_attr(feature = "schema", schemars(with = "String"))]
-    #[cfg_attr(feature = "schema", salvo(schema(value_type = String)))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub risk_tier: CapabilityRiskTier,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_constraints: Vec<String>,
@@ -70,7 +70,7 @@ pub fn collaboration_capability_templates() -> Vec<CollaborationCapabilityTempla
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(
-    feature = "schema",
+    feature = "openapi",
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct ListCollaborationCapabilityTemplatesOutcome {

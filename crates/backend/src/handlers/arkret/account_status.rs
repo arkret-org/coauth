@@ -17,7 +17,8 @@ use crate::handlers::common::DepotExt;
 use crate::services::did_binding;
 use crate::services::station_trust::owning_station_id_for;
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountStatusResolveRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn resolve_account_status(
     req: &mut Request,
     depot: &Depot,
@@ -238,7 +239,6 @@ mod tests {
                 authority: authority.to_owned(),
                 path: path.clone(),
                 headers: [
-
                     ("source-service-id", "ak:did_core:web:station.example"),
                     ("destination-service-id", "ak:did_core:web:station.example"),
                     ("source-trust-domain", "ak:trust_domain:station.example"),

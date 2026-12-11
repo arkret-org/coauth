@@ -17,6 +17,7 @@ use ulid::Ulid;
 use crate::handlers::admin::audit_helper::record_admin_operation;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
+use crate::salvo_utils::endpoint;
 use crate::services::device_revoke::cascade_revoke_session_grants;
 use crate::{AppError, JsonResult};
 

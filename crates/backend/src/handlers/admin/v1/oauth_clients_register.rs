@@ -30,9 +30,7 @@ use coauth_data::oauth::{LOOPBACK_HOSTS, OAuthClientRepository};
 use coauth_iana::oauth::OAuthClientAuthenticationMethod;
 use coauth_oauth_types::requests::GrantType;
 use rand::distributions::{Alphanumeric, DistString};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -40,6 +38,7 @@ use crate::handlers::admin::CreatedJson;
 use crate::handlers::admin::audit_helper::record_admin_operation;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult};
 
 /// Request body for `POST /_coauth/admin/oauth/clients/register`.
@@ -47,7 +46,11 @@ use crate::{AppError, CreatedJsonResult};
 /// Mirrors RFC 7591 §3.1 with a curated subset of fields. Unknown fields
 /// are accepted and ignored (per RFC 7591 §2) — they would normally come
 /// through as part of `ClientMetadata` on the public endpoint.
-#[derive(Debug, Deserialize, JsonSchema, ToSchema)]
+#[derive(Debug, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "AdminDynamicClientRegistrationRequest")]
 pub struct AdminClientRegistrationRequestBody {
     /// Human-readable client name (RFC 7591 §2 `client_name`).
@@ -86,7 +89,11 @@ pub struct AdminClientRegistrationRequestBody {
 /// re-register the client; there is no RFC 7592
 /// `registration_access_token` flow because no registration-management
 /// surface is mounted (see the module-level note).
-#[derive(Debug, Serialize, JsonSchema, ToSchema)]
+#[derive(Debug, Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct AdminClientRegistrationOutcome {
     pub client_id: String,
     /// Only present for confidential clients (i.e. when the auth method

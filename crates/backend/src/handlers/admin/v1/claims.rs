@@ -3,9 +3,7 @@
 use chrono::{DateTime, Utc};
 use coauth_data::RepositoryAccess;
 use coauth_data::audit::AdminOperation;
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
@@ -14,13 +12,18 @@ use crate::handlers::admin::audit_helper::record_admin_operation;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::account_claims::{
     AccountClaimFilter, AccountClaimRecord as StoredClaimRecord, AccountClaimStatus,
     AccountClaimsError, IssueAccountClaim,
 };
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
-#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema, ToSchema)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ClaimStatus {
     Active,
@@ -46,7 +49,11 @@ impl ClaimStatus {
     }
 }
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct ClaimRecord {
     /// Claim identifier.
     id: String,
@@ -88,16 +95,27 @@ pub struct ClaimRecord {
     revoked_reason: Option<String>,
 }
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct ClaimListOutcome {
     data: Vec<ClaimRecord>,
 }
 
-#[derive(Deserialize, JsonSchema, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "IssueClaimRequestBody")]
 pub struct IssueClaimRequestBody {
     /// Optional local account to bind this claim to.
-    #[schemars(with = "Option<crate::handlers::admin::schema::Ulid>")]
+    #[cfg_attr(
+        feature = "openapi",
+        schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
+    )]
     account_id: Option<Ulid>,
 
     /// Claim kind, for example `verified_email_domain` or `organization_role`.
@@ -123,7 +141,11 @@ pub struct IssueClaimRequestBody {
     expires_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Deserialize, JsonSchema, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "RevokeClaimRequestBody")]
 pub struct RevokeClaimRequestBody {
     /// Operator-supplied revocation reason for audit.

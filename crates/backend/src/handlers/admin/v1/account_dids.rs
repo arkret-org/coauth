@@ -14,15 +14,14 @@ use coauth_data::audit::{
     AdminOperation, AdminOperationFilter, AdminOperationLog, NewAdminOperationLog,
 };
 use coauth_data::{BoxRepository, RepositoryAccess, User};
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::handlers::admin::CreatedJson;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::did_binding_proof::{
     DidBindingProofError, normalize_did_for_binding, validate_account_registration_control_proof,
 };
@@ -35,7 +34,8 @@ const DID_BINDING_REVOKED_OPERATION: &str = "account_did_binding_revoked";
 #[cfg(test)]
 mod tests;
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 #[serde(rename = "AddAccountDidBindingRequestBody", deny_unknown_fields)]
 pub struct AddAccountDidBindingRequestBody {
     /// DID to bind to the account.
@@ -46,7 +46,7 @@ pub struct AddAccountDidBindingRequestBody {
 
     /// Closed, challenge-bound proof signed by the WebVH update key active at
     /// the exact method-native resolution pins carried by the challenge.
-    #[salvo(schema(value_type = Object))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Object)))]
     pub control_proof: arkret_models_identity::AccountRegistrationControlProof,
 
     /// Whether the new binding should become the primary DID when accepted.
@@ -65,7 +65,11 @@ pub struct AddAccountDidBindingRequestBody {
     pub captcha_token: Option<String>,
 }
 
-#[derive(Default, Deserialize, JsonSchema, ToSchema)]
+#[derive(Default, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "RemoveAccountDidBindingRequestBody")]
 pub struct RemoveAccountDidBindingRequestBody {
     /// Operator-supplied reason for revoking the binding.

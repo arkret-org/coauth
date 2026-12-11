@@ -48,7 +48,8 @@ use crate::services::station_trust::{owning_station_did_for, owning_station_id_f
 const PRIVATE_PRINCIPAL_GENESIS_PATH: &str = "/_coland/account-authority/principal-genesis/admit";
 
 /// `POST /_arkret/gate/account/register` identity-creation branch.
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountRegisterRequestBody))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn account_register_endpoint(
     req: &mut Request,
     depot: &Depot,

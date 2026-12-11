@@ -10,6 +10,7 @@ use salvo::prelude::*;
 
 use crate::JsonResult;
 use crate::handlers::admin::call_context::extract_call_context;
+use crate::salvo_utils::endpoint;
 
 #[endpoint]
 #[tracing::instrument(

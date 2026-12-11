@@ -21,9 +21,7 @@
 use arkret_wire::DidCoreId;
 use chrono::{DateTime, Utc};
 use coauth_data::audit::AdminOperation;
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
-use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 use uuid::Uuid;
@@ -36,6 +34,7 @@ use crate::handlers::admin::v1::accounts::create::{
     MintRegistrationTokensParams, mint_registration_tokens,
 };
 use crate::handlers::common::DepotExt;
+use crate::salvo_utils::endpoint;
 use crate::services::admin_invite_review::{
     AdminInviteReviewError, AdminInviteReviewRecord, AdminInviteReviewStatus,
 };
@@ -43,7 +42,11 @@ use crate::{AppError, JsonResult};
 
 // ── Wire types ─────────────────────────────────────────────────
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename_all = "snake_case")]
 pub enum AdminInviteReviewWireStatus {
     Pending,
@@ -61,15 +64,19 @@ impl From<AdminInviteReviewStatus> for AdminInviteReviewWireStatus {
     }
 }
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct AdminInviteReviewEntry {
     pub id: String,
     pub created_at: DateTime<Utc>,
-    #[schemars(with = "String")]
-    #[salvo(schema(value_type = String))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub peer_principal_id: DidCoreId,
-    #[schemars(with = "String")]
-    #[salvo(schema(value_type = String))]
+    #[cfg_attr(feature = "openapi", schemars(with = "String"))]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub target_holder_principal_id: DidCoreId,
     pub request_reference: String,
     pub scope: String,
@@ -100,25 +107,38 @@ impl From<AdminInviteReviewRecord> for AdminInviteReviewEntry {
     }
 }
 
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct AdminInviteReviewListOutcome {
     pub data: Vec<AdminInviteReviewEntry>,
 }
 
-#[derive(Deserialize, Default, JsonSchema)]
+#[derive(Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 pub struct AdminInviteReviewListQuery {
     /// Maximum rows to return (1-1000, default 100).
     pub limit: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, JsonSchema, ToSchema, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AdminInviteReviewDecision {
     Approve,
     Reject,
 }
 
-#[derive(Deserialize, JsonSchema, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 #[serde(rename = "AdminInviteReviewResolveRequestBody")]
 pub struct AdminInviteReviewResolveRequestBody {
     pub decision: AdminInviteReviewDecision,
@@ -133,7 +153,11 @@ pub struct AdminInviteReviewResolveRequestBody {
 /// (current admin behavior) — the freshly minted registration tokens are returned in
 /// `minted_tokens`. On `reject`, only the entry is updated and
 /// `minted_tokens` is empty.
-#[derive(Serialize, JsonSchema, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
 pub struct AdminInviteReviewResolveOutcome {
     pub entry: AdminInviteReviewEntry,
 

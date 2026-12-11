@@ -1,6 +1,5 @@
 use arkret_locale::UiLocale;
 use coauth_account_types::EmailAuthStatusOutcome;
-use salvo::oapi::ToSchema;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -12,10 +11,12 @@ use crate::handlers::account::service::contacts::{
     load_email_verification_status, remove_user_email, resend_email_verification_code,
     start_email_verification,
 };
+use crate::salvo_utils::endpoint;
 
 // ── Response types ─────────────────────────────────────────────
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct StartEmailAuthOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -24,23 +25,27 @@ pub struct StartEmailAuthOutcome {
     pub violations: Option<Vec<String>>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct EmailAuthData {
     pub id: String,
     pub email: String,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct CompleteEmailAuthOutcome {
     pub status: &'static str,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ResendEmailAuthCodeOutcome {
     pub status: &'static str,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RemoveEmailOutcome {
     pub status: &'static str,
 }
@@ -83,7 +88,8 @@ pub async fn get_email_auth(
 
 // ── POST /_coauth/account/email-auth/start ──────────────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct StartEmailAuthInput {
     pub email: String,
     pub password: Option<String>,
@@ -178,7 +184,8 @@ pub async fn start_email_auth(
 
 // ── POST /_coauth/account/email-auth/:id/complete ───────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct CompleteEmailAuthInput {
     pub code: String,
 }
@@ -242,7 +249,8 @@ pub async fn complete_email_auth(
 
 // ── POST /_coauth/account/email-auth/:id/resend ─────────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ResendEmailAuthInput {
     #[serde(default)]
     pub language: Option<String>,
@@ -312,7 +320,8 @@ pub async fn resend_email_auth_code(
 
 // ── DELETE /_coauth/self/user-emails/:id ─────────────────────────────
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct RemoveEmailInput {
     pub password: Option<String>,
 }

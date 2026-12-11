@@ -1,8 +1,8 @@
 pub use coauth_account_types::RecoveryStatusOutcome;
-use salvo::oapi::ToSchema;
 use serde::{Deserialize, Serialize};
 
-#[derive(Deserialize, ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct StartRecoveryInput {
     pub email: String,
     /// Solved CAPTCHA token, supplied when the deployment has a CAPTCHA
@@ -12,7 +12,8 @@ pub struct StartRecoveryInput {
     pub captcha_token: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct StartRecoveryOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -21,7 +22,8 @@ pub struct StartRecoveryOutcome {
     pub error: Option<String>,
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct ResendRecoveryOutcome {
     pub status: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]

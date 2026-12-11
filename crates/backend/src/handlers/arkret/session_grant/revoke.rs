@@ -377,7 +377,8 @@ async fn verify_cross_session_lifecycle_proof(
 
 use crate::handlers::arkret::canonical_response::ArkretCanonicalJson;
 
-#[handler]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = Option<crate::salvo_utils::OpenApiObject>, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::account_lifecycle::SessionRevokeResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn revoke_session_grant_endpoint(
     req: &mut Request,
     depot: &Depot,

@@ -10,6 +10,7 @@ use super::{DepotExt, RouteError, make_clock, make_rng};
 use crate::handlers::account::service::profile::{
     AccountProfileError, DeactivateAccountOutcome, deactivate_current_account,
 };
+use crate::salvo_utils::endpoint;
 use crate::services::user_profile;
 
 // ── PATCH /_coauth/self/viewer/profile ────────────────────────────────
@@ -76,13 +77,15 @@ pub async fn patch_profile(
 
 // ── POST /_coauth/self/viewer/deactivate ─────────────────────────────
 
-#[derive(Deserialize, salvo::oapi::ToSchema)]
+#[derive(Deserialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DeactivateUserInput {
     pub principal_erase: bool,
     pub password: Option<String>,
 }
 
-#[derive(Serialize, salvo::oapi::ToSchema)]
+#[derive(Serialize)]
+#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
 pub struct DeactivateUserOutcome {
     pub status: &'static str,
 }
