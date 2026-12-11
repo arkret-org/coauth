@@ -61,6 +61,7 @@ struct State {
     repo_factory: PgRepositoryFactory,
     /// Raw database URL kept around for tokio-postgres `LISTEN`/`NOTIFY`.
     db_url: String,
+    pg_tls_overrides: coauth_storage_postgres::pg_tls::PgTlsOverrides,
     notifier: NotificationCenter,
     wall_clock: Arc<dyn Clock>,
     principal_connection: Arc<dyn ConnectorAdmin>,
@@ -70,14 +71,15 @@ struct State {
 }
 
 impl State {
-    /// Build a new `State` from its constituent parts.
+    /// Build a new `State` with explicit PostgreSQL TLS overrides.
     #[allow(
         clippy::too_many_arguments,
         reason = "The task composition root receives each independent runtime service explicitly."
     )]
-    pub fn new(
+    pub fn new_with_tls(
         repo_factory: PgRepositoryFactory,
         db_url: String,
+        pg_tls_overrides: coauth_storage_postgres::pg_tls::PgTlsOverrides,
         clock: impl Clock + 'static,
         notifier: NotificationCenter,
         principal: impl ConnectorAdmin + 'static,
@@ -88,6 +90,7 @@ impl State {
         Self {
             repo_factory,
             db_url,
+            pg_tls_overrides,
             notifier,
             wall_clock: Arc::new(clock),
             principal_connection: Arc::new(principal),
@@ -105,6 +108,10 @@ impl State {
 
     pub fn database_url(&self) -> &str {
         &self.db_url
+    }
+
+    pub fn pg_tls_overrides(&self) -> &coauth_storage_postgres::pg_tls::PgTlsOverrides {
+        &self.pg_tls_overrides
     }
 
     pub fn clock(&self) -> &dyn Clock {
@@ -354,9 +361,39 @@ pub async fn init(
     encrypter: coauth_keyring::Encrypter,
     cancellation_token: CancellationToken,
 ) -> Result<QueueWorker, QueueRunnerError> {
-    let shared = State::new(
+    init_with_tls(
         repository_factory,
         database_url,
+        coauth_storage_postgres::pg_tls::PgTlsOverrides::default(),
+        clock,
+        notifications,
+        principal,
+        url_builder,
+        site_config,
+        encrypter,
+        cancellation_token,
+    )
+    .await
+}
+
+/// Build the worker with explicit PostgreSQL TLS overrides.
+#[allow(clippy::too_many_arguments)]
+pub async fn init_with_tls(
+    repository_factory: PgRepositoryFactory,
+    database_url: String,
+    pg_tls_overrides: coauth_storage_postgres::pg_tls::PgTlsOverrides,
+    clock: impl Clock + 'static,
+    notifications: &NotificationCenter,
+    principal: impl ConnectorAdmin + 'static,
+    url_builder: UrlBuilder,
+    site_config: &SiteConfig,
+    encrypter: coauth_keyring::Encrypter,
+    cancellation_token: CancellationToken,
+) -> Result<QueueWorker, QueueRunnerError> {
+    let shared = State::new_with_tls(
+        repository_factory,
+        database_url,
+        pg_tls_overrides,
         clock,
         notifications.clone(),
         principal,
@@ -398,9 +435,41 @@ pub async fn init_and_run(
     cancellation_token: CancellationToken,
     task_tracker: &TaskTracker,
 ) -> Result<QueueHealth, QueueRunnerError> {
-    let shared = State::new(
+    init_and_run_with_tls(
         repository_factory,
         database_url,
+        coauth_storage_postgres::pg_tls::PgTlsOverrides::default(),
+        clock,
+        notifications,
+        principal,
+        url_builder,
+        site_config,
+        encrypter,
+        cancellation_token,
+        task_tracker,
+    )
+    .await
+}
+
+/// Build the worker with explicit PostgreSQL TLS overrides and spawn it onto [`TaskTracker`].
+#[expect(clippy::too_many_arguments, reason = "this is fine")]
+pub async fn init_and_run_with_tls(
+    repository_factory: PgRepositoryFactory,
+    database_url: String,
+    pg_tls_overrides: coauth_storage_postgres::pg_tls::PgTlsOverrides,
+    clock: impl Clock + 'static,
+    notifications: &NotificationCenter,
+    principal: impl ConnectorAdmin + 'static,
+    url_builder: UrlBuilder,
+    site_config: &SiteConfig,
+    encrypter: coauth_keyring::Encrypter,
+    cancellation_token: CancellationToken,
+    task_tracker: &TaskTracker,
+) -> Result<QueueHealth, QueueRunnerError> {
+    let shared = State::new_with_tls(
+        repository_factory,
+        database_url,
+        pg_tls_overrides,
         clock,
         notifications.clone(),
         principal,

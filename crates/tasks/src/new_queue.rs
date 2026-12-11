@@ -1,7 +1,6 @@
 use chrono::{DateTime, Utc};
 use coauth_data::queue::{InsertableJob, Worker};
 use cron::Schedule;
-use opentelemetry::metrics::{Counter, Histogram};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -28,10 +27,8 @@ use self::tracker::JobTracker;
 /// arrive, fetches available jobs, and dispatches them to a bounded set of
 /// Tokio tasks.
 pub struct QueueWorker {
-    /// Receives LISTEN/NOTIFY messages from PostgreSQL.
-    notification_rx: tokio::sync::mpsc::UnboundedReceiver<tokio_postgres::Notification>,
-    /// Kept alive so the underlying LISTEN connection stays open.
-    _pg_client: tokio_postgres::Client,
+    /// Manages the LISTEN/NOTIFY connection and automatic reconnects.
+    listener: ListenerRuntime,
     /// Our registration record in the `queue_workers` table.
     registration: Worker,
     /// Whether this worker currently holds the leader lease.
@@ -51,10 +48,8 @@ pub struct QueueWorker {
     schedules: Vec<ScheduleDefinition>,
     /// Tracks in-flight job tasks and their results.
     tracker: JobTracker,
-    /// Counts why the worker woke up (sleep / task / notification).
-    wakeup_reason: Counter<u64>,
-    /// Measures total tick duration including leader duties.
-    tick_time: Histogram<u64>,
+    /// Worker wakeup, notification, and reconnect telemetry.
+    metrics: WorkerMetrics,
 }
 
 impl QueueWorker {
@@ -69,25 +64,18 @@ impl QueueWorker {
         state: State,
         cancellation_token: CancellationToken,
     ) -> Result<Self, QueueRunnerError> {
-        let ListenerRuntime {
-            client: pg_client,
-            notifications: notification_rx,
-        } = runtime::connect_listener(&state).await?;
+        let metrics = runtime::build_worker_metrics();
+        let listener =
+            runtime::connect_listener(&state, cancellation_token.clone(), &metrics).await?;
 
         let (registration, now) = repo_runtime::register_worker(&state).await?;
         tracing::Span::current().record("worker.id", tracing::field::display(registration.id));
         tracing::info!(worker.id = %registration.id, "Registered worker");
 
-        let WorkerMetrics {
-            wakeups: wakeup_reason,
-            tick_time,
-        } = runtime::build_worker_metrics();
-
         let cancellation_guard = cancellation_token.clone().drop_guard();
 
         Ok(Self {
-            notification_rx,
-            _pg_client: pg_client,
+            listener,
             registration,
             am_i_leader: false,
             last_heartbeat: now,
@@ -97,8 +85,7 @@ impl QueueWorker {
             state,
             schedules: Vec::new(),
             tracker: JobTracker::new(),
-            wakeup_reason,
-            tick_time,
+            metrics,
         })
     }
 
@@ -211,7 +198,7 @@ impl QueueWorker {
             .as_millis()
             .try_into()
             .unwrap_or(u64::MAX);
-        self.tick_time.record(elapsed_ms, &[]);
+        self.metrics.tick_time.record(elapsed_ms, &[]);
     }
 
     /// Drain running jobs and deregister the worker.
@@ -230,8 +217,8 @@ impl QueueWorker {
             &self.state,
             &self.cancellation_token,
             &mut self.tracker,
-            &mut self.notification_rx,
-            &self.wakeup_reason,
+            &mut self.listener.notifications,
+            &self.metrics,
         )
         .await;
 

@@ -6,8 +6,8 @@ use clap::Parser;
 use coauth_backend::lifecycle::LifecycleManager;
 use coauth_backend::util::{
     database_url_from_config, diesel_pool_from_config, notification_center_from_config,
-    site_config_from_config, station_connection_from_config, templates_from_config,
-    test_mailer_in_background,
+    pg_tls_overrides_from_config, site_config_from_config, station_connection_from_config,
+    templates_from_config, test_mailer_in_background,
 };
 use coauth_config::{AppConfig, ConfigurationSection};
 use coauth_data::{SystemClock, UrlBuilder};
@@ -35,6 +35,7 @@ impl Options {
         info!("Connecting to the database");
         let db_pool = diesel_pool_from_config(&app_cfg.database).await?;
         let db_url = database_url_from_config(&app_cfg.database)?;
+        let db_tls_overrides = pg_tls_overrides_from_config(&app_cfg.database);
 
         let urls = UrlBuilder::new(
             app_cfg.http.public_base_url.clone(),
@@ -98,9 +99,10 @@ impl Options {
 
         // ── Start the scheduler ─────────────────────────────────────────
         info!("Starting task scheduler");
-        coauth_tasks::init_and_run(
+        coauth_tasks::init_and_run_with_tls(
             PgRepositoryFactory::new(db_pool.clone()),
             db_url,
+            db_tls_overrides,
             SystemClock::default(),
             &notifs,
             principal_conn,

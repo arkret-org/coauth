@@ -3,7 +3,9 @@ use std::process::ExitCode;
 use anyhow::Context;
 use camino::{Utf8Path, Utf8PathBuf};
 use clap::{Args, Parser, Subcommand};
-use coauth_backend::util::{database_url_from_config, diesel_pool_from_config};
+use coauth_backend::util::{
+    database_url_from_config, diesel_pool_from_config, pg_tls_overrides_from_config,
+};
 use coauth_config::{
     ConfigurationSection, IdentityRegistryConfig, KeyStoreConfig, RootConfig, StationConfig,
     StorageConfig, SyncConfig,
@@ -133,9 +135,10 @@ impl Options {
         let encrypter = runtime_secrets.encrypter();
 
         let db_url = database_url_from_config(&cfg.database)?;
+        let db_tls_overrides = pg_tls_overrides_from_config(&cfg.database);
         let pool = diesel_pool_from_config(&cfg.database).await?;
 
-        coauth_storage_postgres::migrate(&pool, &db_url)
+        coauth_storage_postgres::migrate_with_tls(&pool, &db_url, &db_tls_overrides)
             .await
             .context("could not run migrations")?;
 

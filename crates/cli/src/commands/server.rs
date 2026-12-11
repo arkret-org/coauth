@@ -12,8 +12,9 @@ use coauth_backend::services::email_webhook::EmailWebhookService;
 use coauth_backend::util::{
     database_url_from_config, diesel_pool_from_config,
     load_policy_factory_dynamic_data_continuously, notification_center_from_config,
-    password_manager_from_config, policy_factory_from_config, site_config_from_config,
-    station_connection_from_config, templates_from_config, test_mailer_in_background,
+    password_manager_from_config, pg_tls_overrides_from_config, policy_factory_from_config,
+    site_config_from_config, station_connection_from_config, templates_from_config,
+    test_mailer_in_background,
 };
 use coauth_config::http::{BindConfig, ListenerConfig, Resource};
 use coauth_config::{
@@ -61,10 +62,13 @@ impl Options {
         // Connect to the database
         info!("Connecting to the database");
         let db_url = database_url_from_config(&config.database)?;
+        let db_tls_overrides = pg_tls_overrides_from_config(&config.database);
         let pool = diesel_pool_from_config(&config.database).await?;
 
         if self.no_migrate {
-            if coauth_storage_postgres::has_pending_migrations(&db_url).await? {
+            if coauth_storage_postgres::has_pending_migrations_with_tls(&db_url, &db_tls_overrides)
+                .await?
+            {
                 // Refuse to start if there are pending migrations
                 return Err(anyhow::anyhow!(
                     "The server is running with `--no-migrate` but there are pending migrations. Please run them first with `coauth database migrate`, or omit the `--no-migrate` flag to apply them automatically on startup."
@@ -72,7 +76,7 @@ impl Options {
             }
         } else {
             info!("Running pending database migrations");
-            coauth_storage_postgres::migrate(&pool, &db_url)
+            coauth_storage_postgres::migrate_with_tls(&pool, &db_url, &db_tls_overrides)
                 .await
                 .context("could not run migrations")?;
         }
@@ -185,9 +189,10 @@ impl Options {
 
             info!("Starting task worker");
             let database_url = database_url_from_config(&config.database)?;
-            coauth_tasks::init_and_run(
+            coauth_tasks::init_and_run_with_tls(
                 PgRepositoryFactory::new(pool.clone()),
                 database_url,
+                db_tls_overrides.clone(),
                 SystemClock::default(),
                 &notifications,
                 station_admin.clone(),

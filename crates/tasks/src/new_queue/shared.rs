@@ -9,6 +9,9 @@ pub enum QueueRunnerError {
     #[error("Failed to setup listener")]
     SetupListener(#[source] tokio_postgres::Error),
 
+    #[error("Invalid PostgreSQL listener TLS configuration")]
+    ListenerTlsConfig(#[source] anyhow::Error),
+
     #[error("Failed to get connection from pool")]
     Pool(#[source] Box<dyn std::error::Error + Send + Sync>),
 

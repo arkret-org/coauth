@@ -103,6 +103,8 @@ pub mod oauth;
 pub mod organization_control;
 /// PostgreSQL personal access repositories.
 pub mod personal;
+/// PostgreSQL TLS configuration and Rustls connection builder.
+pub mod pg_tls;
 /// Pooled connection and query deadlines.
 pub mod pool;
 /// PostgreSQL queue repositories.
@@ -161,6 +163,17 @@ pub async fn migrate(
     pool: &Pool<AsyncPgConnection>,
     database_url: &str,
 ) -> Result<(), anyhow::Error> {
+    migrate_with_tls(pool, database_url, &pg_tls::PgTlsOverrides::default()).await
+}
+
+/// Run pending Diesel migrations using explicit PostgreSQL TLS settings.
+#[::tracing::instrument(name = "db.migrate", skip_all, err)]
+pub async fn migrate_with_tls(
+    pool: &Pool<AsyncPgConnection>,
+    database_url: &str,
+    tls_overrides: &pg_tls::PgTlsOverrides,
+) -> Result<(), anyhow::Error> {
+    let target = pg_tls::PgTarget::parse_with_overrides(database_url, tls_overrides)?;
     let mut conn = pool
         .get()
         .await
@@ -198,15 +211,17 @@ pub async fn migrate(
     }
 
     // Run pending migrations using diesel_migrations.
-    // MigrationHarness requires a synchronous connection, so we establish
-    // a separate blocking connection via AsyncConnectionWrapper.
-    let url = database_url.to_owned();
-    let migration_result = tokio::task::spawn_blocking(move || {
-        use diesel::Connection;
-        let mut wrapper = diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<
-            AsyncPgConnection,
-        >::establish(&url)
+    // MigrationHarness requires a synchronous connection, so we wrap the
+    // TLS-established async connection via AsyncConnectionWrapper.
+    let migration_conn = target
+        .establish_diesel()
+        .await
         .map_err(|e| anyhow::anyhow!("could not establish migration connection: {e}"))?;
+    let migration_result = tokio::task::spawn_blocking(move || {
+        let mut wrapper =
+            diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<AsyncPgConnection>::from(
+                migration_conn,
+            );
         let applied = wrapper
             .run_pending_migrations(MIGRATIONS)
             .map_err(|e| anyhow::anyhow!("could not run migrations: {e}"))?;
@@ -239,13 +254,24 @@ pub async fn migrate(
 ///
 /// Returns an error if there is a problem checking the migration state.
 pub async fn has_pending_migrations(database_url: &str) -> Result<bool, anyhow::Error> {
-    let url = database_url.to_owned();
-    tokio::task::spawn_blocking(move || {
-        use diesel::Connection;
-        let mut wrapper = diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<
-            AsyncPgConnection,
-        >::establish(&url)
+    has_pending_migrations_with_tls(database_url, &pg_tls::PgTlsOverrides::default()).await
+}
+
+/// Check if there are pending migrations using explicit PostgreSQL TLS settings.
+pub async fn has_pending_migrations_with_tls(
+    database_url: &str,
+    tls_overrides: &pg_tls::PgTlsOverrides,
+) -> Result<bool, anyhow::Error> {
+    let target = pg_tls::PgTarget::parse_with_overrides(database_url, tls_overrides)?;
+    let conn = target
+        .establish_diesel()
+        .await
         .map_err(|e| anyhow::anyhow!("could not establish connection: {e}"))?;
+    tokio::task::spawn_blocking(move || {
+        let mut wrapper =
+            diesel_async::async_connection_wrapper::AsyncConnectionWrapper::<AsyncPgConnection>::from(
+                conn,
+            );
         let pending = wrapper
             .pending_migrations(MIGRATIONS)
             .map_err(|e| anyhow::anyhow!("could not check pending migrations: {e}"))?;

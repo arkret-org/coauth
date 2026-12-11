@@ -2,7 +2,9 @@ use std::process::ExitCode;
 
 use anyhow::Context;
 use clap::Parser;
-use coauth_backend::util::{database_url_from_config, diesel_pool_from_config};
+use coauth_backend::util::{
+    database_url_from_config, diesel_pool_from_config, pg_tls_overrides_from_config,
+};
 use coauth_config::{ConfigurationSectionExt, DatabaseConfig};
 use figment::Figment;
 use tracing::info_span;
@@ -25,10 +27,11 @@ impl Options {
         let config =
             DatabaseConfig::extract_or_default(figment).map_err(anyhow::Error::from_boxed)?;
         let db_url = database_url_from_config(&config)?;
+        let db_tls_overrides = pg_tls_overrides_from_config(&config);
         let pool = diesel_pool_from_config(&config).await?;
 
         // Run pending migrations
-        coauth_storage_postgres::migrate(&pool, &db_url)
+        coauth_storage_postgres::migrate_with_tls(&pool, &db_url, &db_tls_overrides)
             .await
             .context("could not run migrations")?;
 

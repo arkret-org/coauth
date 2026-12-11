@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Context;
 use coauth_config::{
     AccountConfig, ArkretConfig, BrandingConfig, CaptchaConfig, DatabaseConfig, EmailConfig,
-    EmailProviderConfig, EmailSmtpMode, ExperimentalConfig, HttpConfig, PasswordsConfig,
+    EmailProviderConfig, EmailSmtpMode, ExperimentalConfig, HttpConfig, PasswordsConfig, PgSslMode,
     PolicyConfig, PolicyEngine, SmsConfig, SmsProviderConfig, TemplatesConfig,
 };
 use coauth_data::{
@@ -22,7 +22,7 @@ use diesel_async::pooled_connection::deadpool::{
 use diesel_async::pooled_connection::{
     AsyncDieselConnectionManager, ManagerConfig, PoolError as AsyncPoolError,
 };
-use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection};
+use diesel_async::{AsyncPgConnection, SimpleAsyncConnection};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio_util::sync::CancellationToken;
@@ -510,7 +510,7 @@ pub fn database_url_from_config(config: &DatabaseConfig) -> Result<String, anyho
     }
     if let Some(host) = config.host.as_deref() {
         url.push_str(host);
-    } else {
+    } else if config.socket.is_none() {
         url.push_str("localhost");
     }
     if let Some(port) = config.port {
@@ -522,8 +522,35 @@ pub fn database_url_from_config(config: &DatabaseConfig) -> Result<String, anyho
         url.push_str(database);
     }
     url.push_str("?application_name=coauth");
+    if let Some(socket) = config.socket.as_deref() {
+        url.push_str("&host=");
+        url.push_str(socket.as_str());
+    }
 
     Ok(url)
+}
+
+/// Extract explicit PostgreSQL TLS settings from [`DatabaseConfig`].
+pub fn pg_tls_overrides_from_config(
+    config: &DatabaseConfig,
+) -> coauth_storage_postgres::pg_tls::PgTlsOverrides {
+    use coauth_storage_postgres::pg_tls::PgSslMode as StorageSslMode;
+    coauth_storage_postgres::pg_tls::PgTlsOverrides {
+        ssl_mode: config.ssl_mode.map(|mode| match mode {
+            PgSslMode::Disable => StorageSslMode::Disable,
+            PgSslMode::Allow => StorageSslMode::Allow,
+            PgSslMode::Prefer => StorageSslMode::Prefer,
+            PgSslMode::Require => StorageSslMode::Require,
+            PgSslMode::VerifyCa => StorageSslMode::VerifyCa,
+            PgSslMode::VerifyFull => StorageSslMode::VerifyFull,
+        }),
+        ca_pem: config.ssl_ca.clone(),
+        ca_file: config.ssl_ca_file.clone(),
+        client_cert_pem: config.ssl_certificate.clone(),
+        client_cert_file: config.ssl_certificate_file.clone(),
+        client_key_pem: config.ssl_key.clone(),
+        client_key_file: config.ssl_key_file.clone(),
+    }
 }
 
 /// Create a diesel-async deadpool connection pool from the configuration.
@@ -535,10 +562,13 @@ pub async fn diesel_pool_from_config(
     config: &DatabaseConfig,
 ) -> Result<DieselPool<AsyncPgConnection>, anyhow::Error> {
     let url = database_url_from_config(config)?;
+    let tls_overrides = pg_tls_overrides_from_config(config);
+    let target = coauth_storage_postgres::pg_tls::PgTarget::parse_with_overrides(&url, &tls_overrides)?;
     let mut manager_config = ManagerConfig::<AsyncPgConnection>::default();
-    manager_config.custom_setup = Box::new(|url| {
+    manager_config.custom_setup = Box::new(move |_| {
+        let target = target.clone();
         Box::pin(async move {
-            let mut conn = retry_transport_connection(|| AsyncPgConnection::establish(url)).await?;
+            let mut conn = retry_transport_connection(|| target.establish_diesel()).await?;
             coauth_storage_postgres::pool::configure_connection(&mut conn)
                 .await
                 .map_err(diesel::ConnectionError::CouldntSetupConfiguration)?;
@@ -720,6 +750,7 @@ mod tests {
 
     #[tokio::test]
     async fn database_transport_connection_classifies_actual_driver_connect_failure() {
+        use diesel_async::AsyncConnection as _;
         // Reserve a port without listening, so the actual driver must fail
         // before PostgreSQL startup or any application statement.
         let socket = tokio::net::TcpSocket::new_v4().unwrap();
