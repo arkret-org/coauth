@@ -48,3 +48,4 @@ workspace = true
 
 [dev-dependencies]
 coauth-storage-postgres = { workspace = true, features = ["test-support"] }
+tracing-subscriber = { workspace = true }

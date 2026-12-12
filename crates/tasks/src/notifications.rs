@@ -524,92 +524,82 @@ fn is_permanent_tls_validation_error(error: &(dyn StdError + 'static)) -> bool {
 }
 
 fn notification_failure_from_error(error: &NotificationError) -> NotificationDeliveryFailure {
-    let (code, message, retryable) = match error {
-        NotificationError::EmailNotConfigured => (
-            Some("email_not_configured".to_owned()),
-            Some("email notifications are not configured".to_owned()),
-            false,
-        ),
-        NotificationError::SmsNotConfigured => (
-            Some("sms_not_configured".to_owned()),
-            Some("sms notifications are not configured".to_owned()),
-            false,
-        ),
+    let (code, retryable) = match error {
+        NotificationError::EmailNotConfigured => ("email_not_configured".to_owned(), false),
+        NotificationError::SmsNotConfigured => ("sms_not_configured".to_owned(), false),
         NotificationError::Email(error) => match error {
-            coauth_messaging::email::MailerError::Transport(error) => (
-                match error {
-                    coauth_messaging::email::EmailTransportError::Message(_) => {
-                        Some("email_message".to_owned())
+            coauth_messaging::email::MailerError::Transport(error) => match error {
+                coauth_messaging::email::EmailTransportError::Message(_) => {
+                    ("email_message".to_owned(), false)
+                }
+                coauth_messaging::email::EmailTransportError::Smtp(_) => {
+                    ("email_smtp".to_owned(), true)
+                }
+                coauth_messaging::email::EmailTransportError::Sendmail(_) => {
+                    ("email_sendmail".to_owned(), true)
+                }
+                coauth_messaging::email::EmailTransportError::Json(_) => {
+                    ("email_json".to_owned(), false)
+                }
+                coauth_messaging::email::EmailTransportError::Http(error) => {
+                    if is_permanent_tls_validation_error(error) {
+                        ("email_tls_certificate".to_owned(), false)
+                    } else {
+                        ("email_http".to_owned(), true)
                     }
-                    coauth_messaging::email::EmailTransportError::Smtp(_) => {
-                        Some("email_smtp".to_owned())
-                    }
-                    coauth_messaging::email::EmailTransportError::Sendmail(_) => {
-                        Some("email_sendmail".to_owned())
-                    }
-                    coauth_messaging::email::EmailTransportError::Json(_) => {
-                        Some("email_json".to_owned())
-                    }
-                    coauth_messaging::email::EmailTransportError::Http(error) => {
-                        if is_permanent_tls_validation_error(error) {
-                            Some("email_tls_certificate".to_owned())
-                        } else {
-                            Some("email_http".to_owned())
-                        }
-                    }
-                    coauth_messaging::email::EmailTransportError::ProviderError {
-                        status, ..
-                    } => Some(format!("email_provider_{status}")),
-                },
-                Some(error.to_string()),
-                match error {
-                    coauth_messaging::email::EmailTransportError::ProviderError {
-                        retryable,
-                        ..
-                    } => *retryable,
-                    coauth_messaging::email::EmailTransportError::Message(_)
-                    | coauth_messaging::email::EmailTransportError::Json(_) => false,
-                    coauth_messaging::email::EmailTransportError::Smtp(_)
-                    | coauth_messaging::email::EmailTransportError::Sendmail(_) => true,
-                    coauth_messaging::email::EmailTransportError::Http(error) => {
-                        !is_permanent_tls_validation_error(error)
-                    }
-                },
-            ),
-            coauth_messaging::email::MailerError::Templates(error) => (
-                Some("email_template".to_owned()),
-                Some(error.to_string()),
-                false,
-            ),
+                }
+                coauth_messaging::email::EmailTransportError::ProviderError {
+                    status,
+                    retryable,
+                    ..
+                } => (format!("email_provider_{status}"), *retryable),
+            },
+            coauth_messaging::email::MailerError::Templates(_) => {
+                ("email_template".to_owned(), false)
+            }
         },
         NotificationError::Sms(error) => match error {
             coauth_messaging::sms::SmsTransportError::Http(error) => {
-                let is_permanent_tls = is_permanent_tls_validation_error(error);
-                let code = if is_permanent_tls {
-                    Some("sms_tls_certificate".to_owned())
+                if is_permanent_tls_validation_error(error) {
+                    ("sms_tls_certificate".to_owned(), false)
                 } else {
-                    Some("sms_http".to_owned())
-                };
-                (code, Some(error.to_string()), !is_permanent_tls)
+                    ("sms_http".to_owned(), true)
+                }
             }
             coauth_messaging::sms::SmsTransportError::ProviderError { status, .. } => (
-                Some(format!("sms_provider_{status}")),
-                Some(format!("SMS provider returned non-success status {status}")),
+                format!("sms_provider_{status}"),
                 *status >= 500 || *status == 429,
             ),
-            coauth_messaging::sms::SmsTransportError::Serialization(error) => (
-                Some("sms_serialization".to_owned()),
-                Some(error.to_string()),
-                false,
-            ),
+            coauth_messaging::sms::SmsTransportError::Serialization(_) => {
+                ("sms_serialization".to_owned(), false)
+            }
         },
     };
 
+    // Raw transport errors can echo template data, URLs or provider responses.
+    // Persist and log only the classification, never their display/source chain.
     NotificationDeliveryFailure {
-        code,
-        message,
+        message: Some(format!("Notification delivery failed ({code})")),
+        code: Some(code),
         retryable,
     }
+}
+
+fn record_delivery_failure(
+    request: &PersistedNotificationRequest,
+    delivery: &NotificationDelivery,
+    error: &NotificationError,
+) -> NotificationDeliveryFailure {
+    let failure = notification_failure_from_error(error);
+    error!(
+        notification_request.id = %request.id,
+        notification_delivery.id = %delivery.id,
+        notification_delivery.channel = ?delivery.channel,
+        failure.code = failure.code.as_deref(),
+        failure.retryable = failure.retryable,
+        "Failed to deliver notification"
+    );
+    failure
 }
 
 fn terminal_failure(code: &str, message: impl Into<String>) -> NotificationDeliveryFailure {
@@ -1099,31 +1089,7 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
                     .await?;
                 }
                 Err(error) => {
-                    let failure = notification_failure_from_error(&error);
-                    let verification_code = match request.template_key.as_str() {
-                        TEMPLATE_EMAIL_VERIFICATION => {
-                            serde_json::from_value::<EmailVerificationPayload>(
-                                request.payload.clone(),
-                            )
-                            .ok()
-                            .map(|p| p.code)
-                        }
-                        TEMPLATE_SMS_VERIFICATION => {
-                            serde_json::from_value::<SmsVerificationPayload>(
-                                request.payload.clone(),
-                            )
-                            .ok()
-                            .map(|p| p.code)
-                        }
-                        _ => None,
-                    };
-                    error!(
-                        error = &error as &dyn std::error::Error,
-                        notification_request.id = %request.id,
-                        notification_delivery.id = %delivery.id,
-                        verification_code = verification_code.as_deref(),
-                        "Failed to deliver notification"
-                    );
+                    let failure = record_delivery_failure(&request, &delivery, &error);
 
                     complete_delivery_with_failure(
                         &mut repo, &mut rng, clock, request, delivery, failure,
@@ -1272,8 +1238,11 @@ mod tests {
         assert_eq!(failure.code.as_deref(), Some("sms_provider_400"));
         assert_eq!(
             failure.message.as_deref(),
-            Some("SMS provider returned non-success status 400")
+            Some("Notification delivery failed (sms_provider_400)")
         );
         assert!(!format!("{failure:?}").contains("123456"));
     }
 }
+
+#[cfg(test)]
+mod logging_tests;
