@@ -121,7 +121,7 @@ impl EmailProvider for PaloudInternalProvider {
             body: email.html_body.as_deref().unwrap_or(&email.text_body),
             idempotency_key: email
                 .tags
-                .get("coauth_notification_request_id")
+                .get(crate::email::DELIVERY_ID_TAG)
                 .map(String::as_str)
                 .filter(|value| !value.trim().is_empty()),
         };
@@ -219,6 +219,11 @@ impl EmailProvider for ResendProvider {
             .bearer_auth(&self.api_key)
             .json(&payload);
 
+        let request = if let Some(key) = email.tags.get(crate::email::DELIVERY_ID_TAG) {
+            request.header("Idempotency-Key", key)
+        } else {
+            request
+        };
         execute_provider_request(request).await
     }
 

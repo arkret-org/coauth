@@ -108,10 +108,16 @@ async fn paloud_internal_transport_signs_request() {
         text_body: "Plain body".to_owned(),
         html_body: Some("<p>HTML body</p>".to_owned()),
         headers: BTreeMap::new(),
-        tags: BTreeMap::from([(
-            "coauth_notification_request_id".to_owned(),
-            "req-123".to_owned(),
-        )]),
+        tags: BTreeMap::from([
+            (
+                crate::email::REQUEST_ID_TAG.to_owned(),
+                "req-123".to_owned(),
+            ),
+            (
+                crate::email::DELIVERY_ID_TAG.to_owned(),
+                "delivery-123".to_owned(),
+            ),
+        ]),
     };
 
     Mock::given(method("POST"))
@@ -125,7 +131,7 @@ async fn paloud_internal_transport_signs_request() {
             "recipient": "alice@example.com",
             "subject": "Verify your email",
             "body": "<p>HTML body</p>",
-            "idempotency_key": "req-123"
+            "idempotency_key": "delivery-123"
         })))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status": "accepted",
@@ -151,6 +157,29 @@ async fn paloud_internal_transport_signs_request() {
     let result = provider.send(&email).await.unwrap();
 
     assert_eq!(result.provider_message_id, None);
+}
+
+#[tokio::test]
+async fn resend_retries_share_the_delivery_key() {
+    let server = MockServer::start().await;
+    let mut email = sample_email();
+    email
+        .tags
+        .insert(crate::email::DELIVERY_ID_TAG.into(), "delivery-123".into());
+    Mock::given(method("POST"))
+        .and(path("/emails"))
+        .and(header("idempotency-key", "delivery-123"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let provider = ResendProvider {
+        client: test_client(),
+        base_url: Url::parse(&server.uri()).unwrap(),
+        api_key: "resend-key".into(),
+    };
+    provider.send(&email).await.unwrap();
+    provider.send(&email).await.unwrap();
 }
 
 #[tokio::test]

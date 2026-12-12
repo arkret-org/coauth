@@ -195,7 +195,9 @@ pub struct AdminOperationFilter {
     /// Only return operations created before this time.
     pub created_before: Option<DateTime<Utc>>,
     /// Maximum number of results to return.
-    pub limit: Option<usize>,
+    limit: Option<u16>,
+    /// Exclusive boundary in descending (created_at, id) order.
+    pub before: Option<(DateTime<Utc>, Ulid)>,
 }
 
 impl AdminOperationFilter {
@@ -245,9 +247,18 @@ impl AdminOperationFilter {
         self
     }
 
+    /// The default for unpaged repository reads and the first admin feed page.
+    pub const DEFAULT_LIMIT: u16 = 50;
+
+    /// Return the requested page size or the default when no limit was provided.
+    #[must_use]
+    pub fn limit(&self) -> u16 {
+        self.limit.unwrap_or(Self::DEFAULT_LIMIT)
+    }
+
     /// Limit the number of results.
     #[must_use]
-    pub fn with_limit(mut self, limit: usize) -> Self {
+    pub fn with_limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit);
         self
     }

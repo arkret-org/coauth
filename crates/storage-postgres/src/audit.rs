@@ -297,14 +297,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         filter: AdminOperationFilter,
     ) -> Result<Vec<AdminOperationLog>, Self::Error> {
-        let limit = filter
-            .limit
-            .and_then(|l| i64::try_from(l).ok())
-            .unwrap_or(100);
-
         let mut query = admin_operation_logs::table
-            .order(admin_operation_logs::created_at.desc())
-            .limit(limit)
+            .order((
+                admin_operation_logs::created_at.desc(),
+                admin_operation_logs::id.desc(),
+            ))
+            .limit(i64::from(filter.limit()))
             .select(AdminOperationLogRow::as_select())
             .into_boxed();
 
@@ -319,6 +317,15 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if let Some(resource_id) = filter.resource_id {
             query =
                 query.filter(admin_operation_logs::resource_id.eq(Some(Uuid::from(resource_id))));
+        }
+
+        if let Some((at, id)) = filter.before {
+            use admin_operation_logs as logs;
+            query = query.filter(
+                logs::created_at
+                    .lt(at)
+                    .or(logs::created_at.eq(at).and(logs::id.lt(Uuid::from(id)))),
+            );
         }
 
         if let Some(created_after) = filter.created_after {
@@ -364,6 +371,15 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if let Some(resource_id) = filter.resource_id {
             query =
                 query.filter(admin_operation_logs::resource_id.eq(Some(Uuid::from(resource_id))));
+        }
+
+        if let Some((at, id)) = filter.before {
+            use admin_operation_logs as logs;
+            query = query.filter(
+                logs::created_at
+                    .lt(at)
+                    .or(logs::created_at.eq(at).and(logs::id.lt(Uuid::from(id)))),
+            );
         }
 
         if let Some(created_after) = filter.created_after {

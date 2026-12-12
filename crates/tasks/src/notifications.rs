@@ -15,9 +15,10 @@ use coauth_data::queue::{
 use coauth_data::user::UserEmailFilter;
 use coauth_data::{
     BoxRepository, NotificationChannel, NotificationDelivery, NotificationDeliveryFailure,
-    NotificationDestination, NotificationEventActor, NotificationEventKind,
-    NotificationRequest as PersistedNotificationRequest, NotificationRequestSource,
-    NotificationRequestStatus, Pagination, RepositoryAccess,
+    NotificationDeliveryStatus, NotificationDestination, NotificationEventActor,
+    NotificationEventKind, NotificationRequest as PersistedNotificationRequest,
+    NotificationRequestSource, NotificationRequestStatus, Pagination, RepositoryAccess,
+    RepositoryFactory,
 };
 use coauth_i18n::Locale;
 use coauth_messaging::email::{Address, DELIVERY_ID_TAG, Mailbox, REQUEST_ID_TAG};
@@ -610,10 +611,8 @@ fn terminal_failure(code: &str, message: impl Into<String>) -> NotificationDeliv
     }
 }
 
-// Uses `Utc::now()` deliberately: callers don't pass a clock and the
-// deadline check is heuristic anyway, so wall time is acceptable here.
-#[allow(clippy::disallowed_methods)]
 fn next_retry_delay(
+    now: chrono::DateTime<Utc>,
     request: &PersistedNotificationRequest,
     delivery: &NotificationDelivery,
     failure: &NotificationDeliveryFailure,
@@ -636,7 +635,7 @@ fn next_retry_delay(
     if matches!(
         request.template_key.as_str(),
         TEMPLATE_EMAIL_VERIFICATION | TEMPLATE_SMS_VERIFICATION
-    ) && request.created_at + Duration::minutes(5) <= Utc::now() + delay
+    ) && request.created_at + Duration::minutes(5) <= now + delay
     {
         return None;
     }
@@ -769,8 +768,6 @@ async fn prepare_delivery(
                 warn!(
                     notification_request.id = %request.id,
                     notification_delivery.id = %delivery.id,
-                    stored_phone = phone_number,
-                    current_phone = auth.phone,
                     "Notification delivery phone differs from latest authentication phone"
                 );
             }
@@ -845,7 +842,8 @@ async fn complete_delivery_with_failure(
     failure: NotificationDeliveryFailure,
 ) -> Result<(), JobError> {
     let now = clock.now();
-    let next_retry_at = next_retry_delay(&request, &delivery, &failure).map(|delay| now + delay);
+    let next_retry_at =
+        next_retry_delay(now, &request, &delivery, &failure).map(|delay| now + delay);
     let delivery = repo
         .notification()
         .mark_delivery_failed(clock, delivery, failure.clone(), None, next_retry_at)
@@ -926,20 +924,64 @@ async fn complete_delivery_with_failure(
     Ok(())
 }
 
-async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
-    let clock = state.clock();
-    let notifications = state.notifications();
-    let url_builder = state.url_builder();
-    let mut rng = state.rng();
-    let mut repo = state.repository().await.map_err(JobError::retry)?;
+// An unconfirmed handoff is not a provider rejection. Never replay it without
+// evidence. In particular a timed-out sendmail child may still submit the mail.
+fn uncertain_handoff(error: &NotificationError) -> bool {
+    use coauth_messaging::email::{EmailTransportError, MailerError, SendmailError, SmtpError};
+    match error {
+        NotificationError::Email(MailerError::Transport(EmailTransportError::Http(e)))
+        | NotificationError::Sms(coauth_messaging::sms::SmsTransportError::Http(e)) => {
+            !e.is_connect() && !e.is_builder() && !is_permanent_tls_validation_error(e)
+        }
+        NotificationError::Email(MailerError::Transport(
+            EmailTransportError::Smtp(SmtpError::Delivery(_))
+            | EmailTransportError::Sendmail(SendmailError::Io(_)),
+        )) => true,
+        _ => false,
+    }
+}
 
+async fn record_unknown(
+    repo: &mut BoxRepository,
+    rng: &mut (dyn RngCore + Send),
+    clock: &dyn coauth_data::Clock,
+    request: &PersistedNotificationRequest,
+    delivery: &NotificationDelivery,
+) -> Result<(), JobError> {
+    append_event(
+        repo,
+        rng,
+        clock,
+        request,
+        Some(delivery),
+        NotificationEventKind::DeliveryOutcomeUnknown,
+        Some("Delivery requires provider reconciliation"),
+        json!({"attempt_count":delivery.attempt_count}),
+    )
+    .await?;
+    warn!(notification_delivery.id = %delivery.id, attempt_count=delivery.attempt_count,
+        "Delivery requires provider reconciliation");
+    Ok(())
+}
+
+async fn process_single_delivery(
+    factory: &coauth_storage_postgres::PgRepositoryFactory,
+    clock: &dyn coauth_data::Clock,
+    url_builder: &coauth_data::UrlBuilder,
+    rng: &mut (dyn RngCore + Send),
+    dispatch: impl AsyncFnOnce(
+        NotificationRequest,
+    ) -> Result<
+        coauth_messaging::NotificationDispatchResult,
+        NotificationError,
+    >,
+) -> Result<bool, JobError> {
+    let mut repo = factory.create().await.map_err(JobError::retry)?;
     let Some(delivery) = repo
         .notification()
-        .reserve_deliveries(clock, 1)
+        .claim_due_delivery(clock)
         .await
         .map_err(JobError::retry)?
-        .into_iter()
-        .next()
     else {
         repo.cancel().await.map_err(JobError::retry)?;
         return Ok(false);
@@ -955,9 +997,15 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
             delivery.id
         )))?;
 
+    if delivery.status == NotificationDeliveryStatus::OutcomeUnknown {
+        record_unknown(&mut repo, rng, clock, &request, &delivery).await?;
+        repo.save().await.map_err(JobError::retry)?;
+        return Ok(true);
+    }
+
     append_event(
         &mut repo,
-        &mut rng,
+        rng,
         clock,
         &request,
         Some(&delivery),
@@ -976,6 +1024,9 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
         .await
         .map_err(JobError::retry)?;
 
+    // An interrupted preparation can be reclaimed without a provider call.
+    repo.save().await.map_err(JobError::retry)?;
+    let mut repo = factory.create().await.map_err(JobError::retry)?;
     match prepare_delivery(&mut repo, url_builder, &request, &delivery).await {
         Ok(PreparedDelivery::Cancelled {
             summary,
@@ -994,7 +1045,7 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
 
             append_event(
                 &mut repo,
-                &mut rng,
+                rng,
                 clock,
                 &request,
                 Some(&delivery),
@@ -1007,14 +1058,17 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
             repo.save().await.map_err(JobError::fail)?;
             return Ok(true);
         }
-        Err(error) => {
+        Err(_) => {
             complete_delivery_with_failure(
                 &mut repo,
-                &mut rng,
+                rng,
                 clock,
                 request,
                 delivery,
-                terminal_failure("notification_prepare_failed", error.to_string()),
+                terminal_failure(
+                    "notification_prepare_failed",
+                    "Could not prepare notification",
+                ),
             )
             .await?;
 
@@ -1030,7 +1084,7 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
 
             append_event(
                 &mut repo,
-                &mut rng,
+                rng,
                 clock,
                 &request,
                 Some(&delivery),
@@ -1042,8 +1096,17 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
             )
             .await?;
 
-            match notifications.dispatch(outbound_request).await {
-                Ok(result) => {
+            // The send fence must commit before external I/O. Dropping the
+            // transaction releases the connection even for a blocked provider.
+            repo.save().await.map_err(JobError::retry)?;
+            let outcome = tokio::time::timeout(
+                std::time::Duration::from_secs(90),
+                dispatch(outbound_request),
+            )
+            .await;
+            repo = factory.create().await.map_err(JobError::retry)?;
+            match outcome {
+                Ok(Ok(result)) => {
                     let delivery = repo
                         .notification()
                         .mark_delivery_delivered(
@@ -1061,7 +1124,7 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
 
                     append_event(
                         &mut repo,
-                        &mut rng,
+                        rng,
                         clock,
                         &request,
                         Some(&delivery),
@@ -1076,7 +1139,7 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
 
                     append_event(
                         &mut repo,
-                        &mut rng,
+                        rng,
                         clock,
                         &request,
                         Some(&delivery),
@@ -1088,13 +1151,21 @@ async fn process_single_delivery(state: &State) -> Result<bool, JobError> {
                     )
                     .await?;
                 }
-                Err(error) => {
+                Ok(Err(error)) if !uncertain_handoff(&error) => {
                     let failure = record_delivery_failure(&request, &delivery, &error);
 
                     complete_delivery_with_failure(
-                        &mut repo, &mut rng, clock, request, delivery, failure,
+                        &mut repo, rng, clock, request, delivery, failure,
                     )
                     .await?;
+                }
+                Ok(Err(_)) | Err(_) => {
+                    let delivery = repo
+                        .notification()
+                        .mark_delivery_unknown(delivery)
+                        .await
+                        .map_err(JobError::retry)?;
+                    record_unknown(&mut repo, rng, clock, &request, &delivery).await?;
                 }
             }
         }
@@ -1114,7 +1185,15 @@ pub(crate) async fn process_notification_deliveries(
     let mut processed = 0usize;
 
     while processed < limit {
-        if !process_single_delivery(state).await? {
+        if !process_single_delivery(
+            &state.repo_factory,
+            clock,
+            state.url_builder(),
+            &mut rng,
+            async |request| state.notifications().dispatch(request).await,
+        )
+        .await?
+        {
             break;
         }
         processed += 1;
@@ -1246,3 +1325,6 @@ mod tests {
 
 #[cfg(test)]
 mod logging_tests;
+
+#[cfg(test)]
+mod dispatch_tests;

@@ -41,4 +41,7 @@ pub struct AuditEntry {
 )]
 pub struct AuditFeedOutcome {
     pub data: Vec<AuditEntry>,
+    /// Omitted at the end of the feed. Replay with the same filters and page size.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }

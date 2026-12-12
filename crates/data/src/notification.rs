@@ -113,7 +113,7 @@ pub struct NotificationDelivery {
     pub provider_binding_key: Option<String>,
     /// Optional provider-side message identifier returned after submit.
     pub provider_message_id: Option<String>,
-    /// Number of send attempts already made for this delivery.
+    /// Monotonic attempt generation, incremented on every reservation.
     pub attempt_count: u32,
     /// Current lifecycle status for the delivery.
     pub status: NotificationDeliveryStatus,
@@ -121,9 +121,9 @@ pub struct NotificationDelivery {
     pub last_failure: Option<NotificationDeliveryFailure>,
     /// When the delivery record was created.
     pub created_at: DateTime<Utc>,
-    /// When a worker reserved this delivery for processing.
+    /// Start of the current lease, renewed on entering Sending.
     pub reserved_at: Option<DateTime<Utc>>,
-    /// When the provider accepted the outbound payload.
+    /// When the most recent handoff to the provider started.
     pub sent_at: Option<DateTime<Utc>>,
     /// When the platform observed terminal success.
     pub delivered_at: Option<DateTime<Utc>>,
@@ -183,6 +183,8 @@ pub enum NotificationDeliveryStatus {
     Reserved,
     /// Delivery is in the process of being sent to a provider.
     Sending,
+    /// The provider may have accepted the message. Only explicit reconciliation can resolve this.
+    OutcomeUnknown,
     /// Delivery finished successfully.
     Delivered,
     /// Delivery finished unsuccessfully.
@@ -249,6 +251,8 @@ pub enum NotificationEventKind {
     DeliveryReserved,
     /// Delivery began sending.
     DeliverySendStarted,
+    /// Provider acceptance is uncertain. Do not retry automatically.
+    DeliveryOutcomeUnknown,
     /// Provider accepted the outbound payload.
     DeliveryAccepted,
     /// Delivery completed successfully.

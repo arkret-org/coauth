@@ -52,3 +52,18 @@ User=coauth
 [Install]
 WantedBy=multi-user.target
 ```
+
+## Reconcile uncertain email and SMS delivery
+
+The worker scans for due deliveries every minute. It may reclaim a `reserved` delivery after two minutes. Entering `sending` restarts the lease. The worker commits this state and releases the database connection before waiting up to 90 seconds for the provider. An ambiguous handoff or a `sending` lease that expires after two minutes leaves the delivery in `outcome_unknown`. The worker skips these records on subsequent dispatches. Use this read-only query to locate them.
+
+```sql
+SELECT id, notification_request_id, provider_binding_key, provider_message_id,
+       attempt_count, sent_at
+FROM notification_deliveries
+WHERE status = 'outcome_unknown'
+ORDER BY sent_at, id
+LIMIT 100;
+```
+
+Check provider records using the delivery ID, provider message ID and send time. Paloud and Resend use the delivery ID as the idempotency key across attempts. A supported, authenticated email webhook can settle an uncertain outcome. If no receipt can be verified, preserve the record and initiate a new verification or recovery request through the product as needed. Never reset the record to `pending` or copy verification codes or recovery links from the database.

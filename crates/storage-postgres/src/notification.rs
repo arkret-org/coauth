@@ -10,7 +10,7 @@ use coauth_data::{
     NotificationPreference, NotificationRequest, NotificationRequestStatus, User, new_id,
 };
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
+use diesel::sql_types::Timestamptz;
 use horme::{OptionalExtension, RunQueryDsl};
 use rand_core::RngCore;
 use serde::de::DeserializeOwned;
@@ -22,6 +22,8 @@ use crate::schema::{
     notification_requests,
 };
 use crate::{DatabaseError, DatabaseInconsistencyError};
+
+const DELIVERY_LEASE: chrono::Duration = chrono::Duration::minutes(2);
 
 /// PostgreSQL implementation of [`NotificationRepository`].
 pub struct PgNotificationRepository<'c, P = diesel_async::AsyncPgConnection> {
@@ -81,7 +83,7 @@ impl TryFrom<NotificationRequestRow> for NotificationRequest {
     }
 }
 
-#[derive(Debug, Clone, Queryable, Selectable)]
+#[derive(Debug, Clone, Queryable, Selectable, QueryableByName)]
 #[diesel(table_name = notification_deliveries)]
 struct NotificationDeliveryRow {
     id: Uuid,
@@ -259,65 +261,6 @@ struct NewNotificationPreferenceRow {
     channel: String,
     enabled: bool,
     updated_at: DateTime<Utc>,
-}
-
-#[derive(Debug, QueryableByName)]
-struct ReservedDeliveryRow {
-    #[diesel(sql_type = DieselUuid)]
-    id: Uuid,
-    #[diesel(sql_type = DieselUuid)]
-    notification_request_id: Uuid,
-    #[diesel(sql_type = Text)]
-    channel: String,
-    #[diesel(sql_type = Jsonb)]
-    destination: serde_json::Value,
-    #[diesel(sql_type = Nullable<Text>)]
-    provider_binding_key: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
-    provider_message_id: Option<String>,
-    #[diesel(sql_type = diesel::sql_types::Int4)]
-    attempt_count: i32,
-    #[diesel(sql_type = Text)]
-    status: String,
-    #[diesel(sql_type = Nullable<Jsonb>)]
-    last_failure: Option<serde_json::Value>,
-    #[diesel(sql_type = Timestamptz)]
-    created_at: DateTime<Utc>,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    reserved_at: Option<DateTime<Utc>>,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    sent_at: Option<DateTime<Utc>>,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    delivered_at: Option<DateTime<Utc>>,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    failed_at: Option<DateTime<Utc>>,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    next_retry_at: Option<DateTime<Utc>>,
-}
-
-impl TryFrom<ReservedDeliveryRow> for NotificationDelivery {
-    type Error = DatabaseInconsistencyError;
-
-    fn try_from(value: ReservedDeliveryRow) -> Result<Self, Self::Error> {
-        NotificationDeliveryRow {
-            id: value.id,
-            notification_request_id: value.notification_request_id,
-            channel: value.channel,
-            destination: value.destination,
-            provider_binding_key: value.provider_binding_key,
-            provider_message_id: value.provider_message_id,
-            attempt_count: value.attempt_count,
-            status: value.status,
-            last_failure: value.last_failure,
-            created_at: value.created_at,
-            reserved_at: value.reserved_at,
-            sent_at: value.sent_at,
-            delivered_at: value.delivered_at,
-            failed_at: value.failed_at,
-            next_retry_at: value.next_retry_at,
-        }
-        .try_into()
-    }
 }
 
 #[async_trait]
@@ -606,69 +549,49 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         })
     }
 
-    #[tracing::instrument(
-        name = "db.notification.reserve_deliveries",
-        skip_all,
-        fields(limit = limit),
-        err,
-    )]
-    async fn reserve_deliveries(
+    #[tracing::instrument(name = "db.notification.claim_due_delivery", skip_all, err)]
+    async fn claim_due_delivery(
         &mut self,
         clock: &dyn Clock,
-        limit: usize,
-    ) -> Result<Vec<NotificationDelivery>, Self::Error> {
+    ) -> Result<Option<NotificationDelivery>, Self::Error> {
         let now = clock.now();
-        let max_count = i64::try_from(limit).unwrap_or(i64::MAX);
-
-        let rows: Vec<ReservedDeliveryRow> = diesel::sql_query(
+        // Reserved has no external effect. A lost Sending worker might already
+        // have handed the payload off, so never return that payload for resend.
+        let row = diesel::sql_query(
             r"
-                WITH locked_deliveries AS (
+                WITH candidate AS (
                     SELECT id
                     FROM notification_deliveries
                     WHERE status = 'pending'
-                       OR (
-                            status = 'failed'
-                            AND next_retry_at IS NOT NULL
-                            AND next_retry_at <= $1
-                       )
+                       OR (status = 'failed' AND next_retry_at <= $1)
+                       OR (status IN ('reserved', 'sending') AND reserved_at <= $2)
                     ORDER BY COALESCE(next_retry_at, created_at), id
-                    LIMIT $2
-                    FOR UPDATE
-                    SKIP LOCKED
+                    LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
-                UPDATE notification_deliveries
-                SET status = 'reserved',
-                    reserved_at = $1,
-                    attempt_count = notification_deliveries.attempt_count + 1
-                FROM locked_deliveries
-                WHERE notification_deliveries.id = locked_deliveries.id
-                RETURNING
-                    notification_deliveries.id,
-                    notification_deliveries.notification_request_id,
-                    notification_deliveries.channel,
-                    notification_deliveries.destination,
-                    notification_deliveries.provider_binding_key,
-                    notification_deliveries.provider_message_id,
-                    notification_deliveries.attempt_count,
-                    notification_deliveries.status,
-                    notification_deliveries.last_failure,
-                    notification_deliveries.created_at,
-                    notification_deliveries.reserved_at,
-                    notification_deliveries.sent_at,
-                    notification_deliveries.delivered_at,
-                    notification_deliveries.failed_at,
-                    notification_deliveries.next_retry_at
+                UPDATE notification_deliveries AS d
+                SET status = CASE WHEN d.status = 'sending' THEN 'outcome_unknown' ELSE 'reserved' END,
+                    reserved_at = CASE WHEN d.status = 'sending' THEN d.reserved_at ELSE $1 END,
+                    attempt_count = CASE WHEN d.status = 'sending' THEN d.attempt_count ELSE d.attempt_count + 1 END,
+                    next_retry_at = NULL
+                FROM candidate
+                WHERE d.id = candidate.id
+                RETURNING d.*
             ",
         )
         .bind::<Timestamptz, _>(now)
-        .bind::<BigInt, _>(max_count)
-        .get_results(self.conn)
-        .await?;
+        .bind::<Timestamptz, _>(now - DELIVERY_LEASE)
+        .get_result::<NotificationDeliveryRow>(self.conn)
+        .await.optional()?;
+        row.map(TryInto::try_into).transpose().map_err(Into::into)
+    }
 
-        rows.into_iter()
-            .map(TryInto::try_into)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(Into::into)
+    async fn mark_delivery_unknown(
+        &mut self,
+        mut delivery: NotificationDelivery,
+    ) -> Result<NotificationDelivery, Self::Error> {
+        delivery.status = NotificationDeliveryStatus::OutcomeUnknown;
+        persist_delivery(self.conn, &delivery, NotificationDeliveryStatus::Sending).await?;
+        Ok(delivery)
     }
 
     #[tracing::instrument(
@@ -684,15 +607,26 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         provider_message_id: Option<String>,
     ) -> Result<NotificationDelivery, Self::Error> {
         let now = clock.now();
+        let previous_status = NotificationDeliveryStatus::Reserved;
+        if notification_delivery
+            .reserved_at
+            .is_none_or(|start| start <= now - DELIVERY_LEASE)
+        {
+            return Err(DatabaseInconsistencyError::on("notification_deliveries")
+                .column("reserved_at")
+                .row(notification_delivery.id)
+                .into());
+        }
         notification_delivery.status = NotificationDeliveryStatus::Sending;
-        notification_delivery.sent_at.get_or_insert(now);
+        notification_delivery.reserved_at = Some(now);
+        notification_delivery.sent_at = Some(now);
         notification_delivery.provider_message_id =
             provider_message_id.or(notification_delivery.provider_message_id.take());
         notification_delivery.last_failure = None;
         notification_delivery.failed_at = None;
         notification_delivery.next_retry_at = None;
 
-        persist_delivery(self.conn, &notification_delivery).await?;
+        persist_delivery(self.conn, &notification_delivery, previous_status).await?;
 
         Ok(notification_delivery)
     }
@@ -710,6 +644,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         provider_message_id: Option<String>,
     ) -> Result<NotificationDelivery, Self::Error> {
         let now = clock.now();
+        let previous_status = notification_delivery.status;
         notification_delivery.status = NotificationDeliveryStatus::Delivered;
         notification_delivery.sent_at.get_or_insert(now);
         notification_delivery.delivered_at = Some(now);
@@ -719,7 +654,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         notification_delivery.provider_message_id =
             provider_message_id.or(notification_delivery.provider_message_id.take());
 
-        persist_delivery(self.conn, &notification_delivery).await?;
+        persist_delivery(self.conn, &notification_delivery, previous_status).await?;
 
         Ok(notification_delivery)
     }
@@ -739,6 +674,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         next_retry_at: Option<DateTime<Utc>>,
     ) -> Result<NotificationDelivery, Self::Error> {
         let now = clock.now();
+        let previous_status = notification_delivery.status;
         notification_delivery.status = NotificationDeliveryStatus::Failed;
         notification_delivery.delivered_at = None;
         notification_delivery.failed_at = Some(now);
@@ -747,7 +683,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         notification_delivery.provider_message_id =
             provider_message_id.or(notification_delivery.provider_message_id.take());
 
-        persist_delivery(self.conn, &notification_delivery).await?;
+        persist_delivery(self.conn, &notification_delivery, previous_status).await?;
 
         Ok(notification_delivery)
     }
@@ -763,11 +699,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         clock: &dyn Clock,
         mut notification_delivery: NotificationDelivery,
     ) -> Result<NotificationDelivery, Self::Error> {
+        let previous_status = notification_delivery.status;
         notification_delivery.status = NotificationDeliveryStatus::Cancelled;
         notification_delivery.failed_at = Some(clock.now());
         notification_delivery.next_retry_at = None;
 
-        persist_delivery(self.conn, &notification_delivery).await?;
+        persist_delivery(self.conn, &notification_delivery, previous_status).await?;
 
         Ok(notification_delivery)
     }
@@ -928,10 +865,20 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 async fn persist_delivery(
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     notification_delivery: &NotificationDelivery,
+    previous_status: NotificationDeliveryStatus,
 ) -> Result<(), DatabaseError> {
+    // Fence both a superseded worker and a completion racing a provider callback.
+    let attempt = i32::try_from(notification_delivery.attempt_count).map_err(|e| {
+        DatabaseInconsistencyError::on("notification_deliveries")
+            .column("attempt_count")
+            .row(notification_delivery.id)
+            .source(e)
+    })?;
     let rows_affected = diesel::update(
         notification_deliveries::table
-            .filter(notification_deliveries::id.eq(Uuid::from(notification_delivery.id))),
+            .filter(notification_deliveries::id.eq(Uuid::from(notification_delivery.id)))
+            .filter(notification_deliveries::attempt_count.eq(attempt))
+            .filter(notification_deliveries::status.eq(delivery_status_to_db(previous_status))),
     )
     .set((
         notification_deliveries::provider_message_id
@@ -971,6 +918,7 @@ const fn delivery_status_to_db(status: NotificationDeliveryStatus) -> &'static s
         NotificationDeliveryStatus::Pending => "pending",
         NotificationDeliveryStatus::Reserved => "reserved",
         NotificationDeliveryStatus::Sending => "sending",
+        NotificationDeliveryStatus::OutcomeUnknown => "outcome_unknown",
         NotificationDeliveryStatus::Delivered => "delivered",
         NotificationDeliveryStatus::Failed => "failed",
         NotificationDeliveryStatus::Cancelled => "cancelled",
@@ -994,6 +942,7 @@ const fn event_kind_to_db(kind: NotificationEventKind) -> &'static str {
         NotificationEventKind::DeliveryReserved => "delivery_reserved",
         NotificationEventKind::DeliverySendStarted => "delivery_send_started",
         NotificationEventKind::DeliveryAccepted => "delivery_accepted",
+        NotificationEventKind::DeliveryOutcomeUnknown => "delivery_outcome_unknown",
         NotificationEventKind::DeliveryDelivered => "delivery_delivered",
         NotificationEventKind::DeliveryFailed => "delivery_failed",
         NotificationEventKind::DeliveryRetried => "delivery_retried",
@@ -1027,6 +976,7 @@ fn parse_delivery_status(
         "pending" => Ok(NotificationDeliveryStatus::Pending),
         "reserved" => Ok(NotificationDeliveryStatus::Reserved),
         "sending" => Ok(NotificationDeliveryStatus::Sending),
+        "outcome_unknown" => Ok(NotificationDeliveryStatus::OutcomeUnknown),
         "delivered" => Ok(NotificationDeliveryStatus::Delivered),
         "failed" => Ok(NotificationDeliveryStatus::Failed),
         "cancelled" => Ok(NotificationDeliveryStatus::Cancelled),
@@ -1064,6 +1014,7 @@ fn parse_event_kind(
             Ok(NotificationEventKind::DeliverySendStarted)
         }
         "delivery_accepted" => Ok(NotificationEventKind::DeliveryAccepted),
+        "delivery_outcome_unknown" => Ok(NotificationEventKind::DeliveryOutcomeUnknown),
         "delivery_delivered" => Ok(NotificationEventKind::DeliveryDelivered),
         "delivery_failed" => Ok(NotificationEventKind::DeliveryFailed),
         "delivery_retried" => Ok(NotificationEventKind::DeliveryRetried),

@@ -247,12 +247,18 @@ repository_impl! {
             parameters: NewNotificationDelivery,
         ) -> Result<NotificationDelivery, Self::Error>;
 
-        /// Reserve a batch of due deliveries for processing.
-        async fn reserve_deliveries(
+        /// Claim one due delivery, or quarantine a timed-out send for reconciliation.
+        /// Only Reserved may be dispatched. OutcomeUnknown requires provider evidence.
+        async fn claim_due_delivery(
             &mut self,
             clock: &dyn Clock,
-            limit: usize,
-        ) -> Result<Vec<NotificationDelivery>, Self::Error>;
+        ) -> Result<Option<NotificationDelivery>, Self::Error>;
+
+        /// Leave a possibly accepted attempt pending explicit reconciliation.
+        async fn mark_delivery_unknown(
+            &mut self,
+            notification_delivery: NotificationDelivery,
+        ) -> Result<NotificationDelivery, Self::Error>;
 
         /// Mark a reserved delivery as actively sending.
         async fn mark_delivery_sending(

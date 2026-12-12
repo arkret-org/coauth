@@ -1691,11 +1691,13 @@ CREATE INDEX verified_did_bindings_policy_digest_idx ON public.verified_did_bind
 
 CREATE INDEX verified_did_bindings_expires_at_idx ON public.verified_did_bindings USING btree (expires_at) WHERE (expires_at IS NOT NULL);
 
-CREATE INDEX admin_operation_logs_created_idx ON public.admin_operation_logs USING btree (created_at);
+CREATE INDEX admin_operation_logs_created_idx ON public.admin_operation_logs USING btree (created_at, id);
+
+CREATE INDEX admin_operation_logs_type_created_idx ON public.admin_operation_logs USING btree (resource_type, created_at, id);
 
 CREATE INDEX admin_operation_logs_resource_idx ON public.admin_operation_logs USING btree (resource_type, resource_id) WHERE (resource_id IS NOT NULL);
 
-CREATE INDEX admin_operation_logs_user_created_idx ON public.admin_operation_logs USING btree (admin_user_id, created_at);
+CREATE INDEX admin_operation_logs_user_created_idx ON public.admin_operation_logs USING btree (admin_user_id, created_at, id);
 
 CREATE UNIQUE INDEX organization_principal_controls_org_id_idx ON public.organization_principal_controls USING btree (organization_id);
 
@@ -1754,6 +1756,8 @@ CREATE INDEX notification_deliveries_provider_binding_idx ON public.notification
 CREATE UNIQUE INDEX notification_deliveries_provider_message_lookup ON public.notification_deliveries USING btree (provider_binding_key, provider_message_id) WHERE ((provider_binding_key IS NOT NULL) AND (provider_message_id IS NOT NULL));
 
 CREATE INDEX notification_deliveries_request_idx ON public.notification_deliveries USING btree (notification_request_id, id);
+
+CREATE INDEX notification_deliveries_inflight_idx ON public.notification_deliveries (status, reserved_at, id) WHERE status IN ('reserved', 'sending');
 
 CREATE INDEX notification_deliveries_status_retry_idx ON public.notification_deliveries USING btree (status, next_retry_at, created_at, id);
 
