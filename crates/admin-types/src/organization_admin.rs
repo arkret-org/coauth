@@ -293,7 +293,7 @@ pub struct IssueOrganizationStatementRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revokes_statement_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub realm_commit_ref: Option<String>,
+    pub stream_commit_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organization_policy_ref: Option<String>,
 }

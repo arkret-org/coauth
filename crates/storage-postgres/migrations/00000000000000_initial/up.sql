@@ -236,7 +236,7 @@ CREATE TABLE public.recovery_completion_grant_issuances (
     issued_at timestamp with time zone NOT NULL,
     CONSTRAINT recovery_completion_grant_issuances_principal_core_valid CHECK (principal_id ~ '^ak:did_core:[a-z0-9]+:[^[:space:]/?#]+$')
     -- Recovery completes as one atomic unit: both Events land on one PCR Realm
-    -- stream at strictly consecutive positions. One RealmCommit carries exactly
+    -- stream at strictly consecutive positions. One StreamCommit carries exactly
     -- one Event, so the pair names two distinct commit ids and two distinct
     -- Event ids. The ledger refuses to record any other shape.
     ,CONSTRAINT recovery_completion_grant_issuances_consecutive_pcr_commit CHECK (
@@ -250,7 +250,7 @@ CREATE TABLE public.recovery_completion_grant_issuances (
 );
 
 COMMENT ON COLUMN public.recovery_completion_grant_issuances.reanchor_ref IS 'Closed CommittedEventRef of the accepted recovery re-anchor Event.';
-COMMENT ON COLUMN public.recovery_completion_grant_issuances.device_authorization_ref IS 'Closed CommittedEventRef of the replacement-device authorization Event committed immediately after the re-anchor on the same PCR Realm stream. One RealmCommit carries exactly one Event, so the pair always names two distinct commit ids.';
+COMMENT ON COLUMN public.recovery_completion_grant_issuances.device_authorization_ref IS 'Closed CommittedEventRef of the replacement-device authorization Event committed immediately after the re-anchor on the same PCR Realm stream. One StreamCommit carries exactly one Event, so the pair always names two distinct commit ids.';
 
 CREATE TABLE public.admin_operation_logs (
     id uuid NOT NULL,
@@ -280,10 +280,10 @@ CREATE TABLE public.organization_principal_controls (
     bootstrap_proof_digest text,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT organization_principal_controls_pcr_commit_ref_shape CHECK (pcr_commit_ref IS NULL OR pcr_commit_ref ~ '^ak:realm_commit:[A-Za-z0-9_-]{44}$'::text)
+    CONSTRAINT organization_principal_controls_pcr_commit_ref_shape CHECK (pcr_commit_ref IS NULL OR pcr_commit_ref ~ '^ak:stream_commit:[A-Za-z0-9_-]{44}$'::text)
 );
 
-COMMENT ON COLUMN public.organization_principal_controls.pcr_commit_ref IS 'Authority-signed RealmCommit of the PCR Realm stream the control state was evaluated at. NULL means the control state carries no authority commit yet.';
+COMMENT ON COLUMN public.organization_principal_controls.pcr_commit_ref IS 'Authority-signed StreamCommit of the PCR Realm stream the control state was evaluated at. NULL means the control state carries no authority commit yet.';
 
 COMMENT ON TABLE public.organization_principal_controls IS 'Organization principal control state (identity-did.md Â§7). One row per stable organization identity, retaining the exact bootstrap DID evidence. There is intentionally no shared-credential/password column: an organization principal is controlled by DID keys + delegations only, never a shared human login.';
 

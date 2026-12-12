@@ -206,7 +206,7 @@ pub enum DevicePairingAdmissionState {
 /// Private Account Authority journal for one terminal pairing.
 ///
 /// These states are an implementation recovery choice, not Arkret protocol
-/// vocabulary. Only the accepted Event/RealmCommit and byte-exact terminal
+/// vocabulary. Only the accepted Event/StreamCommit and byte-exact terminal
 /// public outcome cross the journal boundary.
 #[derive(Clone, Debug)]
 pub struct DevicePairingAdmissionRecord {

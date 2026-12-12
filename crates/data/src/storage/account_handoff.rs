@@ -171,15 +171,15 @@ repository_impl! {
             now: DateTime<Utc>,
         ) -> Result<DevicePairingAdmissionReserve, Self::Error>;
 
-        /// Persist the cryptographically verified RealmCommit used to resume
+        /// Persist the cryptographically verified StreamCommit used to resume
         /// after a lost local response. This is private journal state, not a
         /// protocol receipt or canonical intermediate state.
         async fn record_device_pairing_commit(
             &mut self,
             request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
             request_digest: &arkret_identifiers::Hash,
-            realm_commit_bytes: &[u8],
-            realm_commit_digest: &arkret_identifiers::Hash,
+            stream_commit_bytes: &[u8],
+            stream_commit_digest: &arkret_identifiers::Hash,
             now: DateTime<Utc>,
         ) -> Result<bool, Self::Error>;
 

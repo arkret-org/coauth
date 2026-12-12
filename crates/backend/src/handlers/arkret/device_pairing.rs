@@ -19,7 +19,7 @@ use arkret_signatures::device_pairing::{
     ServerDevicePairingChallenge, verify_server_device_pairing_target_proof,
 };
 use arkret_wire::{
-    AuthorityCommitStatus, AuthorityRejectionStatus, CommitStreamRef, CommittedEventRef, Hash,
+    AuthorityCommitStatus, AuthorityRejectionStatus, CommittedEventRef, Hash, StreamRef,
 };
 use base64ct::{Base64UrlUnpadded, Encoding as _};
 use chrono::Duration;
@@ -694,7 +694,8 @@ fn validate_pairing_intent<'a>(
         .verify_event_id_matches_content_with_digest_suite(digest_suite)
         .map_err(|error| proof_invalid(format!("authorize Event id is invalid: {error}")))?;
     if event.actor_id.as_account_id() != Some(&authenticated.account_id)
-        || event.realm_id != authenticated.principal_control_realm_id
+        || event.scope_ref
+            != arkret_wire::ScopeRef::realm(authenticated.principal_control_realm_id.clone())
     {
         return Err(proof_invalid(
             "authorize Event actor or principal-control Realm does not match the approver",
@@ -786,7 +787,7 @@ async fn resume_device_pairing_admission(
             return Err(pairing_temporarily_unavailable());
         }
         let commit = arkret_canonical::canonical::from_canonical_json_slice::<
-            arkret_wire::RealmCommit,
+            arkret_wire::StreamCommit,
         >(bytes)
         .map_err(|_| pairing_temporarily_unavailable())?;
         verify_recorded_pairing_commit(&admission, &event_submission, &commit, depot, now).await?;
@@ -927,13 +928,16 @@ fn device_pairing_request_id_from_admission(
 async fn verify_recorded_pairing_commit(
     admission: &coauth_data::DevicePairingAdmissionRecord,
     submission: &arkret_wire::EventAdmissionSubmission,
-    commit: &arkret_wire::RealmCommit,
+    commit: &arkret_wire::StreamCommit,
     depot: &Depot,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), ArkretRouteError> {
     let expected_station = &admission.approving_account_id.station_id;
-    let expected_stream = CommitStreamRef::Realm {
-        realm_id: submission.event.realm_id.clone(),
+    let arkret_wire::ScopeRef::Realm { realm_id } = &submission.event.scope_ref else {
+        return Err(pairing_temporarily_unavailable());
+    };
+    let expected_stream = StreamRef::Realm {
+        realm_id: realm_id.clone(),
     };
     commit
         .validate_shape()
@@ -945,14 +949,13 @@ async fn verify_recorded_pairing_commit(
         arkret_identity::verification_method_did(commit.signature.verification_method.as_str())
             .map_err(|_| pairing_temporarily_unavailable())?;
     if submission.event.actor_id.as_account_id() != Some(&admission.approving_account_id)
-        || commit.realm_id != submission.event.realm_id
         || commit.event_ref != admission.authorize_event_id
         || commit.stream_ref != expected_stream
         || commit.stream_position < 2
         || commit.previous_commit_ref.is_none()
         || commit.governance_generation != 0
-        || !matches!(&commit.authority_ref, arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(origin)
-            if arkret_wire::RealmId::from_event_id(origin) == commit.realm_id)
+        || !matches!(&commit.authority_ref, arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(origin)
+            if &arkret_wire::RealmId::from_event_id(origin) == realm_id)
         || arkret_wire::project_did_to_core_id(&signer).ok().as_ref() != Some(expected_station)
     {
         return Err(pairing_temporarily_unavailable());
@@ -1012,7 +1015,7 @@ async fn verify_recorded_pairing_commit(
         &commit.signature,
         &arkret_canonical::canonical::unsigned_value(commit, &["signature"])
             .map_err(|_| pairing_temporarily_unavailable())?,
-        arkret_wire::DetachedSignatureContext::RealmCommit,
+        arkret_wire::DetachedSignatureContext::StreamCommit,
         &key.public_key,
     )
     .map_err(|_| pairing_temporarily_unavailable())?;

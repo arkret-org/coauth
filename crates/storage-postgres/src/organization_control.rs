@@ -585,7 +585,7 @@ mod tests {
             .to_string(),
             control_stream_ref: create_event_id.to_string(),
             pcr_commit_ref: Some(
-                "ak:realm_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur".to_owned(),
+                "ak:stream_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur".to_owned(),
             ),
             bootstrap_authorization: OrganizationBootstrapAuthorization::DidControllerProof,
             bootstrap_delegation_ref: None,

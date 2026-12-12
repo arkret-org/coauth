@@ -686,10 +686,9 @@ fn validate_issuer_signer_evidence_delivery(
             .as_ref()
             .and_then(arkret_wire::ActorId::as_account_id)
             != Some(&view.controller_account_id)
-        || event.realm_id != view.principal_control_realm_id
-        || commit.realm_id != view.principal_control_realm_id
+        || event.scope_ref != arkret_wire::ScopeRef::realm(view.principal_control_realm_id.clone())
         || commit.stream_ref
-            != (arkret_wire::CommitStreamRef::Realm {
+            != (arkret_wire::StreamRef::Realm {
                 realm_id: view.principal_control_realm_id.clone(),
             })
         || commit.event_ref != event.event_id
@@ -905,7 +904,8 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
         .ok_or(AgentAuthRejection::ProofInvalid)?;
     if view.agent_account_id.principal_id.as_str() != authorization.agent_id
         || &view.controller_account_id != controller_account_id
-        || current_event.realm_id != view.principal_control_realm_id
+        || current_event.scope_ref
+            != arkret_wire::ScopeRef::realm(view.principal_control_realm_id.clone())
         || controller_account_id.principal_id.as_str()
             != authorization.accountable_principal_id.as_str()
         || current_event.event_id.as_str() != authorization.authorized_event_id
@@ -1929,7 +1929,7 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
     let station_id = arkret_identifiers::DidCoreId::new("ak:did_core:web:station.example").unwrap();
     let realm_id =
         arkret_wire::RealmId::new("ak:realm:Aa0HGvOq8Bsl1PLw19X-9sJ3Zdu6M7N-HDm-MebQoQcG").unwrap();
-    let control_commit_id = arkret_identifiers::RealmCommitId::from_digest([42; 32]);
+    let control_commit_id = arkret_identifiers::StreamCommitId::from_digest([42; 32]);
     let auth_event_ref =
         arkret_identifiers::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [7; 32]);
     let method = arkret_wire::DidUrl::new("did:web:agent.example#runtime-1").unwrap();
@@ -1963,21 +1963,20 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
     let sample_hash = |seed: u8| {
         arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&seed).unwrap()).unwrap()
     };
-    let commit = arkret_wire::RealmCommit {
+    let commit = arkret_wire::StreamCommit {
         commit_id: control_commit_id.clone(),
-        realm_id: realm_id.clone(),
-        stream_ref: arkret_wire::CommitStreamRef::Realm {
+        stream_ref: arkret_wire::StreamRef::Realm {
             realm_id: realm_id.clone(),
         },
         stream_position: 1,
-        previous_commit_ref: Some(arkret_wire::RealmCommitId::from_digest([1; 32])),
+        previous_commit_ref: Some(arkret_wire::StreamCommitId::from_digest([1; 32])),
         governance_generation: 0,
         event_ref: auth_event_ref.clone(),
-        authority_ref: arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(auth_event_ref),
+        authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(auth_event_ref),
         committed_at: chrono::Utc::now(),
         producer_signer_fact_digest: Some(sample_hash(9)),
         signature: arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::RealmCommit,
+            context: arkret_wire::DetachedSignatureContext::StreamCommit,
             signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: arkret_wire::DidUrl::new(
                 "did:web:station.example#notary-key".to_owned(),

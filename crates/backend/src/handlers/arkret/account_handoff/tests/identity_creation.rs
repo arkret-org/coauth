@@ -198,7 +198,7 @@ fn build_local_identity_creation_fixture(
     let raw_authorize = arkret_wire::test_support::raw_event_for_actor_at(
         arkret_wire::EventKind::DeviceAuthorize.as_str(),
         arkret_wire::ScopeRef::Realm {
-            realm_id: create.realm_id.clone(),
+            realm_id: create.require_realm_id().unwrap(),
         },
         actor_id,
         authorize_payload_value,
@@ -233,7 +233,7 @@ fn build_local_identity_creation_fixture(
         lease_fence: lease.fence,
         did: principal,
         principal_registration_anchor,
-        pcr_realm_id: pcr_genesis_unit.create().realm_id.clone(),
+        pcr_realm_id: pcr_genesis_unit.create().require_realm_id().unwrap(),
         realm_create_payload_digest: arkret_wire::Hash::new(
             arkret_canonical::canonical_sha256(&pcr_genesis_unit.create().payload).unwrap(),
         )
@@ -281,7 +281,7 @@ fn build_identity_creation_register_request(
         || challenge.challenge.len() < 22
         || challenge.expires_at <= challenge.issued_at
         || challenge.expires_at - challenge.issued_at > chrono::Duration::seconds(300)
-        || frozen_request.pcr_realm_id != creation_events.create().realm_id
+        || Some(&frozen_request.pcr_realm_id) != creation_events.create().realm_id().as_ref()
     {
         return Err("identity-binding challenge does not match frozen context".to_owned());
     }
@@ -397,9 +397,9 @@ fn pcr_outcome(
     request: &arkret_models_collaboration::principal_operations::PcrGenesisAdmissionInput,
 ) -> arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody {
     use arkret_wire::{
-        Base64UrlString, CommitStreamRef, DetachedObjectSignature, DetachedSignatureAlgorithm,
-        DetachedSignatureContext, DidUrl, Hash, RealmCommit, RealmCommitAuthorityRef,
-        RealmCommitId,
+        Base64UrlString, DetachedObjectSignature, DetachedSignatureAlgorithm,
+        DetachedSignatureContext, DidUrl, Hash, StreamCommit, StreamCommitAuthorityRef,
+        StreamCommitId, StreamRef,
     };
     let descriptor: arkret_models_collaboration::events_payloads::realm::FoundingDeviceDescriptor =
         serde_json::from_value(
@@ -414,19 +414,18 @@ fn pcr_outcome(
         )
         .unwrap();
     let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    let commit_id = RealmCommitId::from_digest([2; 32]);
+    let commit_id = StreamCommitId::from_digest([2; 32]);
     let signature = |suffix: char| DetachedObjectSignature {
-        context: DetachedSignatureContext::RealmCommit,
+        context: DetachedSignatureContext::StreamCommit,
         signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: DidUrl::new(format!("{REGISTRATION_STATION_DID}#notary")).unwrap(),
         signed_digest: Hash::new(format!("sha256:{}", suffix.to_string().repeat(64))).unwrap(),
         created_at: now,
         signature: Base64UrlString::new(suffix.to_string()).unwrap(),
     };
-    let mut create_commit = RealmCommit {
+    let mut create_commit = StreamCommit {
         commit_id: commit_id.clone(),
-        realm_id: request.pcr_realm_id.clone(),
-        stream_ref: CommitStreamRef::Realm {
+        stream_ref: StreamRef::Realm {
             realm_id: request.pcr_realm_id.clone(),
         },
         stream_position: 0,
@@ -434,18 +433,18 @@ fn pcr_outcome(
         event_ref: request.genesis_unit.create().event_id.clone(),
         governance_generation: 0,
         producer_signer_fact_digest: None,
-        authority_ref: RealmCommitAuthorityRef::GenesisOrChangeEvent(
+        authority_ref: StreamCommitAuthorityRef::GenesisOrChangeEvent(
             request.genesis_unit.create().event_id.clone(),
         ),
         committed_at: now,
         signature: signature('a'),
     };
     // Native PCR registration has no ordinary Human fact; seal its exact original bytes.
-    let seal = |mut commit: RealmCommit| {
+    let seal = |mut commit: StreamCommit| {
         let identity =
             arkret_canonical::canonical::unsigned_value(&commit, &["commit_id", "signature"])
                 .unwrap();
-        commit.commit_id = RealmCommitId::from_digest(arkret_canonical::sha256_bytes(
+        commit.commit_id = StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
             arkret_canonical::canonical_json_bytes(&identity).unwrap(),
         ));
         let unsigned =
@@ -453,7 +452,7 @@ fn pcr_outcome(
         let key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&[23; 32]);
         commit.signature = arkret_signatures::detached_object::sign_detached_object(
             &unsigned,
-            DetachedSignatureContext::RealmCommit,
+            DetachedSignatureContext::StreamCommit,
             commit.signature.verification_method.clone(),
             now,
             &key,
@@ -463,7 +462,7 @@ fn pcr_outcome(
         arkret_signatures::detached_object::verify_detached_object_signature(
             &commit.signature,
             &unsigned,
-            DetachedSignatureContext::RealmCommit,
+            DetachedSignatureContext::StreamCommit,
             &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
                 bytes: key.verifying_key().to_bytes().to_vec(),
             },
@@ -472,9 +471,8 @@ fn pcr_outcome(
         commit
     };
     create_commit = seal(create_commit);
-    let mut authorize_commit = RealmCommit {
-        commit_id: RealmCommitId::from_digest([3; 32]),
-        realm_id: request.pcr_realm_id.clone(),
+    let mut authorize_commit = StreamCommit {
+        commit_id: StreamCommitId::from_digest([3; 32]),
         stream_ref: create_commit.stream_ref.clone(),
         stream_position: 1,
         previous_commit_ref: Some(create_commit.commit_id.clone()),
@@ -565,7 +563,7 @@ fn registration_device_gate_outcome(
         "linearization_seq": 1,
         "linearized_at": linearized_at,
         "expires_at": linearized_at + Duration::seconds(30),
-        "accepted_commit_id": "ak:realm_commit:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
+        "accepted_commit_id": "ak:stream_commit:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
     })
 }
 

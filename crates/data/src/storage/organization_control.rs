@@ -1,6 +1,6 @@
 //! Organization principal control + organization delegation repository.
 
-use arkret_identifiers::{Did, DidCoreId, EventId, RealmCommitId};
+use arkret_identifiers::{Did, DidCoreId, EventId, StreamCommitId};
 use arkret_models_collaboration::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
 };
@@ -56,7 +56,7 @@ pub struct RotatedOrganizationControl {
     pub control_stream_ref: EventId,
     /// Authority commit of the rotated-to control state, when it already has
     /// one.
-    pub pcr_commit_ref: Option<RealmCommitId>,
+    pub pcr_commit_ref: Option<StreamCommitId>,
 }
 
 /// Parameters used to record an organization delegation.

@@ -21,7 +21,7 @@
 
 use arkret_canonical::{canonical_json_bytes, sha256_digest};
 use arkret_identifiers::{
-    DidCoreId, DigestSuiteCode, EventId, RealmCommitId, RealmId, project_did_to_core_id,
+    DidCoreId, DigestSuiteCode, EventId, RealmId, StreamCommitId, project_did_to_core_id,
 };
 use arkret_models_collaboration::{RealmOrganizationPayload, RealmOrganizationStatus};
 use coauth_admin_types::organization_admin::{
@@ -89,8 +89,8 @@ fn parse_control_stream_ref(raw: &str) -> Result<EventId, AppError> {
     Ok(event_id)
 }
 
-fn parse_commit_ref(raw: Option<&str>) -> Result<Option<RealmCommitId>, AppError> {
-    raw.map(|value| RealmCommitId::new(value.to_owned()))
+fn parse_commit_ref(raw: Option<&str>) -> Result<Option<StreamCommitId>, AppError> {
+    raw.map(|value| StreamCommitId::new(value.to_owned()))
         .transpose()
         .map_err(|error| AppError::bad_request(format!("invalid pcr_commit_ref: {error}")))
 }
@@ -540,12 +540,12 @@ pub async fn issue_statement_handler(
             "revoked statement requires revokes_statement_id",
         ));
     }
-    let realm_commit_ref = body
-        .realm_commit_ref
+    let stream_commit_ref = body
+        .stream_commit_ref
         .as_deref()
-        .map(|raw| RealmCommitId::new(raw.to_owned()))
+        .map(|raw| StreamCommitId::new(raw.to_owned()))
         .transpose()
-        .map_err(|e| AppError::bad_request(format!("invalid realm_commit_ref: {e}")))?;
+        .map_err(|e| AppError::bad_request(format!("invalid stream_commit_ref: {e}")))?;
 
     let arkret_config = depot.arkret_config()?;
     let keyring = depot.keyring()?;
@@ -586,7 +586,7 @@ pub async fn issue_statement_handler(
         expires_at: body.expires_at,
         supersedes_statement_id: body.supersedes_statement_id,
         revokes_statement_id: body.revokes_statement_id,
-        realm_commit_ref,
+        stream_commit_ref,
         organization_policy_ref: body.organization_policy_ref,
         issuer_id: issuer,
         issuer_role: body.issuer_role,
@@ -629,7 +629,7 @@ mod tests {
                 .to_owned(),
             control_stream_ref: "ak:event:AQYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYG".to_owned(),
             pcr_commit_ref: Some(
-                "ak:realm_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur".to_owned(),
+                "ak:stream_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur".to_owned(),
             ),
             authorization: BootstrapAuthorizationInput::DidControllerProof {
                 proof_jws: "header..signature".to_owned(),
@@ -648,7 +648,7 @@ mod tests {
         second.organization_id = first.organization_id.clone();
         second.organization_did = first.organization_did.clone();
         second.pcr_commit_ref =
-            Some("ak:realm_commit:Ac3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3N".to_owned());
+            Some("ak:stream_commit:Ac3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3N".to_owned());
         let changed_commit = organization_controller_bootstrap_transcript_bytes(&second).unwrap();
         assert_ne!(first_bytes, changed_commit);
 
@@ -704,7 +704,7 @@ mod tests {
         for (body, expected_fragment) in [
             (serde_json::json!({}), "control_stream_ref"),
             (
-                serde_json::json!({ "pcr_commit_ref": "ak:realm_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur" }),
+                serde_json::json!({ "pcr_commit_ref": "ak:stream_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur" }),
                 "control_stream_ref",
             ),
             (
@@ -774,11 +774,11 @@ mod tests {
     }
 
     #[test]
-    fn commit_ref_must_be_a_canonical_realm_commit_id() {
+    fn commit_ref_must_be_a_canonical_stream_commit_id() {
         assert_eq!(parse_commit_ref(None).unwrap(), None);
         assert!(
             parse_commit_ref(Some(
-                "ak:realm_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur"
+                "ak:stream_commit:Aaurq6urq6urq6urq6urq6urq6urq6urq6urq6urq6ur"
             ))
             .unwrap()
             .is_some()
@@ -788,7 +788,7 @@ mod tests {
             "sha256:",
             "deadbeef",
             &format!("sha256:{}", "ab".repeat(32)),
-            "ak:realm_commit:not-canonical",
+            "ak:stream_commit:not-canonical",
             "ak:realm:AQYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYG",
         ] {
             assert!(

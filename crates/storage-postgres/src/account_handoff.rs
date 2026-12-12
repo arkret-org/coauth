@@ -2103,12 +2103,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
         request_digest: &arkret_identifiers::Hash,
-        realm_commit_bytes: &[u8],
-        realm_commit_digest: &arkret_identifiers::Hash,
+        stream_commit_bytes: &[u8],
+        stream_commit_digest: &arkret_identifiers::Hash,
         now: DateTime<Utc>,
     ) -> Result<bool, Self::Error> {
-        if realm_commit_bytes.is_empty()
-            || !canonical_json_digest_matches(realm_commit_bytes, realm_commit_digest)
+        if stream_commit_bytes.is_empty()
+            || !canonical_json_digest_matches(stream_commit_bytes, stream_commit_digest)
         {
             return Err(DatabaseError::invalid_operation());
         }
@@ -2119,8 +2119,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              WHERE device_pairing_request_id=$4 AND admission_state='submission_pending' \
              AND admission_request_digest=$5",
         )
-        .bind::<Bytea, _>(realm_commit_bytes)
-        .bind::<Text, _>(realm_commit_digest.as_str())
+        .bind::<Bytea, _>(stream_commit_bytes)
+        .bind::<Text, _>(stream_commit_digest.as_str())
         .bind::<Timestamptz, _>(now)
         .bind::<Text, _>(request_id.as_str())
         .bind::<Text, _>(request_digest.as_str())
@@ -2138,7 +2138,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                         DevicePairingAdmissionState::CommitRecorded
                             | DevicePairingAdmissionState::Completed
                     )
-                    && admission.recorded_commit_digest.as_ref() == Some(realm_commit_digest)
+                    && admission.recorded_commit_digest.as_ref() == Some(stream_commit_digest)
             })
         }))
     }

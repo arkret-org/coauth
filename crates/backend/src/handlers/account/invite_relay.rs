@@ -359,8 +359,8 @@ mod tests {
                 arkret_canonical::DigestSuite::Sha256,
                 [71; 32],
             ),
-            commit_id: arkret_wire::RealmCommitId::from_digest([72; 32]),
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
+            commit_id: arkret_wire::StreamCommitId::from_digest([72; 32]),
+            stream_ref: arkret_wire::StreamRef::Realm {
                 realm_id: arkret_wire::RealmId::from_event_id(&arkret_wire::EventId::from_digest(
                     arkret_canonical::DigestSuite::Sha256,
                     [73; 32],
@@ -398,25 +398,25 @@ mod tests {
             arkret_canonical::DigestSuite::Sha256,
         )
         .unwrap();
-        let mut invite_commit = arkret_wire::RealmCommit {
-            commit_id: arkret_wire::RealmCommitId::from_digest([0x02; 32]),
-            realm_id: event.realm_id.clone(),
-            stream_ref: arkret_wire::CommitStreamRef::Realm {
-                realm_id: event.realm_id.clone(),
+        let realm_id = arkret_wire::RealmId::new(FIXTURE_REALM).unwrap();
+        let mut invite_commit = arkret_wire::StreamCommit {
+            commit_id: arkret_wire::StreamCommitId::from_digest([0x02; 32]),
+            stream_ref: arkret_wire::StreamRef::Realm {
+                realm_id: realm_id.clone(),
             },
             stream_position: 1,
-            previous_commit_ref: Some(arkret_wire::RealmCommitId::from_digest([0x01; 32])),
+            previous_commit_ref: Some(arkret_wire::StreamCommitId::from_digest([0x01; 32])),
             event_ref: event.event_id.clone(),
             governance_generation: 0,
             producer_signer_fact_digest: Some(fact.digest().unwrap()),
-            authority_ref: arkret_wire::RealmCommitAuthorityRef::GenesisOrChangeEvent(
-                event.realm_id.event_id(),
+            authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(
+                realm_id.event_id(),
             ),
             committed_at: chrono::DateTime::parse_from_rfc3339("2026-09-20T00:00:00.000Z")
                 .unwrap()
                 .with_timezone(&chrono::Utc),
             signature: arkret_wire::DetachedObjectSignature {
-                context: arkret_wire::DetachedSignatureContext::RealmCommit,
+                context: arkret_wire::DetachedSignatureContext::StreamCommit,
                 signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
                 verification_method: arkret_wire::DidUrl::new(
                     "did:web:auth.example#notary-key".to_owned(),
@@ -436,7 +436,7 @@ mod tests {
         )
         .unwrap();
         invite_commit.commit_id =
-            arkret_wire::RealmCommitId::from_digest(arkret_canonical::sha256_bytes(
+            arkret_wire::StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
                 arkret_canonical::canonical_json_bytes(&identity).unwrap(),
             ));
         let unsigned =
@@ -444,7 +444,7 @@ mod tests {
         let authority_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&[23; 32]);
         invite_commit.signature = arkret_signatures::detached_object::sign_detached_object(
             &unsigned,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             invite_commit.signature.verification_method.clone(),
             at,
             &authority_key,
@@ -453,7 +453,7 @@ mod tests {
         arkret_signatures::detached_object::verify_detached_object_signature(
             &invite_commit.signature,
             &unsigned,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
                 bytes: authority_key.verifying_key().to_bytes().to_vec(),
             },
@@ -565,7 +565,7 @@ mod tests {
         )
         .unwrap();
         delivery.invite_commit.commit_id =
-            arkret_wire::RealmCommitId::from_digest(arkret_canonical::sha256_bytes(
+            arkret_wire::StreamCommitId::from_digest(arkret_canonical::sha256_bytes(
                 arkret_canonical::canonical_json_bytes(&identity).unwrap(),
             ));
         let unsigned =
@@ -575,7 +575,7 @@ mod tests {
         delivery.invite_commit.signature =
             arkret_signatures::detached_object::sign_detached_object(
                 &unsigned,
-                arkret_wire::DetachedSignatureContext::RealmCommit,
+                arkret_wire::DetachedSignatureContext::StreamCommit,
                 delivery.invite_commit.signature.verification_method.clone(),
                 delivery.invite_commit.committed_at,
                 &key,
@@ -584,7 +584,7 @@ mod tests {
         arkret_signatures::detached_object::verify_detached_object_signature(
             &delivery.invite_commit.signature,
             &unsigned,
-            arkret_wire::DetachedSignatureContext::RealmCommit,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
             &arkret_signatures::PublicKeyMaterial::Ed25519Raw {
                 bytes: key.verifying_key().to_bytes().to_vec(),
             },

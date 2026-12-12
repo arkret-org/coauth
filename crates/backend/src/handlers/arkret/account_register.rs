@@ -201,7 +201,7 @@ pub async fn account_register_endpoint(
     let create_event = identity_creation.pcr_genesis_unit.create();
     if arkret_identifiers::RealmId::from_event_id(&create_event.event_id)
         != identity_creation.control_proof.pcr_realm_id
-        || create_event.realm_id != identity_creation.control_proof.pcr_realm_id
+        || create_event.scope_ref != arkret_wire::ScopeRef::RealmGenesis
     {
         return Err(proof_invalid(
             "PCR realm_id is not the root-signed create event_id retyped as a realm",
@@ -476,7 +476,7 @@ pub async fn account_register_endpoint(
     // registration evidence digest, the device/key/HPKE descriptor, the lease
     // fence and the request identity, all covered by `validate_against` above.
     // The pinned private channel supplies the selected Station identity; the
-    // outcome carries only the two accepted RealmCommits and never repeats a
+    // outcome carries only the two accepted StreamCommits and never repeats a
     // receipt issuer. It does not re-resolve the two Events or replay genesis.
     let account_id =
         arkret_wire::AccountId::new(body.principal_id.clone(), station.service_id.clone());

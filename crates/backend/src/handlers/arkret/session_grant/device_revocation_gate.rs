@@ -2,7 +2,7 @@ use arkret_identifiers::Hash;
 use arkret_models_identity::SessionGrantDeviceBinding;
 use arkret_wire::{
     AcceptedDevicePossessionProof, AccountDeviceRevocationAdmissionInput, AccountId, DeviceId,
-    DeviceRevocationDeniedAction, EventId, RealmCommitId,
+    DeviceRevocationDeniedAction, EventId, StreamCommitId,
 };
 use chrono::{DateTime, Utc};
 use salvo::prelude::{Depot, StatusCode};
@@ -57,7 +57,7 @@ struct PrivateCurrentDeviceResponse {
     linearized_at: DateTime<Utc>,
     expires_at: DateTime<Utc>,
     #[serde(default)]
-    accepted_commit_id: Option<RealmCommitId>,
+    accepted_commit_id: Option<StreamCommitId>,
 }
 
 /// A verifier-owned lifetime from the existing authenticated Station response.
@@ -348,8 +348,10 @@ mod tests {
             linearized_at,
             expires_at: linearized_at + chrono::Duration::seconds(30),
             accepted_commit_id: Some(
-                RealmCommitId::new("ak:realm_commit:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e")
-                    .expect("test RealmCommit id"),
+                StreamCommitId::new(
+                    "ak:stream_commit:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
+                )
+                .expect("test StreamCommit id"),
             ),
         }
     }

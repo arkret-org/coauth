@@ -15,7 +15,7 @@ use super::*;
 fn authority_fixture() -> (
     arkret_wire::AccountId,
     arkret_models_identity::SessionGrantDeviceBinding,
-    arkret_wire::RealmCommitId,
+    arkret_wire::StreamCommitId,
 ) {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -44,7 +44,12 @@ fn fixture_principal_control_realm() -> arkret_wire::RealmId {
         "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
     )))
     .unwrap();
-    serde_json::from_value(value["single_submit_recovery_kat"]["receipt"]["recovery_unit"]["events"][0]["event"]["realm_id"].clone()).unwrap()
+    let event: arkret_wire::Event = serde_json::from_value(
+        value["single_submit_recovery_kat"]["receipt"]["recovery_unit"]["events"][0]["event"]
+            .clone(),
+    )
+    .unwrap();
+    event.require_realm_id().unwrap()
 }
 
 async fn current_observation(
@@ -52,7 +57,7 @@ async fn current_observation(
     clock: &MockClock,
     account: &arkret_wire::AccountId,
     binding: &arkret_models_identity::SessionGrantDeviceBinding,
-    commit: &arkret_wire::RealmCommitId,
+    commit: &arkret_wire::StreamCommitId,
     action: arkret_wire::DeviceRevocationDeniedAction,
 ) -> CurrentDeviceAdmission {
     crate::handlers::test_utils::setup();

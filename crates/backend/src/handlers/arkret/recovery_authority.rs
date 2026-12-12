@@ -180,7 +180,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
         .validate_completion(completion)
         .map_err(|error| failed_precondition(error.to_string()))?;
     if completion.reanchor_event_ref.stream_ref
-        != (arkret_wire::CommitStreamRef::Realm {
+        != (arkret_wire::StreamRef::Realm {
             realm_id: binding.principal_control_realm_id.clone(),
         })
     {
@@ -1095,7 +1095,7 @@ async fn lock_replay_issuer_qualification(
         || grant.metadata.account_id != record.account_id
         || grant.local_account_id.as_str() != record.local_account_id.to_string()
         || record.reanchor_ref.stream_ref
-            != (arkret_wire::CommitStreamRef::Realm {
+            != (arkret_wire::StreamRef::Realm {
                 realm_id: binding.principal_control_realm_id.clone(),
             })
         || head.as_ref().is_some_and(|head| {
