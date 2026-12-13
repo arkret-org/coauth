@@ -14,7 +14,7 @@ npm ci --prefix crates/frontend
 COAUTH_TEST_URL=http://127.0.0.1:4183 COAUTH_BROWSER_CHANNEL=chromium npm test --prefix crates/frontend
 ```
 
-Windows本机验证前在同一PowerShell调用工作区的`arkret-work/tools/use-d-drive-cache.ps1`，缓存和TEMP全部在D盘，环境变量使用PowerShell语法；已有Edge可用时设置`COAUTH_BROWSER_CHANNEL=msedge`。构建目录必须是本轮新输出，不能复用旧bundle。
+Windows本机验证沿用调用者环境与各 workspace 的 Cargo 配置（按 `cargo metadata --format-version 1 --no-deps` 核对 `target_directory`），缓存和TEMP保持在D盘，环境变量使用PowerShell语法；已有Edge可用时设置`COAUTH_BROWSER_CHANNEL=msedge`。构建目录必须是本轮新输出，不能复用旧bundle。
 
 `npm test`按顺序运行`run.cjs`、`design.cjs`、`preferences.cjs`，任一失败立即返回非零。它们共用当前fixtures，分别覆盖账户页面流程、Passkey撤销确认/失败/明暗语言，以及语言切换与草稿保护。`COAUTH_TEST_ARTIFACTS`可指定结果和截图目录。
 

@@ -1176,7 +1176,7 @@ async fn final_handoff_row_wait_requires_a_new_clock_and_rollback_before_pop_ren
     assert_eq!(before, issuer_and_handoff_snapshot(&pool).await);
 }
 
-/// The KAT's actual initial-session holder key (recovery_commit_kat.py), not
+/// The KAT's actual initial-session holder key (tools/generators/lib/recovery_commit_kat.py), not
 /// a fabricated VerifiedDpopProof or a caller-supplied deadline.
 fn near_expiry_outer(
     handoff: &coauth_data::AccountHandoffGrant,
