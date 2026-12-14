@@ -276,3 +276,10 @@ workspace patch resolves Glory from its Git repository as well. The pinned Sapid
 TextField placeholder API is unavailable; existing empty-value hints use an
 application CSS overlay around the same named, associated input. The overlay
 does not receive pointer events or replace the input during typing.
+
+## Container images
+
+Before the first stable release or to follow `main`, run `docker pull ghcr.io/arkret-org/coauth:edge` (or use `:main`).
+Only the highest stable release marked Latest on GitHub can update `:latest`.
+Pin deployments to `ghcr.io/arkret-org/coauth@sha256:<digest>` from the release notes.
+[Tag matrix, registries and token rotation](docs/container-images.md)

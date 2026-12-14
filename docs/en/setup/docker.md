@@ -1,16 +1,6 @@
 # Running with Docker / Docker Compose
 
-`coauth` can be built as a local OCI image for Docker or Docker Compose. This
-local readiness workflow does not push registry images or publish release tags.
-Use the same variant names for local image tags:
-
-- `:latest` / `:vX.Y.Z` — distroless `nonroot` image, suitable for production.
-- `:latest-debug` / `:vX.Y.Z-debug` — distroless `debug-nonroot` image with
-  a busybox shell, useful for poking at a deployment.
-
-Local image archives and provenance can be signed with
-[Sigstore Cosign](https://docs.sigstore.dev/cosign/overview/) without registry
-pushes or transparency-log uploads.
+Both platforms ship in a Cosign-signed image index. [Image tags and digest pinning](../../container-images.md)
 
 ## Minimal `docker-compose.yaml`
 
@@ -32,7 +22,7 @@ services:
     restart: unless-stopped
 
   coauth:
-    image: ghcr.io/arkret-org/coauth:latest
+    image: ghcr.io/arkret-org/coauth:edge
     depends_on:
       postgres:
         condition: service_healthy
@@ -128,7 +118,7 @@ This adds a metrics-only listener at `/metrics`; see
 cosign verify \
   --certificate-identity-regexp 'https://github\.com/arkret-org/coauth/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/arkret-org/coauth:latest
+  ghcr.io/arkret-org/coauth:edge
 ```
 
 ## See also

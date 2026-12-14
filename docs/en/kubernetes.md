@@ -233,3 +233,5 @@ Do **not** rebuild the production image with `busybox` baked in to
 Restrict the database namespace and only allow `coauth` pods to reach
 Postgres on port 5432. Expose `/metrics` only inside the cluster; never
 publish port 9091 through an ingress.
+
+[Image tags and digest pinning](../container-images.md)

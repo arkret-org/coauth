@@ -66,7 +66,7 @@ WantedBy=multi-user.target
 ```yaml
 services:
   coauth:
-    image: ghcr.io/arkret-org/coauth:latest
+    image: ghcr.io/arkret-org/coauth:edge
     command: server -c /config.yaml
     volumes:
       - ./config.yaml:/config.yaml:ro
@@ -93,3 +93,5 @@ A host file with permissions like `0600 root:root` will fail at startup with
 Change ownership/ACLs so `uid=65532` can read the master-key file and write the
 KeyStore volume. Initial replicas may use `--first-provisioning` concurrently against that same store; ordinary
 replicas must omit it and share the same volume and master key.
+
+[Image tags and digest pinning](../../../container-images.md)
