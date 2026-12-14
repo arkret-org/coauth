@@ -35,12 +35,35 @@ pub async fn resolve_account_status(
         return Err(not_found());
     }
 
+    for name in ["signature", "signature-input"] {
+        match req.headers().get_all(name).iter().count() {
+            1 => (),
+            0 => {
+                return Err(ArkretRouteError::Coded {
+                    status: StatusCode::UNAUTHORIZED,
+                    code: "http_signature_required",
+                    message: "missing HTTP signature".into(),
+                });
+            }
+            _ => {
+                return Err(ArkretRouteError::Coded {
+                    status: StatusCode::UNAUTHORIZED,
+                    code: "http_signature_invalid",
+                    message: "repeated HTTP signature header".into(),
+                });
+            }
+        }
+    }
     let signature_input = req
         .headers()
         .get("signature-input")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| parse_signature_input(value).ok())
-        .ok_or_else(not_found)?;
+        .ok_or_else(|| ArkretRouteError::Coded {
+            status: StatusCode::UNAUTHORIZED,
+            code: "http_signature_invalid",
+            message: "invalid Signature-Input".into(),
+        })?;
     let key_id = DidUrl::new(signature_input.key_id.clone()).map_err(|_| not_found())?;
     let source_did = key_id
         .as_str()
@@ -87,6 +110,30 @@ pub async fn resolve_account_status(
     )
     .map_err(|_| not_found())?;
     verify_account_status_request(req, depot, &body, &public_key)?;
+    let replay_key = format!(
+        "http-signature:{}:{}:{}",
+        projected, key_id, signature_input.nonce
+    );
+    depot
+        .dpop_verifier()?
+        .check_and_record_replay_key(
+            &replay_key,
+            crate::handlers::make_clock().now(),
+            std::time::Duration::from_secs(61),
+        )
+        .await
+        .map_err(|failure| match failure {
+            crate::services::dpop::DpopError::JtiReplayed(_) => ArkretRouteError::Coded {
+                status: StatusCode::UNAUTHORIZED,
+                code: "http_signature_invalid",
+                message: "repeated transport nonce".into(),
+            },
+            _ => ArkretRouteError::Coded {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                code: "temporarily_unavailable",
+                message: "replay store unavailable".into(),
+            },
+        })?;
 
     let request: AccountStatusResolveRequestBody =
         req.parse_json().await.map_err(|_| not_found())?;
