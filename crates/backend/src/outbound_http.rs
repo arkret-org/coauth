@@ -289,14 +289,14 @@ pub(crate) fn egress_guard(
 /// Panics if the client fails to build, which should never happen.
 #[must_use]
 pub fn reqwest_client() -> reqwest::Client {
-    reqwest_client_builder(insecure_loopback_http_enabled(), &[])
+    reqwest_client_builder(insecure_loopback_http_enabled(), &[], false)
         .build()
         .expect("failed to create HTTP client")
 }
 
 #[cfg(test)]
 pub(crate) fn reqwest_client_for_tests() -> reqwest::Client {
-    reqwest_client_builder(true, &[])
+    reqwest_client_builder(true, &[], false)
         .build()
         .expect("failed to create loopback HTTP test client")
 }
@@ -308,8 +308,22 @@ pub(crate) fn reqwest_client_for_tests() -> reqwest::Client {
 /// be loopback. All other targets retain the normal public-HTTPS-only policy.
 #[must_use]
 pub fn reqwest_client_for_arkret(config: &coauth_config::ArkretConfig) -> reqwest::Client {
+    reqwest_client_for_arkret_with_development_mode(
+        config,
+        crate::error::development_mode_from_env(),
+    )
+}
+
+/// Create the server-runtime HTTP client with an explicit `development_mode`
+/// posture and narrowly scoped loopback HTTPS exceptions.
+#[must_use]
+pub fn reqwest_client_for_arkret_with_development_mode(
+    config: &coauth_config::ArkretConfig,
+    development_mode: bool,
+) -> reqwest::Client {
     let trusted_hosts = config.trusted_outbound_hosts();
-    reqwest_client_builder(insecure_loopback_http_enabled(), &trusted_hosts)
+    let require_pq = config.deployment_profile.requires_pq_hybrid_tls() && !development_mode;
+    reqwest_client_builder(insecure_loopback_http_enabled(), &trusted_hosts, require_pq)
         .build()
         .expect("failed to create Arkret HTTP client")
 }
@@ -327,8 +341,26 @@ pub fn reqwest_client_for_server(
     public_base_url: &url::Url,
     issuer: Option<&url::Url>,
 ) -> reqwest::Client {
+    reqwest_client_for_server_with_development_mode(
+        config,
+        public_base_url,
+        issuer,
+        crate::error::development_mode_from_env(),
+    )
+}
+
+/// Create the server-runtime HTTP client using the explicit `development_mode`
+/// posture captured for the server state.
+#[must_use]
+pub fn reqwest_client_for_server_with_development_mode(
+    config: &coauth_config::ArkretConfig,
+    public_base_url: &url::Url,
+    issuer: Option<&url::Url>,
+    development_mode: bool,
+) -> reqwest::Client {
     let trusted_hosts = server_trusted_loopback_https_hosts(config, public_base_url, issuer);
-    reqwest_client_builder(insecure_loopback_http_enabled(), &trusted_hosts)
+    let require_pq = config.deployment_profile.requires_pq_hybrid_tls() && !development_mode;
+    reqwest_client_builder(insecure_loopback_http_enabled(), &trusted_hosts, require_pq)
         .build()
         .expect("failed to create server HTTP client")
 }
@@ -362,8 +394,15 @@ fn server_trusted_loopback_https_hosts(
 ///
 /// Panics if the client fails to build, which should never happen.
 pub(crate) fn reqwest_client_for_locked_egress(target: &LockedEgressUrl) -> reqwest::Client {
+    reqwest_client_for_locked_egress_with_pq(target, false)
+}
+
+pub(crate) fn reqwest_client_for_locked_egress_with_pq(
+    target: &LockedEgressUrl,
+    require_pq_hybrid_tls: bool,
+) -> reqwest::Client {
     target
-        .apply_to_client_builder(base_client_builder().https_only(true))
+        .apply_to_client_builder(base_client_builder(require_pq_hybrid_tls).https_only(true))
         .build()
         .expect("failed to create locked-egress HTTP client")
 }
@@ -371,12 +410,41 @@ pub(crate) fn reqwest_client_for_locked_egress(target: &LockedEgressUrl) -> reqw
 fn reqwest_client_builder(
     allow_insecure_loopback_http: bool,
     trusted_loopback_https_hosts: &[String],
+    require_pq_hybrid_tls: bool,
 ) -> reqwest::ClientBuilder {
     let guard = egress_guard(allow_insecure_loopback_http, trusted_loopback_https_hosts);
-    guard.apply_to_client_builder(base_client_builder())
+    guard.apply_to_client_builder(base_client_builder(require_pq_hybrid_tls))
 }
 
-fn base_client_builder() -> reqwest::ClientBuilder {
+fn load_root_cert_store_from_pem(path: &std::path::Path, pem: &[u8]) -> rustls::RootCertStore {
+    use rustls::pki_types::pem::PemObject as _;
+
+    let mut roots = rustls::RootCertStore::empty();
+    let mut loaded = 0usize;
+    for cert in rustls::pki_types::CertificateDer::pem_slice_iter(pem) {
+        let cert = cert.unwrap_or_else(|error| {
+            panic!(
+                "SSL_CERT_FILE {} contains invalid PEM certificate: {error}",
+                path.display()
+            )
+        });
+        roots.add(cert).unwrap_or_else(|error| {
+            panic!(
+                "SSL_CERT_FILE {} contains invalid X.509 certificate: {error}",
+                path.display()
+            )
+        });
+        loaded += 1;
+    }
+    assert!(
+        loaded > 0,
+        "SSL_CERT_FILE {} must contain at least one valid PEM certificate",
+        path.display()
+    );
+    roots
+}
+
+fn base_client_builder(require_pq_hybrid_tls: bool) -> reqwest::ClientBuilder {
     let builder = if let Some(path) = coauth_config::runtime_var_os("SSL_CERT_FILE") {
         let pem = std::fs::read(&path).unwrap_or_else(|error| {
             panic!(
@@ -384,11 +452,22 @@ fn base_client_builder() -> reqwest::ClientBuilder {
                 path.to_string_lossy()
             )
         });
-        let certificates = reqwest::Certificate::from_pem_bundle(&pem)
-            .expect("SSL_CERT_FILE must contain at least one valid PEM certificate");
-        reqwest::Client::builder()
-            .tls_backend_rustls()
-            .tls_certs_only(certificates)
+        if require_pq_hybrid_tls {
+            let roots = load_root_cert_store_from_pem(path.as_ref(), &pem);
+            let tls_config = arkret_http_client::pq_hybrid_rustls_client_config_with_roots(roots)
+                .expect("failed to create PQ-hybrid TLS config with SSL_CERT_FILE roots");
+            reqwest::Client::builder().use_preconfigured_tls(tls_config)
+        } else {
+            let certificates = reqwest::Certificate::from_pem_bundle(&pem)
+                .expect("SSL_CERT_FILE must contain at least one valid PEM certificate");
+            reqwest::Client::builder()
+                .tls_backend_rustls()
+                .tls_certs_only(certificates)
+        }
+    } else if require_pq_hybrid_tls {
+        let tls_config = arkret_http_client::pq_hybrid_rustls_client_config()
+            .expect("failed to create PQ-hybrid TLS config");
+        reqwest::Client::builder().use_preconfigured_tls(tls_config)
     } else {
         let tls_config: rustls::ClientConfig =
             rustls::ClientConfig::with_platform_verifier().expect("failed to create TLS config");
@@ -762,6 +841,27 @@ mod tests {
         const { assert!(DESCRIBE_MAX_BYTES > 64 * 1024) };
     }
 
+    #[test]
+    fn pq_hybrid_tls_client_config_builds_with_x25519_mlkem768() {
+        install_crypto_provider();
+        let config = arkret_http_client::pq_hybrid_rustls_client_config()
+            .expect("PQ-hybrid TLS config builds");
+        assert_eq!(config.crypto_provider().kx_groups.len(), 1);
+        assert_eq!(
+            config.crypto_provider().kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+
+        let custom_roots =
+            arkret_http_client::pq_hybrid_rustls_client_config_with_roots(rustls::RootCertStore::empty())
+                .expect("PQ-hybrid custom root config builds");
+        assert_eq!(custom_roots.crypto_provider().kx_groups.len(), 1);
+        assert_eq!(
+            custom_roots.crypto_provider().kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+    }
+
     fn addr(raw: &str) -> SocketAddr {
         raw.parse().expect("socket address")
     }
@@ -777,7 +877,7 @@ mod tests {
     async fn explicit_test_client_allows_only_loopback_plain_http() {
         install_crypto_provider();
         let (url, attempts) = spawn_status_http_server(200).await;
-        let client = reqwest_client_builder(true, &[]).build().unwrap();
+        let client = reqwest_client_builder(true, &[], false).build().unwrap();
 
         let response = client.get(url).send().await.unwrap();
 

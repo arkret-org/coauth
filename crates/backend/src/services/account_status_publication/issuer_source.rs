@@ -132,8 +132,6 @@ impl AccountStatusIssuerContext {
                 )
                 .await
                 .map_err(|error| error.to_string())?;
-            let original = crate::services::did_binding::to_shared_document(&original)
-                .map_err(|error| error.to_string())?;
             arkret_identity::verify_jws_with_document_relationship(
                 &receipt
                     .canonical_proof_binding_bytes()
@@ -186,11 +184,7 @@ impl PreparedAccountStatusIssuerSource {
         now: DateTime<Utc>,
     ) -> Result<Self, String> {
         let accepted = source.accepted;
-        let document: crate::handlers::arkret::DidDocument = serde_json::from_value(
-            serde_json::to_value(accepted.document()).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        let did = Did::new(document.id.clone()).map_err(|e| e.to_string())?;
+        let did = accepted.document().id.clone();
         if arkret_wire::project_did_to_core_id(&did).map_err(|e| e.to_string())? != *authority_id
             || accepted.binding().purpose() != DidBindingPurpose::Issuer
             || !accepted.binding().is_usable_for_authority(
@@ -296,28 +290,22 @@ fn source_key(
     accepted: &AcceptedDidBinding,
     method: &DidUrl,
 ) -> Result<arkret_signatures::PublicKeyMaterial, String> {
-    let document: crate::handlers::arkret::DidDocument = serde_json::from_value(
-        serde_json::to_value(accepted.document()).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    if !document
-        .assertion_method
-        .iter()
-        .any(|id| id == method.as_str())
-    {
+    let document = accepted.document();
+    if !crate::handlers::arkret::has_assertion_method(document, method.as_str()) {
         return Err("account_status_issuer_method_not_authorized".into());
     }
-    let key = document
-        .verification_method
-        .iter()
-        .find(|key| key.id == method.as_str())
+    let key = crate::handlers::arkret::find_verification_method(document, method.as_str())
         .ok_or("account_status_issuer_method_missing")?;
-    if key.controller != document.id {
+    if crate::handlers::arkret::verification_method_controller(key) != Some(document.id.as_str()) {
         return Err("account_status_issuer_controller_mismatch".into());
     }
-    key.enforce_formal_key_admission(&document.id, None)
-        .map_err(|e| e.to_string())?;
-    key.public_key_material()
+    crate::handlers::arkret::enforce_formal_verification_method_admission(
+        key,
+        document.id.as_str(),
+        None,
+    )
+    .map_err(|e| e.to_string())?;
+    crate::handlers::arkret::verification_method_material(key)
 }
 
 pub fn signed_record_digest(record: &AccountStatusRecord) -> Result<Hash, String> {
@@ -404,10 +392,10 @@ pub(crate) mod fixtures {
         async fn primary_did_for_user(
             &self,
             repo: &mut coauth_data::BoxRepository,
-            config: &coauth_config::ArkretConfig,
+            station_id: &DidCoreId,
             user: &coauth_data::User,
         ) -> Result<Did, crate::services::session_grant::SessionGrantError> {
-            self.inner.primary_did_for_user(repo, config, user).await
+            self.inner.primary_did_for_user(repo, station_id, user).await
         }
         fn delegated_resolver(&self, config: &coauth_config::ArkretConfig) -> Option<String> {
             self.inner.delegated_resolver(config)
@@ -424,7 +412,7 @@ pub(crate) mod fixtures {
             repo: &mut coauth_data::BoxRepository,
             did: &str,
         ) -> Result<DidResolution, DidResolveError> {
-            if did == self.original.document.id {
+            if did == self.original.document.id.as_str() {
                 return Ok(self.original.clone());
             }
             self.inner
@@ -440,7 +428,7 @@ pub(crate) mod fixtures {
             repo: &mut coauth_data::BoxRepository,
             did: &str,
         ) -> Result<DidResolution, DidResolveError> {
-            if did == self.original.document.id {
+            if did == self.original.document.id.as_str() {
                 return Ok(self.original.clone());
             }
             self.inner

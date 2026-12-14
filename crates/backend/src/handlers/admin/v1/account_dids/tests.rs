@@ -23,7 +23,7 @@ use diesel_async::RunQueryDsl as _;
 use ed25519_dalek::Signer as _;
 use hyper::{Request, StatusCode};
 
-use crate::handlers::arkret::{DidDocument, VerificationMethod};
+use crate::handlers::arkret::DidDocument;
 use crate::handlers::test_utils::{RequestBuilderExt as _, ResponseExt as _, TestState, setup};
 use crate::services::did_resolver::{
     DidResolution, DidResolutionSource, DidResolveError, DidResolverService,
@@ -49,10 +49,10 @@ impl DidResolverService for FixedBindingResolver {
     async fn primary_did_for_user(
         &self,
         repo: &mut BoxRepository,
-        config: &ArkretConfig,
+        station_id: &DidCoreId,
         user: &User,
     ) -> Result<Did, crate::services::session_grant::SessionGrantError> {
-        self.base.primary_did_for_user(repo, config, user).await
+        self.base.primary_did_for_user(repo, station_id, user).await
     }
     fn delegated_resolver(&self, config: &ArkretConfig) -> Option<String> {
         self.base.delegated_resolver(config)
@@ -90,7 +90,7 @@ impl DidResolverService for FixedBindingResolver {
 
 impl FixedBindingResolver {
     fn fixed_resolution(&self, did: &str) -> Result<DidResolution, DidResolveError> {
-        if did == self.resolution.document.id {
+        if did == self.resolution.document.id.as_str() {
             Ok(self.resolution.clone())
         } else {
             Err(DidResolveError::NotFound)
@@ -305,25 +305,20 @@ async fn exercise_handler(
     ));
 
     let resolution = DidResolution {
-        document: DidDocument {
-            id: did.to_string(),
-            also_known_as: None,
-            verification_method: vec![VerificationMethod {
-                id: method.to_string(),
-                kind: "JsonWebKey2020".to_owned(),
-                controller: did.to_string(),
-                public_key_jwk: Some(serde_json::from_value(serde_json::json!({
-                    "kty": "OKP", "crv": "Ed25519", "x": arkret_canonical::base64url_encode(public_key)
-                })).unwrap()),
-                public_key_multibase: None,
-                additional_properties: std::collections::BTreeMap::new(),
+        document: serde_json::from_value::<DidDocument>(serde_json::json!({
+            "id": did.to_string(),
+            "verificationMethod": [{
+                "id": method.to_string(),
+                "type": "JsonWebKey2020",
+                "controller": did.to_string(),
+                "publicKeyJwk": {
+                    "kty": "OKP",
+                    "crv": "Ed25519",
+                    "x": arkret_canonical::base64url_encode(public_key),
+                },
             }],
-            authentication: Vec::new(),
-            assertion_method: Vec::new(),
-            service: Vec::new(),
-            metadata: None,
-            additional_properties: std::collections::BTreeMap::new(),
-        },
+        }))
+        .unwrap(),
         source: DidResolutionSource::DelegatedResolver,
         verified_local_binding: false,
         key_log_head: Some(log_head),

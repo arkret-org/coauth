@@ -23,7 +23,6 @@ use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
-use crate::services::did_binding_proof::verify_detached_jws_with_sdk;
 use crate::services::did_resolver::DidResolverService;
 use crate::services::risk_action_proposals::{
     ApprovalProof, CreateProposal, ProposalState, RiskActionProposalRecord,
@@ -32,7 +31,7 @@ use crate::services::risk_action_proposals::{
 use crate::services::station_trust::owning_station_id_for;
 use crate::{AppError, JsonResult};
 
-mod native_approval;
+pub(in crate::handlers::admin::v1) mod native_approval;
 
 #[derive(Serialize)]
 #[cfg_attr(
@@ -399,70 +398,46 @@ async fn verify_approval_proof_jws(
         approval_note,
         approved_by,
     )?;
-    if authority_did.starts_with("did:webvh:") {
-        // A human DID document is an identity anchor, not a root-key registry.
-        // The owning Station verifies native history/witnesses and returns its
-        // closed current-control pin. Never derive authority from the proof's
-        // did:key locator alone or synthesize a verificationMethod entry.
-        let resolution = did_resolver
-            .resolve_did_binding_evidence(
-                http_client,
-                url_builder,
-                arkret_config,
-                keyring,
-                repo,
-                authority_did,
-            )
-            .await
-            .map_err(|error| AppError::bad_request(format!("admin_did_resolve_failed: {error}")))?;
-        let principal = arkret_identifiers::DidCoreId::new(approved_by.to_owned())
-            .map_err(|error| AppError::bad_request(error.to_string()))?;
-        let method = native_approval::verify_native_approval_jws(
-            &resolution,
-            &principal,
-            &payload,
-            proof_jws,
-        )
-        .map_err(|error| AppError::bad_request(format!("approval_proof_jws_invalid: {error}")))?;
-        let approved_at = clock.now();
-        // Persist and grade the very same resolution at the durable approval
-        // cut, with the acting admin's registered purpose and freshness. A new
-        // approval always requests current native pins; document reuse cannot
-        // stand in for a rotated or deactivated method-control key.
-        crate::services::did_binding::accept_authority_resolution(
+    if !authority_did.starts_with("did:webvh:") {
+        return Err(AppError::bad_request(
+            "admin_did_method_unsupported: admin approval requires a did:webvh principal",
+        ));
+    }
+    // A human DID document is an identity anchor, not a root-key registry.
+    // The owning Station verifies native history/witnesses and returns its
+    // closed current-control pin. Never derive authority from the proof's
+    // did:key locator alone or synthesize a verificationMethod entry.
+    let resolution = did_resolver
+        .resolve_did_binding_evidence(
+            http_client,
             url_builder,
             arkret_config,
+            keyring,
             repo,
-            binding_store,
-            &resolution,
             authority_did,
-            arkret_identity::DidBindingPurpose::AdminAction,
-            crate::services::did_binding::high_risk_freshness(),
-            approved_at,
         )
         .await
         .map_err(|error| AppError::bad_request(format!("admin_did_resolve_failed: {error}")))?;
-        return Ok((method, approved_at));
-    }
-    // §4 row 7 — risk actions (`disable` / `erase` / `reset_recovery` /
-    // `lock`) are high-risk writes, so the approving admin's own DID must
-    // satisfy `fresh_within(HIGH_RISK_MAX_AGE)` under the closed `AdminAction`
-    // purpose. Same purpose as `revocation_approval`, so two approvals inside
-    // the window share one acceptance and one network fetch.
-    //
-    // The transcript and the persisted approval carry the principal core id
-    // (`approved_by`), but authority resolution keys on a complete DID: it
-    // resolves `authority_did` — the `verified_did` retained on the same
-    // accepted binding, already projection-checked against `approved_by`.
+    let principal = arkret_identifiers::DidCoreId::new(approved_by.to_owned())
+        .map_err(|error| AppError::bad_request(error.to_string()))?;
+    let method = native_approval::verify_native_approval_jws(
+        &resolution,
+        &principal,
+        &payload,
+        proof_jws,
+    )
+    .map_err(|error| AppError::bad_request(format!("approval_proof_jws_invalid: {error}")))?;
     let approved_at = clock.now();
-    let resolution = crate::services::did_binding::authority_document(
-        http_client,
+    // Persist and grade the very same resolution at the durable approval
+    // cut, with the acting admin's registered purpose and freshness. A new
+    // approval always requests current native pins; document reuse cannot
+    // stand in for a rotated or deactivated method-control key.
+    crate::services::did_binding::accept_authority_resolution(
         url_builder,
         arkret_config,
-        keyring,
         repo,
-        did_resolver,
         binding_store,
+        &resolution,
         authority_did,
         arkret_identity::DidBindingPurpose::AdminAction,
         crate::services::did_binding::high_risk_freshness(),
@@ -470,17 +445,6 @@ async fn verify_approval_proof_jws(
     )
     .await
     .map_err(|error| AppError::bad_request(format!("admin_did_resolve_failed: {error}")))?;
-    if resolution.document.verification_method.is_empty() {
-        return Err(AppError::bad_request(
-            "approved_by DID document has no verificationMethod entries",
-        ));
-    }
-    let method = verify_detached_jws_with_sdk(
-        proof_jws,
-        &payload,
-        &resolution.document.verification_method,
-    )
-    .map_err(|error| AppError::bad_request(format!("approval_proof_jws_invalid: {error}")))?;
     Ok((method, approved_at))
 }
 

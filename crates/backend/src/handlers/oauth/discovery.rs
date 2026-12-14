@@ -165,7 +165,6 @@ fn build_response(depot: &Depot) -> Json<DiscoveryDocument> {
         scope::ARKRET_ADMIN.to_string(),
         scope::ARKRET_CLIENT.to_string(),
         scope::ARKRET_STATION.to_string(),
-        scope::ARKRET_STATION_SESSION_BIND.to_string(),
     ]);
 
     let response_types_supported = Some(vec![
@@ -318,7 +317,6 @@ fn build_response(depot: &Depot) -> Json<DiscoveryDocument> {
             scope::ARKRET_ADMIN.to_string(),
             scope::ARKRET_CLIENT.to_string(),
             scope::ARKRET_STATION.to_string(),
-            scope::ARKRET_STATION_SESSION_BIND.to_string(),
         ],
         arkret_admin_audience: discovery_admin_audience(&arkret_config),
         arkret_identity_registry,
@@ -439,14 +437,14 @@ mod tests {
         assert!(scopes.iter().any(|scope| scope == "urn:arkret:client:*"));
         assert!(scopes.iter().any(|scope| scope == "urn:arkret:station:*"));
         assert!(
-            scopes
+            !scopes
                 .iter()
                 .any(|scope| scope == "urn:arkret:station:session.bind")
         );
 
         let arkret_scopes = body["org.arkret.supported_scopes"].as_array().unwrap();
         assert!(
-            arkret_scopes
+            !arkret_scopes
                 .iter()
                 .any(|scope| scope == "urn:arkret:station:session.bind")
         );

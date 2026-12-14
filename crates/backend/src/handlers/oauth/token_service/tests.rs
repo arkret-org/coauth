@@ -345,7 +345,7 @@ async fn make_refresh_fixture(seed: u64, handle: &str) -> Option<RefreshFixture>
         .unwrap();
     let grant_config = ArkretConfig {
         deployment_profile: coauth_config::DeploymentProfileConfig::PersonalNode,
-        principal_method: coauth_config::PrincipalMethodConfig::DidWeb,
+        principal_method: coauth_config::PrincipalMethodConfig::DidWebvh,
         runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
             "did:web:issuer.example",
         ),
@@ -379,7 +379,7 @@ async fn make_refresh_fixture(seed: u64, handle: &str) -> Option<RefreshFixture>
             )
             .unwrap(),
             scopes: vec![
-                crate::handlers::arkret::STATION_SESSION_BIND_SCOPE.to_owned(),
+                "ak.self.committed_event.stream.subscribe.v1".to_owned(),
                 "urn:arkret:client:device:device-1".to_owned(),
             ],
         },

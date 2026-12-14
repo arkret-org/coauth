@@ -690,9 +690,6 @@ fn scope_description(scope: &str) -> String {
         "email" => crate::translations::t("ui-view-your-verified-email-address"),
         "phone" => crate::translations::t("ui-view-your-phone-number"),
         "address" => crate::translations::t("ui-view-your-address"),
-        "urn:arkret:station:session.bind" => crate::translations::t(
-            "ui-receive-a-short-lived-session-grant-bound-to-this-login-session",
-        ),
         other if other.starts_with("urn:arkret:station:") => {
             crate::translations::t("ui-act-as-a-trusted-station-integration")
         }

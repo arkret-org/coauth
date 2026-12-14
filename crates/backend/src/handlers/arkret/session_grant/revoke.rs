@@ -335,18 +335,18 @@ async fn verify_cross_session_lifecycle_proof(
             "accepted registration DID evidence is unavailable: {error}"
         ))
     })?;
-    if resolution.document.verification_method.is_empty() {
+    let verification_methods =
+        crate::handlers::arkret::did_document_verification_methods(&resolution.document);
+    if verification_methods.is_empty() {
         return Err(lifecycle_proof_invalid(
             "DID document has no verificationMethod entries",
         ));
     }
 
-    let verification_method = verify_detached_jws_with_sdk(
-        &proof.signature,
-        &payload,
-        &resolution.document.verification_method,
-    )
-    .map_err(|error| lifecycle_proof_invalid(format!("lifecycle proof JWS invalid: {error}")))?;
+    let verification_method =
+        verify_detached_jws_with_sdk(&proof.signature, &payload, verification_methods).map_err(
+            |error| lifecycle_proof_invalid(format!("lifecycle proof JWS invalid: {error}")),
+        )?;
     if let Some(expected_method) = proof
         .verification_method
         .as_deref()
@@ -739,7 +739,7 @@ mod tests {
     fn personal_did_web_config() -> ArkretConfig {
         ArkretConfig {
             deployment_profile: DeploymentProfileConfig::PersonalNode,
-            principal_method: PrincipalMethodConfig::DidWeb,
+            principal_method: PrincipalMethodConfig::DidWebvh,
             runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
                 "did:web:auth.example",
             ),

@@ -40,8 +40,8 @@ use coauth_storage_postgres::PgRepositoryFactory;
 use thiserror::Error;
 use tokio::sync::Mutex;
 
-/// Accepted proof freshness and future-clock leeway.
-const MAX_PROOF_AGE: Duration = Duration::seconds(300);
+/// Accepted proof freshness and future-clock leeway (`ak.dpop.freshness.v1`).
+const MAX_PROOF_AGE: Duration = Duration::seconds(30);
 const MAX_FUTURE_SKEW: Duration = Duration::seconds(30);
 
 /// Inclusive upper bound of the already verified proof's existing iat window.
@@ -71,8 +71,9 @@ pub(crate) fn require_proof_fresh_at(
 }
 
 /// Time window for jti replay detection — once a jti is observed it is
-/// rejected until this many seconds after its `iat`.
-const NONCE_TTL: StdDuration = StdDuration::from_mins(5);
+/// rejected until this duration elapses. Strictly longer than the 60 s total
+/// `iat` acceptance span (`[-30, 30]` s) and >= 60 s per `ak.dpop.freshness.v1`.
+const NONCE_TTL: StdDuration = StdDuration::from_secs(90);
 const MAX_IN_MEMORY_JTIS: usize = 100_000;
 
 /// What can go wrong while verifying a DPoP proof. Cryptographic, target

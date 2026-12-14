@@ -165,16 +165,17 @@ async fn verify_organization_controller_proof(
     let verification_method = verify_detached_jws_with_sdk(
         proof_jws,
         &payload,
-        &resolution.document.verification_method,
+        crate::handlers::arkret::did_document_verification_methods(&resolution.document),
     )
     .map_err(|error| AppError::bad_request(format!("controller_proof_jws_invalid: {error}")))?;
-    let method = resolution
-        .document
-        .verification_method
-        .iter()
-        .find(|method| method.id == verification_method)
-        .ok_or_else(|| AppError::bad_request("controller proof verification method not found"))?;
-    if method.controller != body.organization_did.as_str() {
+    let method =
+        crate::handlers::arkret::find_verification_method(&resolution.document, &verification_method)
+            .ok_or_else(|| {
+                AppError::bad_request("controller proof verification method not found")
+            })?;
+    if crate::handlers::arkret::verification_method_controller(method)
+        != Some(body.organization_did.as_str())
+    {
         return Err(AppError::bad_request(
             "controller proof verification method is not controlled by the organization DID",
         ));

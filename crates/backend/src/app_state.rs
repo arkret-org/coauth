@@ -19,7 +19,7 @@ use crate::handlers::{ActivityTracker, CookieManager, JwksCache, Limiter, Metada
 use crate::policy::PolicyFactory;
 use crate::services::account_claims::account_claims_service;
 use crate::services::admin_invite_review::admin_invite_review_service;
-use crate::services::did_resolver::default_did_resolver_service;
+use crate::services::did_resolver::default_did_resolver_service_with_development_mode;
 use crate::services::dpop::{DpopVerifier, RepositoryJtiStore};
 use crate::services::email_webhook::EmailWebhookService;
 use crate::services::risk_action_proposals::risk_action_proposals_service;
@@ -251,7 +251,10 @@ pub async fn inject_app_state(
     );
     depot.insert(
         "did_resolver_service",
-        default_did_resolver_service(&state.arkret_config),
+        default_did_resolver_service_with_development_mode(
+            &state.arkret_config,
+            state.development_mode,
+        ),
     );
     // Purpose-aware accepted DID bindings (DID-P2-A). The handle is an `Arc`
     // clone of a process-wide store, so a binding accepted by one request is

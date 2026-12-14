@@ -111,7 +111,7 @@ async fn mint(
             subject_id: principal,
             account_id: &account,
             device_id: DeviceId::new(device).unwrap(),
-            scopes: vec![STATION_SESSION_BIND_SCOPE.into()],
+            scopes: vec!["ak.self.committed_event.stream.subscribe.v1".into()],
         },
     )
     .unwrap();
@@ -259,7 +259,11 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
             .unwrap();
     let accepted_document: crate::handlers::arkret::DidDocument =
         serde_json::from_value(inception.log_entry["state"].clone()).unwrap();
-    let method = accepted_document.verification_method[0].id.clone();
+    let method = crate::handlers::arkret::verification_method_id(
+        &crate::handlers::arkret::did_document_verification_methods(&accepted_document)[0],
+    )
+    .unwrap()
+    .to_owned();
     let mut input = coauth_storage_postgres::test_utils::verified_principal_binding_input(
         "did:web:example.com",
         required_audience_for(&state.url_builder, &state.arkret_config),

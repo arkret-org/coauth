@@ -43,10 +43,16 @@ config:
             - name: oauth
             - name: restapi
             - name: assets
-            - name: adminapi
             - name: health
           binds:
             - address: 0.0.0.0:8080
+        # Keep adminapi off the public 0.0.0.0:8080 listener; expose only on an
+        # internal/loopback or network-restricted listener in production.
+        - name: internal
+          resources:
+            - name: adminapi
+          binds:
+            - address: 127.0.0.1:8081
 
 resources:
   requests:
@@ -99,8 +105,9 @@ probes:
 
 podSecurityContext:
   runAsNonRoot: true
-  runAsUser: 10001
-  fsGroup: 10001
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
   seccompProfile:
     type: RuntimeDefault
 

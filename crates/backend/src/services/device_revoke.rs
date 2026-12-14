@@ -31,21 +31,25 @@ pub struct DeviceRevocationStatusView {
     pub revoked_at: DateTime<Utc>,
 }
 
-/// Iterate every active session grant for `device_id` and revoke it.
-/// Caller is responsible for `repo.save()` (so the device-mutation and
-/// the cascade share one commit).
+/// Iterate every active session grant for `device_id` (optionally scoped to
+/// `account_id`) and revoke it. Caller is responsible for `repo.save()` (so
+/// the device-mutation and the cascade share one commit).
 pub async fn cascade_revoke_session_grants(
     repo: &mut BoxRepository,
     clock: &dyn coauth_data::Clock,
     device_id: &str,
+    account_id: Option<ulid::Ulid>,
 ) -> Result<DeviceRevocationStatusView, DeviceRevokeError> {
     let now = clock.now();
     let mut total = 0usize;
 
     loop {
-        let filter = SessionGrantFilter::new()
+        let mut filter = SessionGrantFilter::new()
             .for_device(device_id)
             .active_at(now);
+        if let Some(account_id) = account_id {
+            filter = filter.for_account(account_id);
+        }
         let page = repo
             .oauth_session_grant()
             .list(filter, Pagination::first(100))

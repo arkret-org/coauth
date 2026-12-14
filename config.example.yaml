@@ -75,8 +75,7 @@ passwords:
     algorithm: argon2id
   minimum_complexity: 3
 arkret:
-  # Principal DIDs default to did:webvh. did:web is only accepted when both
-  # deployment_profile: personal_node and principal_method: did:web are set.
+  # Principal DIDs use did:webvh (human anchors do not allow did:web).
   deployment_profile: organization
   principal_method: did:webvh
   # Coauth resolves and persists its own service DID through the trusted
@@ -94,9 +93,9 @@ arkret:
   # are short-lived (capped Station side), so a multi-hour grant gives a
   # normal working session without long-lived bearers. Range [60, 86400].
   session_grant_ttl: 28800
-  # Keep false during rollout; set true in production after service signing
-  # keys and JWKS publication are operational.
-  audit_signature_fail_closed: false
+  # Require signed admin-audit writes to succeed before committing
+  # security-sensitive admin mutations in production.
+  audit_signature_fail_closed: true
   stations:
     # The Station identity is verified from this exact endpoint and durably
     # bound on first startup. The per-edge secret and trust domains remain
@@ -104,7 +103,7 @@ arkret:
   - name: coland-example
     endpoint: https://local.host/
     internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
-    embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
+    embedded_webvh_registration_bearer: ${COLAND_EMBEDDED_WEBVH_REGISTRATION_BEARER}
     trust_domain: ak:trust_domain:coland.example
   # Standalone identity Providers use the same standard operations. Configure
   # this instead of a registration-capable Station, or set

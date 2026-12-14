@@ -518,7 +518,7 @@ fn verified_outer(
         jti: "pairing-last-authentication-window".into(),
         htm: "POST".into(),
         htu: "https://station.example/_arkret/gate/account/device-pairing/code-claims".into(),
-        iat: now.timestamp() - if near_bound { 299 } else { 0 },
+        iat: now.timestamp() - if near_bound { 29 } else { 0 },
         ath: Some(dpop_access_token_hash(secret.as_str())),
         nonce: None,
     };

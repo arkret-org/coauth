@@ -166,10 +166,14 @@ impl Options {
         shutdown.register_reloadable(&templates);
 
         let arkret_config = config.arkret.clone();
-        let http_client = coauth_backend::reqwest_client_for_server(
+        arkret_config.refresh_pq_hybrid_tls_probe_from_env();
+        let public_base_url = config.http.public_base_url.clone();
+        let development_mode = coauth_backend::error::development_mode_from_env();
+        let http_client = coauth_backend::reqwest_client_for_server_with_development_mode(
             &arkret_config,
             &config.http.public_base_url,
             config.http.issuer.as_ref(),
+            development_mode,
         );
         let (station_admin, connector_registry) = station_connection_from_config(
             &site_config,
@@ -314,7 +318,7 @@ impl Options {
                 // COAUTH_VERIFIED_PROFILES_ARTIFACT (env var IS the feature
                 // flag). Empty Arc when unset.
                 verified_profiles: coauth_backend::services::verified_profiles::load_from_env(),
-                development_mode: coauth_backend::error::development_mode_from_env(),
+                development_mode,
             };
             s.init_metrics();
             s.init_metadata_cache();
@@ -349,7 +353,11 @@ impl Options {
 
             // Load the TLS config
             let tls_config = if let Some(tls_config) = config.tls.as_ref() {
-                let tls_config = coauth_backend::server::build_tls_server_config(tls_config)?;
+                let tls_config = coauth_backend::server::build_tls_server_config_for_profile(
+                    tls_config,
+                    state.arkret_config.deployment_profile,
+                    state.development_mode,
+                )?;
                 Some(Arc::new(tls_config))
             } else {
                 None
@@ -425,6 +433,14 @@ impl Options {
                 info!("{announcement}");
             }
         }
+
+        shutdown
+            .task_tracker()
+            .spawn(coauth_backend::tls_probe::verify_deployment(
+                state.arkret_config.clone(),
+                public_base_url,
+                state.development_mode,
+            ));
 
         shutdown
             .task_tracker()

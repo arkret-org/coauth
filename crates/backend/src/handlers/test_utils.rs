@@ -379,7 +379,12 @@ impl Handler for InjectTestState {
             state
                 .did_resolver_service_override
                 .clone()
-                .unwrap_or_else(|| default_did_resolver_service(&state.arkret_config)),
+                .unwrap_or_else(|| {
+                    crate::services::did_resolver::default_did_resolver_service_with_development_mode(
+                        &state.arkret_config,
+                        false,
+                    )
+                }),
         );
         depot.insert("frontend_script_src", String::new());
         depot.insert("development_mode", false);

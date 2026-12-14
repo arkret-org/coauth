@@ -24,7 +24,7 @@ pub async fn livez() -> &'static str {
 #[handler]
 pub async fn get(depot: &Depot) -> Result<Json<serde_json::Value>, InternalError> {
     check_postgres(depot).await?;
-    Ok(Json(health_payload(depot, true)))
+    Ok(Json(health_payload(depot, true, None)))
 }
 
 #[handler]
@@ -35,15 +35,24 @@ pub async fn readyz(
     check_postgres(depot).await?;
     check_jwks(depot)?;
     let station_trust_ready = station_trust_ready(depot);
-    if !station_trust_ready {
+    let pq_hybrid_tls_ready = pq_hybrid_tls_ready(depot);
+    let ready = station_trust_ready && pq_hybrid_tls_ready;
+    let reason = if !station_trust_ready {
+        Some("station_trust_waiting")
+    } else if !pq_hybrid_tls_ready {
+        Some("pq_hybrid_tls_probe_missing")
+    } else {
+        None
+    };
+    if !ready {
         res.status_code(StatusCode::SERVICE_UNAVAILABLE);
         res.headers_mut()
             .insert("retry-after", HeaderValue::from_static("5"));
     }
-    Ok(Json(health_payload(depot, station_trust_ready)))
+    Ok(Json(health_payload(depot, ready, reason)))
 }
 
-fn health_payload(depot: &Depot, ok: bool) -> serde_json::Value {
+fn health_payload(depot: &Depot, ok: bool, reason: Option<&str>) -> serde_json::Value {
     let owning_station = depot
         .get::<ArkretConfig>("arkret_config")
         .ok()
@@ -55,6 +64,8 @@ fn health_payload(depot: &Depot, ok: bool) -> serde_json::Value {
         "component_role": "station_account_authority",
         "owning_station": owning_station,
         "station_trust": if station_trust_ready(depot) { "ready" } else { "waiting" },
+        "pq_hybrid_tls": if pq_hybrid_tls_ready(depot) { "ready" } else { "waiting" },
+        "reason": reason,
     })
 }
 
@@ -62,6 +73,16 @@ fn station_trust_ready(depot: &Depot) -> bool {
     depot
         .get::<ArkretConfig>("arkret_config")
         .is_ok_and(station_trust::is_ready)
+}
+
+fn pq_hybrid_tls_ready(depot: &Depot) -> bool {
+    let development_mode = depot
+        .get::<bool>("development_mode")
+        .copied()
+        .unwrap_or(false);
+    depot
+        .get::<ArkretConfig>("arkret_config")
+        .is_ok_and(|config| config.pq_hybrid_tls_ready(development_mode))
 }
 
 async fn check_postgres(depot: &Depot) -> Result<(), InternalError> {
@@ -127,5 +148,23 @@ mod tests {
         depot.insert("keyring", Keyring::default());
 
         assert!(check_jwks(&depot).is_err());
+    }
+
+    #[test]
+    fn pq_hybrid_tls_readiness_gates_high_security_profiles() {
+        use coauth_config::{DeploymentProfileConfig, PqHybridTlsProbeState};
+
+        let mut depot = Depot::new();
+        let cfg = ArkretConfig {
+            deployment_profile: DeploymentProfileConfig::SovereignDeployment,
+            pq_hybrid_tls_probe: PqHybridTlsProbeState::from_value(None),
+            ..ArkretConfig::default()
+        };
+        depot.insert("arkret_config", cfg.clone());
+        depot.insert("development_mode", false);
+        assert!(!pq_hybrid_tls_ready(&depot));
+
+        cfg.set_pq_hybrid_tls_probe_verified();
+        assert!(pq_hybrid_tls_ready(&depot));
     }
 }

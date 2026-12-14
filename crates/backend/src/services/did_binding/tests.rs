@@ -22,11 +22,11 @@ fn protocol_now() -> chrono::DateTime<Utc> {
 use super::*;
 
 fn did() -> Did {
-    Did::new("did:web:alice.example").unwrap()
+    Did::new("did:webvh:ztest:alice.example").unwrap()
 }
 
 fn other_did() -> Did {
-    Did::new("did:web:mallory.example").unwrap()
+    Did::new("did:webvh:ztest:mallory.example").unwrap()
 }
 
 fn trust_domain(scope: &str) -> TrustDomainId {
@@ -56,26 +56,17 @@ fn digest(byte: char) -> Hash {
     Hash::new(format!("sha256:{}", String::from(byte).repeat(64))).unwrap()
 }
 
-fn document_for(did: &str) -> CoauthDidDocument {
-    CoauthDidDocument {
-        id: did.to_owned(),
-        also_known_as: None,
-        verification_method: vec![crate::handlers::arkret::VerificationMethod {
-            id: format!("{did}#key-1"),
-            kind: "Multikey".to_owned(),
-            controller: did.to_owned(),
-            public_key_jwk: None,
-            public_key_multibase: Some(
-                "z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH".to_owned(),
-            ),
-            additional_properties: std::collections::BTreeMap::new(),
-        }],
-        authentication: Vec::new(),
-        assertion_method: Vec::new(),
-        service: Vec::new(),
-        metadata: None,
-        additional_properties: std::collections::BTreeMap::new(),
-    }
+fn document_for(did: &str) -> DidDocument {
+    serde_json::from_value(serde_json::json!({
+        "id": did,
+        "verificationMethod": [{
+            "id": format!("{did}#key-1"),
+            "type": "Multikey",
+            "controller": did,
+            "publicKeyMultibase": "z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
+        }]
+    }))
+    .expect("valid test DID document")
 }
 
 fn healthy_resolution(did: &str) -> DidResolution {
@@ -101,37 +92,34 @@ fn resolution_with_ed25519_key(
     use_multibase: bool,
 ) -> DidResolution {
     let method = if use_multibase {
-        crate::handlers::arkret::VerificationMethod {
-            id: key_id.to_owned(),
-            kind: "Multikey".to_owned(),
-            controller: did.to_owned(),
-            public_key_jwk: None,
-            public_key_multibase: Some(arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+        serde_json::json!({
+            "id": key_id,
+            "type": "Multikey",
+            "controller": did,
+            "publicKeyMultibase": arkret_canonical::ed25519_pubkey_to_did_key_multibase(
                 key.as_bytes(),
-            )),
-            additional_properties: std::collections::BTreeMap::new(),
-        }
-    } else {
-        crate::handlers::arkret::VerificationMethod {
-            id: key_id.to_owned(),
-            kind: "JsonWebKey2020".to_owned(),
-            controller: did.to_owned(),
-            public_key_jwk: Some(
-                serde_json::from_value(serde_json::json!({
-                    // Deliberately not canonical member order: admission must
-                    // fingerprint the decoded RFC 8032 bytes.
-                    "x": arkret_canonical::base64url_encode(key.as_bytes()),
-                    "crv": "Ed25519",
-                    "kty": "OKP"
-                }))
-                .unwrap(),
             ),
-            public_key_multibase: None,
-            additional_properties: std::collections::BTreeMap::new(),
-        }
+        })
+    } else {
+        serde_json::json!({
+            "id": key_id,
+            "type": "JsonWebKey2020",
+            "controller": did,
+            // Deliberately not canonical member order: admission must
+            // fingerprint the decoded RFC 8032 bytes.
+            "publicKeyJwk": {
+                "x": arkret_canonical::base64url_encode(key.as_bytes()),
+                "crv": "Ed25519",
+                "kty": "OKP"
+            }
+        })
     };
     let mut resolution = healthy_resolution(did);
-    resolution.document.verification_method = vec![method];
+    resolution.document = serde_json::from_value(serde_json::json!({
+        "id": did,
+        "verificationMethod": [method],
+    }))
+    .unwrap();
     resolution
 }
 
@@ -257,7 +245,7 @@ fn resolution_fields_map_onto_the_shared_binding() {
     .expect("binding builds");
     let binding = accepted.binding();
 
-    assert_eq!(binding.did(), &did());
+    assert_eq!(binding.did(), &Did::new("did:web:alice.example").unwrap());
     assert_eq!(binding.method(), "web");
     assert_eq!(binding.purpose(), DidBindingPurpose::AccountBinding);
     assert_eq!(binding.trust_domain(), &trust_domain("auth.production"));
@@ -312,7 +300,7 @@ fn missing_history_head_records_the_wider_limited_trust_reason() {
     let accepted = binding_from_resolution(
         &resolution,
         trust_domain("auth.production"),
-        DidBindingPurpose::Principal,
+        DidBindingPurpose::Service,
         digest('b'),
         None,
         &high_risk_freshness(),
@@ -354,8 +342,7 @@ fn every_identity_fact_rejection_maps_to_a_closed_status() {
 /// The §5.2 receipt digest for a resolution, so a test varies exactly one
 /// input at a time.
 fn evidence_digest_of(resolution: &DidResolution) -> Hash {
-    let document = to_shared_document(&resolution.document).expect("document converts");
-    evidence_receipt(resolution, &document)
+    evidence_receipt(resolution, &resolution.document)
         .expect("evidence receipt")
         .digest()
         .expect("receipt digests")
@@ -369,8 +356,7 @@ fn evidence_digest_of(resolution: &DidResolution) -> Hash {
 #[test]
 fn the_evidence_digest_binds_the_method_and_the_pinned_document() {
     let resolution = healthy_resolution("did:web:alice.example");
-    let document = to_shared_document(&resolution.document).expect("document converts");
-    let document_digest = arkret_identity::document_canonical_digest(&document).unwrap();
+    let document_digest = arkret_identity::document_canonical_digest(&resolution.document).unwrap();
     let base = evidence_digest_of(&resolution);
 
     assert_ne!(
@@ -384,7 +370,7 @@ fn the_evidence_digest_binds_the_method_and_the_pinned_document() {
     );
 
     let mut other_document = healthy_resolution("did:web:alice.example");
-    other_document.document.also_known_as = Some(vec!["at://alice.example".to_owned()]);
+    other_document.document.also_known_as = vec!["at://alice.example".to_owned()];
     assert_ne!(
         base,
         evidence_digest_of(&other_document),
@@ -438,7 +424,7 @@ fn coauth_transport_dimensions_are_not_evidence_digest_inputs() {
 #[test]
 fn the_policy_digest_is_not_nested_inside_the_evidence_receipt() {
     let now = Utc::now();
-    let resolution = healthy_resolution("did:web:alice.example");
+    let resolution = healthy_resolution("did:webvh:ztest:alice.example");
     let under_one_policy = binding_from_resolution(
         &resolution,
         trust_domain("auth.production"),
@@ -545,7 +531,7 @@ fn a_binding_accepted_in_one_trust_domain_does_not_serve_another() {
     let store = DurableVerifiedDidBindingStore::new(16);
     let accepted = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::Principal,
         &trust_domain("auth.production"),
         &digest('b'),
@@ -566,7 +552,7 @@ fn a_policy_change_retires_every_existing_binding() {
     let store = DurableVerifiedDidBindingStore::new(16);
     let accepted = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::Principal,
         &trust_domain("auth.production"),
         &digest('b'),
@@ -590,7 +576,7 @@ fn rotation_invalidation_clears_only_the_rotated_did() {
     let policy = digest('b');
     let alice = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::Principal,
         &domain,
         &policy,
@@ -598,7 +584,7 @@ fn rotation_invalidation_clears_only_the_rotated_did() {
     );
     let mallory = accept(
         &store,
-        &healthy_resolution("did:web:mallory.example"),
+        &healthy_resolution("did:webvh:ztest:mallory.example"),
         DidBindingPurpose::Principal,
         &domain,
         &policy,
@@ -620,7 +606,7 @@ fn a_deactivated_binding_is_never_usable_even_for_ordinary_reads() {
     let store = DurableVerifiedDidBindingStore::new(16);
     let accepted = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::Principal,
         &trust_domain("auth.production"),
         &digest('b'),
@@ -641,7 +627,7 @@ fn a_deactivated_binding_is_never_usable_even_for_ordinary_reads() {
 fn a_quarantined_resolution_is_stored_but_never_served() {
     let now = protocol_now();
     let store = DurableVerifiedDidBindingStore::new(16);
-    let mut resolution = healthy_resolution("did:web:alice.example");
+    let mut resolution = healthy_resolution("did:webvh:ztest:alice.example");
     resolution.identity_fact_rejection =
         Some(DidResolutionIdentityFactRejection::ControllerProofUnverified);
     let accepted = binding_from_resolution(
@@ -701,7 +687,7 @@ fn stale_is_readable_for_low_risk_but_rejected_by_high_risk_freshness() {
     let store = DurableVerifiedDidBindingStore::new(16);
     let accepted = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::Principal,
         &trust_domain("auth.production"),
         &digest('b'),
@@ -733,7 +719,7 @@ fn hard_expiry_makes_the_entry_disappear_for_readers() {
     let store = DurableVerifiedDidBindingStore::new(16);
     let accepted = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::Principal,
         &trust_domain("auth.production"),
         &digest('b'),
@@ -1000,7 +986,7 @@ fn mirroring_a_purpose_copies_the_evidence_but_not_the_authority() {
     let store = DurableVerifiedDidBindingStore::new(16);
     let source = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::AccountBinding,
         &trust_domain("auth.production"),
         &digest('b'),
@@ -1045,7 +1031,7 @@ fn mirroring_a_purpose_copies_the_evidence_but_not_the_authority() {
 fn mirroring_never_upgrades_a_quarantined_acceptance() {
     let now = protocol_now();
     let store = DurableVerifiedDidBindingStore::new(16);
-    let mut resolution = healthy_resolution("did:web:alice.example");
+    let mut resolution = healthy_resolution("did:webvh:ztest:alice.example");
     resolution.identity_fact_rejection = Some(DidResolutionIdentityFactRejection::DidWebFallback);
     let source = binding_from_resolution(
         &resolution,
@@ -1078,20 +1064,18 @@ fn mirroring_never_upgrades_a_quarantined_acceptance() {
 #[test]
 fn did_document_round_trip_is_loss_free() {
     let original = document_for("did:web:alice.example");
-    let shared = to_shared_document(&original).expect("coauth -> shared");
-    let restored = from_shared_document(&shared).expect("shared -> coauth");
+    let serialized = serde_json::to_value(&original).expect("document serializes");
+    let restored: DidDocument =
+        serde_json::from_value(serialized.clone()).expect("document deserializes");
 
     assert_eq!(
-        serde_json::to_value(&original).unwrap(),
+        serialized,
         serde_json::to_value(&restored).unwrap(),
         "pinning a document must not lose JWK / Multikey / service detail"
     );
-    // Digest stability: the acceptance's digest is computed over the shared
-    // form, so re-deriving it from a round-tripped document must agree.
     assert_eq!(
-        arkret_identity::document_canonical_digest(&shared).unwrap(),
-        arkret_identity::document_canonical_digest(&to_shared_document(&restored).unwrap())
-            .unwrap()
+        arkret_identity::document_canonical_digest(&original).unwrap(),
+        arkret_identity::document_canonical_digest(&restored).unwrap()
     );
 }
 
@@ -1195,7 +1179,7 @@ fn an_acceptance_stored_under_an_older_policy_digest_misses_without_panicking() 
     let store = DurableVerifiedDidBindingStore::new(16);
     let accepted = accept(
         &store,
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         DidBindingPurpose::Principal,
         &trust_domain("auth.production"),
         &digest('b'),
@@ -1219,7 +1203,7 @@ fn an_acceptance_stored_under_an_older_policy_digest_misses_without_panicking() 
 
 fn stored_acceptance(now: DateTime<Utc>) -> AcceptedDidBinding {
     binding_from_resolution(
-        &healthy_resolution("did:web:alice.example"),
+        &healthy_resolution("did:webvh:ztest:alice.example"),
         trust_domain("auth.production"),
         DidBindingPurpose::Principal,
         digest('b'),
@@ -1248,13 +1232,13 @@ fn all_five_key_dimensions_project_onto_distinct_columns() {
         verification_method: None,
     };
     let columns = key_columns(&base);
-    assert_eq!(columns.did, "did:web:alice.example");
+    assert_eq!(columns.did, "did:webvh:ztest:alice.example");
     assert_eq!(columns.trust_domain, "ak:trust_domain:auth.production");
     assert_eq!(columns.purpose, "principal");
     assert_eq!(columns.policy_digest, digest('b').as_str());
     assert_eq!(columns.verification_method, None);
 
-    let method = arkret_wire::DidUrl::new("did:web:alice.example#key-1".to_owned()).unwrap();
+    let method = arkret_wire::DidUrl::new("did:webvh:ztest:alice.example#key-1".to_owned()).unwrap();
     /// A named single-dimension mutation of the binding key.
     type NamedKeyMutation = (&'static str, Box<dyn Fn(&mut VerifiedDidBindingKey)>);
 
@@ -1335,7 +1319,7 @@ fn a_tampered_row_is_discarded_rather_than_trusted() {
 
     // 2. The document was swapped for one belonging to another DID.
     let mut swapped_subject = pristine.clone();
-    swapped_subject.accepted["document"]["id"] = serde_json::json!("did:web:mallory.example");
+    swapped_subject.accepted["document"]["id"] = serde_json::json!("did:webvh:ztest:mallory.example");
     assert!(
         decode_row(&key, swapped_subject).is_none(),
         "a document belonging to another DID must be discarded"
@@ -1389,11 +1373,11 @@ fn the_invalidation_selector_keeps_its_semantics_in_columns() {
         .with_policy_digest(digest('b'))
         .with_history_head(digest('a').as_str().to_owned())
         .with_verification_method(
-            arkret_wire::DidUrl::new("did:web:alice.example#key-1".to_owned()).unwrap(),
+            arkret_wire::DidUrl::new("did:webvh:ztest:alice.example#key-1".to_owned()).unwrap(),
         );
     let columns = invalidation_columns(&selector);
     assert!(!columns.is_empty());
-    assert_eq!(columns.did.as_deref(), Some("did:web:alice.example"));
+    assert_eq!(columns.did.as_deref(), Some("did:webvh:ztest:alice.example"));
     assert_eq!(
         columns.trust_domain.as_deref(),
         Some("ak:trust_domain:auth.production")
@@ -1403,6 +1387,45 @@ fn the_invalidation_selector_keeps_its_semantics_in_columns() {
     assert_eq!(columns.history_head.as_deref(), Some(digest('a').as_str()));
     assert_eq!(
         columns.verification_method.as_deref(),
-        Some("did:web:alice.example#key-1")
+        Some("did:webvh:ztest:alice.example#key-1")
     );
+}
+
+#[test]
+fn principal_and_admin_action_purposes_reject_did_web() {
+    let now = protocol_now();
+    let web_resolution = healthy_resolution("did:web:alice.example");
+    for purpose in [DidBindingPurpose::Principal, DidBindingPurpose::AdminAction] {
+        let error = binding_from_resolution(
+            &web_resolution,
+            trust_domain("auth.production"),
+            purpose,
+            digest('b'),
+            None,
+            &high_risk_freshness(),
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            error,
+            DidBindingError::UnsupportedMethodForPurpose { .. }
+        ));
+    }
+
+    let account_binding = binding_from_resolution(
+        &web_resolution,
+        trust_domain("auth.production"),
+        DidBindingPurpose::AccountBinding,
+        digest('b'),
+        None,
+        &high_risk_freshness(),
+        now,
+    )
+    .expect("AccountBinding remains constructible for did:web");
+    let mirror_error = mirrored_acceptance(&account_binding, DidBindingPurpose::Principal)
+        .unwrap_err();
+    assert!(matches!(
+        mirror_error,
+        DidBindingError::UnsupportedMethodForPurpose { .. }
+    ));
 }

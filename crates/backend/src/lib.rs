@@ -31,6 +31,7 @@ pub mod services;
 pub mod storage;
 pub mod sync;
 pub mod telemetry;
+pub mod tls_probe;
 pub mod util;
 
 /// HTTP request handlers, service modules, and journey engine.
@@ -49,7 +50,9 @@ use std::sync::OnceLock;
 
 pub use crate::error::{AppError, AppResult, CreatedJsonResult, JsonResult};
 pub use crate::outbound_http::{
-    RequestBuilderExt, reqwest_client, reqwest_client_for_arkret, reqwest_client_for_server,
+    RequestBuilderExt, reqwest_client, reqwest_client_for_arkret,
+    reqwest_client_for_arkret_with_development_mode, reqwest_client_for_server,
+    reqwest_client_for_server_with_development_mode,
 };
 
 /// Application version string, set once at startup by the binary crate.

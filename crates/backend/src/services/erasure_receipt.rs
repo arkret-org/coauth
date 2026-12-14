@@ -117,7 +117,9 @@ pub async fn verify_erasure_receipt(
     .map_err(|error| {
         ErasureReceiptVerificationError::ResolverNotAuthorityGrade(error.to_string())
     })?;
-    if resolution.document.verification_method.is_empty() {
+    let verification_methods =
+        crate::handlers::arkret::did_document_verification_methods(&resolution.document);
+    if verification_methods.is_empty() {
         return Err(ErasureReceiptVerificationError::NoVerificationMethod);
     }
 
@@ -125,11 +127,8 @@ pub async fn verify_erasure_receipt(
         if !is_issuer_proof_candidate(proof, &expected_digest, &receipt.issuer_id) {
             continue;
         }
-        let verified_method = verify_detached_jws_with_sdk(
-            &proof.signature,
-            &proof_payload,
-            &resolution.document.verification_method,
-        );
+        let verified_method =
+            verify_detached_jws_with_sdk(&proof.signature, &proof_payload, verification_methods);
         if let Ok(verified_method) = verified_method
             && verified_method == proof.verification_method
         {

@@ -210,7 +210,7 @@ async fn aggregate_devices(
         }
     }
 
-    apply_device_revocation_audit(repo, &mut devices).await?;
+    apply_device_revocation_audit(repo, &mut devices, account_filter).await?;
 
     Ok(devices)
 }
@@ -248,12 +248,15 @@ pub async fn revoke_device(
         crate::handlers::admin::v1::revocation_approval::verify_revocation_approval_proof(
             depot,
             &mut repo,
+            &*clock,
             admin_user,
             "device.revoke",
             &device_id,
             None,
             &reason,
             body.approval_proof.as_deref(),
+            body.approval_approved_at,
+            body.approval_nonce.as_deref(),
         )
         .await?;
     let mut rng = crate::handlers::account::make_rng();
@@ -261,7 +264,7 @@ pub async fn revoke_device(
     // Cascade-revoke every active session grant tied to this device, in
     // the same repository transaction as the audit-log entry. Either both
     // succeed (`repo.save()` below) or both roll back.
-    let outcome = cascade_revoke_session_grants(&mut repo, &*clock, &device_id)
+    let outcome = cascade_revoke_session_grants(&mut repo, &*clock, &device_id, None)
         .await
         .map_err(AppError::internal)?;
 
@@ -337,25 +340,45 @@ pub async fn revoke_account_device(
             "Account ID {account_id} not found"
         )));
     }
+    let ownership_probe = repo
+        .oauth_session_grant()
+        .list(
+            SessionGrantFilter::new()
+                .for_account(account_id)
+                .for_device(&device_id),
+            Pagination::first(1),
+        )
+        .await?;
+    if ownership_probe.edges.is_empty() {
+        repo.cancel().await?;
+        return Err(AppError::not_found(format!(
+            "Device {device_id} not found for account {account_id}"
+        )));
+    }
     // High-risk: a supplied approval_proof MUST be a real detached JWS
     // bound to the admin DID over the canonical revocation transcript.
     let approval_verification_method =
         crate::handlers::admin::v1::revocation_approval::verify_revocation_approval_proof(
             depot,
             &mut repo,
+            &*clock,
             admin_user,
             "device.revoke",
             &device_id,
             Some(&account_id.to_string()),
             &reason,
             body.approval_proof.as_deref(),
+            body.approval_approved_at,
+            body.approval_nonce.as_deref(),
         )
         .await?;
     let mut rng = crate::handlers::account::make_rng();
 
-    // Same atomic cascade as the flat endpoint: device-revoke audit entry +
-    // every active session grant for the device, committed together.
-    let outcome = cascade_revoke_session_grants(&mut repo, &*clock, &device_id)
+    // Same atomic cascade as the flat endpoint, scoped strictly to
+    // `account_id`: device-revoke audit entry + every active session grant
+    // for `(account_id, device_id)`, committed together.
+    let outcome =
+        cascade_revoke_session_grants(&mut repo, &*clock, &device_id, Some(account_id))
         .await
         .map_err(AppError::internal)?;
 
@@ -397,6 +420,7 @@ pub async fn revoke_account_device(
 async fn apply_device_revocation_audit(
     repo: &mut coauth_data::BoxRepository,
     devices: &mut BTreeMap<String, DeviceDraft>,
+    account_filter: Option<Ulid>,
 ) -> Result<(), coauth_data::RepositoryError> {
     let logs = repo
         .audit()
@@ -406,6 +430,7 @@ async fn apply_device_revocation_audit(
                 .with_limit(1000),
         )
         .await?;
+    let account_filter_str = account_filter.map(|id| id.to_string());
 
     for log in logs {
         if log.operation != AdminOperation::Other("device.revoke".to_owned()) {
@@ -414,6 +439,14 @@ async fn apply_device_revocation_audit(
         let Some(device_id) = log.details.get("device_id").and_then(|v| v.as_str()) else {
             continue;
         };
+        if let Some(wanted) = account_filter_str.as_deref() {
+            let log_account = log.details.get("account_id").and_then(|v| v.as_str());
+            let matches_account = log_account == Some(wanted)
+                || (log_account.is_none() && devices.contains_key(device_id));
+            if !matches_account {
+                continue;
+            }
+        }
         let revoked_at = log
             .details
             .get("revoked_at")
@@ -506,7 +539,7 @@ mod tests {
         let device_id = "ak:device:0196419b-0000-7000-8000-000000000006";
         let grant_config = coauth_config::ArkretConfig {
             deployment_profile: coauth_config::DeploymentProfileConfig::PersonalNode,
-            principal_method: coauth_config::PrincipalMethodConfig::DidWeb,
+            principal_method: coauth_config::PrincipalMethodConfig::DidWebvh,
             runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
                 "did:web:auth.example",
             ),
@@ -543,7 +576,7 @@ mod tests {
                 account_id: &account_id,
                 device_id: arkret_identifiers::DeviceId::new(device_id.to_owned()).unwrap(),
                 scopes: vec![
-                    crate::handlers::arkret::STATION_SESSION_BIND_SCOPE.to_owned(),
+                    "ak.self.committed_event.stream.subscribe.v1".to_owned(),
                     format!("urn:arkret:client:device:{device_id}"),
                 ],
             },
@@ -563,7 +596,7 @@ mod tests {
         let cascade_at = DateTime::from_timestamp(grant.created_at.timestamp() + 1, 0).unwrap();
         let frozen_clock = coauth_data::clock::MockClock::new(cascade_at);
         let mut repo = state.repository().await.unwrap();
-        let first = cascade_revoke_session_grants(&mut repo, &frozen_clock, device_id)
+        let first = cascade_revoke_session_grants(&mut repo, &frozen_clock, device_id, None)
             .await
             .unwrap();
         assert_eq!(first.revoked_session_grants, 1);
@@ -575,7 +608,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(revoked.revoked_at, Some(cascade_at));
-        let empty = cascade_revoke_session_grants(&mut repo, &frozen_clock, device_id)
+        let empty = cascade_revoke_session_grants(&mut repo, &frozen_clock, device_id, None)
             .await
             .unwrap();
         assert_eq!(empty.revoked_session_grants, 0);
@@ -647,6 +680,26 @@ mod tests {
             serde_json::from_value(log.details["revoked_at"].clone()).unwrap();
         assert_eq!(audit_at, revoked_at);
 
-        repo.cancel().await.unwrap();
+        // Cross-account isolation: revoking a device belonging to `user`
+        // under another account's URL must return 404 Not Found without
+        // revoking `user`'s grants or emitting an audit log.
+        let other_user = repo
+            .user()
+            .add(&mut rng, &grant_clock, "other_device_owner".to_owned())
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+
+        let cross_response = state
+            .request(
+                Request::post(format!(
+                    "/_coauth/admin/accounts/{}/devices/{device_id}/revoke",
+                    other_user.id
+                ))
+                .bearer(&token)
+                .json(serde_json::json!({ "reason": "cross account attempt" })),
+            )
+            .await;
+        cross_response.assert_status(StatusCode::NOT_FOUND);
     }
 }

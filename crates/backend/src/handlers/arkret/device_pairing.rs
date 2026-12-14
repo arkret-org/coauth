@@ -967,16 +967,14 @@ async fn verify_recorded_pairing_commit(
     let http = depot.http_client()?;
     let resolver = depot.did_resolver_service()?;
     let document = if signer.method() == "webvh" {
-        let historical = crate::services::did_resolver::resolve_verified_webvh_service_document_at(
+        crate::services::did_resolver::resolve_verified_webvh_service_document_at(
             &http,
             resolver.resolver_egress_policy(),
             &signer,
             commit.signature.created_at,
         )
         .await
-        .map_err(|_| pairing_temporarily_unavailable())?;
-        did_binding::to_shared_document(&historical)
-            .map_err(|_| pairing_temporarily_unavailable())?
+        .map_err(|_| pairing_temporarily_unavailable())?
     } else {
         let mut repo = depot.read_repo().await?;
         let authority = did_binding::authority_document(

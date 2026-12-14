@@ -78,6 +78,14 @@ pub struct RemoveAccountDidBindingRequestBody {
     /// Optional approval proof for destructive or high-risk removals.
     approval_proof: Option<String>,
 
+    /// Timestamp covered by `approval_proof`.
+    #[serde(default)]
+    approval_approved_at: Option<chrono::DateTime<chrono::Utc>>,
+
+    /// One-time nonce covered by `approval_proof` to prevent replay.
+    #[serde(default)]
+    approval_nonce: Option<String>,
+
     /// Whether active sessions tied to the DID should be revoked as follow-up.
     revoke_related_sessions: Option<bool>,
 
@@ -481,12 +489,15 @@ pub async fn remove_account_did(
         crate::handlers::admin::v1::revocation_approval::verify_revocation_approval_proof(
             depot,
             &mut repo,
+            &*clock,
             admin_user,
             "account_did_binding.revoke",
             &did,
             Some(&user.id.to_string()),
             reason,
             body.approval_proof.as_deref(),
+            body.approval_approved_at,
+            body.approval_nonce.as_deref(),
         )
         .await?;
     let revoked_at = clock.now();
@@ -625,8 +636,9 @@ pub(crate) async fn primary_did_for_user(
     arkret_config: &ArkretConfig,
     did_resolver: &dyn DidResolverService,
 ) -> Result<Option<Did>, AppError> {
+    let station_id = crate::services::station_trust::owning_station_id_for(arkret_config);
     match did_resolver
-        .primary_did_for_user(repo, arkret_config, user)
+        .primary_did_for_user(repo, &station_id, user)
         .await
     {
         Ok(did) => Ok(Some(did)),

@@ -85,7 +85,7 @@ pub async fn issue_did_binding_challenge(
         .map_err(|error| {
             failed_precondition(format!("published DID resolution failed: {error}"))
         })?;
-    if resolution.document.id != body.did.as_str() {
+    if resolution.document.id.as_str() != body.did.as_str() {
         return Err(failed_precondition(
             "resolved DID document does not match the requested did",
         ));

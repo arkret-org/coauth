@@ -1199,7 +1199,7 @@ fn near_expiry_outer(
         jti: jti.into(),
         htm: "POST".into(),
         htu: "https://station.example/_arkret/gate/account/recovery-session-grants/issue".into(),
-        iat: now.timestamp() - 299,
+        iat: now.timestamp() - 29,
         ath: Some(dpop_access_token_hash(&handoff.account_handoff_grant)),
         nonce: None,
     };

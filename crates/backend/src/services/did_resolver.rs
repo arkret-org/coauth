@@ -11,7 +11,7 @@ use serde_json::Value;
 use thiserror::Error;
 use url::Url;
 
-use crate::handlers::arkret::DidDocument;
+use arkret_models_identity::DidDocument;
 use crate::outbound_http::RequestBuilderExt as _;
 use crate::services::session_grant::SessionGrantError;
 use crate::services::station_trust::{owning_station_did_for, owning_station_id_for};
@@ -125,11 +125,6 @@ pub enum DidResolveError {
     /// SSRF guard: DID document body exceeded the maximum allowed size.
     #[error("DID document exceeded maximum size ({limit} bytes)")]
     DocumentTooLarge { limit: usize },
-
-    #[error(
-        "did:web principal requires arkret.deployment_profile=personal_node and arkret.principal_method=did:web"
-    )]
-    DidWebPrincipalNotExplicit,
 }
 
 /// Hard upper bound on the size of a fetched DID document. The value is
@@ -245,10 +240,10 @@ fn verified_webvh_document_at(
             )
         })?;
     let document: DidDocument = serde_json::from_value(state)?;
-    if document.id != did.as_str() {
+    if document.id.as_str() != did.as_str() {
         return Err(DidResolveError::DocumentIdMismatch {
             expected: did.to_string(),
-            actual: document.id,
+            actual: document.id.to_string(),
         });
     }
     Ok(document)
@@ -262,13 +257,13 @@ pub trait DidResolverService: Send + Sync {
     /// path — including the free-function historical service-document
     /// verifier — so no path falls back to process-wide environment state.
     fn resolver_egress_policy(&self) -> &ResolverEgressPolicy;
-    /// Resolve the primary principal DID for a user.
+    /// Resolve the primary principal DID for a user on the target Station.
     ///
     /// This returns only a persisted, verified principal binding.
     async fn primary_did_for_user(
         &self,
         repo: &mut BoxRepository,
-        arkret_config: &ArkretConfig,
+        station_id: &arkret_identifiers::DidCoreId,
         user: &User,
     ) -> Result<Did, SessionGrantError>;
     fn delegated_resolver(&self, arkret_config: &ArkretConfig) -> Option<String>;
@@ -325,22 +320,16 @@ impl DidResolverService for DefaultDidResolverService {
     async fn primary_did_for_user(
         &self,
         repo: &mut BoxRepository,
-        arkret_config: &ArkretConfig,
+        station_id: &arkret_identifiers::DidCoreId,
         user: &User,
     ) -> Result<Did, SessionGrantError> {
-        for server in &arkret_config.stations {
-            let Some(audience) = crate::services::station_trust::effective_audience_shared(server)
-            else {
-                continue;
-            };
-            if let Some(binding) = repo
-                .principal_did()
-                .get_for_user_and_audience(user, audience.as_str())
-                .await
-                .map_err(|error| SessionGrantError::Other(error.into()))?
-            {
-                return Ok(binding.verified_did);
-            }
+        if let Some(binding) = repo
+            .principal_did()
+            .get_for_user_and_audience(user, station_id.as_str())
+            .await
+            .map_err(|error| SessionGrantError::Other(error.into()))?
+        {
+            return Ok(binding.verified_did);
         }
         Err(SessionGrantError::PrincipalUnknown)
     }
@@ -388,17 +377,7 @@ impl DidResolverService for DefaultDidResolverService {
                 .await
             }
             Some("key") => Ok(local_resolution(
-                DidDocument {
-                    id: did.to_owned(),
-                    also_known_as: None,
-                    verification_method: Vec::new(),
-                    authentication: Vec::new(),
-                    assertion_method: Vec::new(),
-                    service: Vec::new(),
-                    // External `did:key` — coauth does not own its metadata.
-                    metadata: None,
-                    additional_properties: std::collections::BTreeMap::new(),
-                },
+                serde_json::from_value(serde_json::json!({ "id": did }))?,
                 DidResolutionSource::DidKey,
                 false,
             )),
@@ -449,8 +428,22 @@ impl DidResolverService for DefaultDidResolverService {
 
 #[must_use]
 pub fn default_did_resolver_service(arkret_config: &ArkretConfig) -> DidResolverServiceHandle {
+    default_did_resolver_service_with_development_mode(
+        arkret_config,
+        crate::error::development_mode_from_env(),
+    )
+}
+
+#[must_use]
+pub fn default_did_resolver_service_with_development_mode(
+    arkret_config: &ArkretConfig,
+    development_mode: bool,
+) -> DidResolverServiceHandle {
     Arc::new(DefaultDidResolverService {
-        egress: ResolverEgressPolicy::from_config(arkret_config),
+        egress: ResolverEgressPolicy::from_config_with_development_mode(
+            arkret_config,
+            development_mode,
+        ),
     })
 }
 
@@ -529,10 +522,10 @@ async fn parse_resolution_http_response(
     let key_log_head = parse_key_log_head(&body)?;
     let (document, method_evidence, closed_method_evidence) =
         parse_resolution_response(did, url, source, body)?;
-    if document.id != did {
+    if document.id.as_str() != did {
         return Err(DidResolveError::DocumentIdMismatch {
             expected: did.to_owned(),
-            actual: document.id,
+            actual: document.id.to_string(),
         });
     }
 
@@ -809,17 +802,26 @@ fn contains_key(value: &Value, key: &str) -> bool {
 #[derive(Clone, Debug)]
 pub struct ResolverEgressPolicy {
     guard: arkret_egress_reqwest::EgressGuard,
+    require_pq_hybrid_tls: bool,
 }
 
 impl ResolverEgressPolicy {
     /// Build the resolver posture from the startup configuration snapshot.
     #[must_use]
     pub fn from_config(config: &ArkretConfig) -> Self {
+        Self::from_config_with_development_mode(config, crate::error::development_mode_from_env())
+    }
+
+    /// Build the resolver posture with an explicit server `development_mode`.
+    #[must_use]
+    pub fn from_config_with_development_mode(config: &ArkretConfig, development_mode: bool) -> Self {
         Self {
             guard: crate::outbound_http::egress_guard(
                 crate::outbound_http::insecure_loopback_http_enabled(),
                 &config.trusted_outbound_hosts(),
             ),
+            require_pq_hybrid_tls: config.deployment_profile.requires_pq_hybrid_tls()
+                && !development_mode,
         }
     }
 
@@ -846,9 +848,12 @@ impl ResolverEgressPolicy {
             .lock_url_async(url, "DID resolver")
             .await
             .map_err(|error| DidResolveError::ForbiddenResolverUrl(error.to_string()))?;
-        Ok(crate::outbound_http::reqwest_client_for_locked_egress(
-            &locked,
-        ))
+        Ok(
+            crate::outbound_http::reqwest_client_for_locked_egress_with_pq(
+                &locked,
+                self.require_pq_hybrid_tls,
+            ),
+        )
     }
 }
 
@@ -938,6 +943,7 @@ mod tests {
         let host = "coland-server1.localhost".to_owned();
         let policy = ResolverEgressPolicy {
             guard: crate::outbound_http::egress_guard(true, &[host]),
+            require_pq_hybrid_tls: false,
         };
         let url =
             Url::parse("https://coland-server1.localhost/_arkret/root/identity/resolve").unwrap();
@@ -1089,7 +1095,7 @@ mod tests {
             parse_resolution_response(did, &url, DidResolutionSource::DelegatedResolver, body)
                 .expect("SDK response should parse");
 
-        assert_eq!(document.id, did);
+        assert_eq!(document.id.as_str(), did);
         assert!(closed_evidence.is_none());
         assert_eq!(
             evidence["resolver_state"],
@@ -1241,9 +1247,15 @@ mod tests {
         let old =
             verified_webvh_document_at(&did, &verified, old_time + chrono::Duration::minutes(30))
                 .unwrap();
-        assert_eq!(old.assertion_method, vec![format!("{did}#old")]);
+        assert!(crate::handlers::arkret::has_assertion_method(
+            &old,
+            &format!("{did}#old"),
+        ));
         let current = verified_webvh_document_at(&did, &verified, rotated_time).unwrap();
-        assert_eq!(current.assertion_method, vec![format!("{did}#new")]);
+        assert!(crate::handlers::arkret::has_assertion_method(
+            &current,
+            &format!("{did}#new"),
+        ));
         assert!(
             verified_webvh_document_at(
                 &did,
@@ -1284,17 +1296,17 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(document.id, did.as_str());
+        assert_eq!(document.id.as_str(), did.as_str());
         assert!(
-            document
-                .verification_method
-                .iter()
-                .any(|method| { method.id == format!("{}#account-authority", did.as_str()) })
+            crate::handlers::arkret::find_verification_method(
+                &document,
+                &format!("{}#account-authority", did.as_str()),
+            )
+            .is_some()
         );
-        assert!(
-            document
-                .assertion_method
-                .contains(&format!("{}#account-authority", did.as_str()))
-        );
+        assert!(crate::handlers::arkret::has_assertion_method(
+            &document,
+            &format!("{}#account-authority", did.as_str()),
+        ));
     }
 }

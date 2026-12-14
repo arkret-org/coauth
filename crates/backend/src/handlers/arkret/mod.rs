@@ -64,8 +64,6 @@ pub const CLAIM_DEVICE_ID: &str = "org.arkret.device_id";
 
 pub const CLAIM_SESSION_ID: &str = "org.arkret.session_id";
 
-pub const STATION_SESSION_BIND_SCOPE: &str = "urn:arkret:station:session.bind";
-
 /// Missing or blank selector headers share the route's non-enumerating outcome.
 fn required_header(req: &Request, name: &str) -> Result<String, ArkretRouteError> {
     req.headers()
@@ -263,8 +261,8 @@ impl From<crate::AppError> for ArkretRouteError {
 pub(crate) enum SessionGrantAuthz {
     /// The caller presented an admin scope. Allowed for read and write.
     Admin,
-    /// The caller presented the `server_name` `session.bind` scope.
-    /// Allowed for read-only paths (list / introspect).
+    /// The caller authenticated over the per-edge internal Station channel.
+    /// Allowed for read-only introspection on its own single pinned audience.
     Station,
 }
 
@@ -335,9 +333,9 @@ impl SessionGrantCaller {
 }
 
 /// Resolve the bearer token on the request and require either an admin
-/// scope or the `server_name` session-bind scope. Used by the
-/// session-grant admin surface to gate access without going through the
-/// heavier admin call-context extractor.
+/// scope or (when `allow_internal_channel` is true) a per-edge internal
+/// Station channel credential. Used by the session-grant admin surface to gate
+/// access without going through the heavier admin call-context extractor.
 ///
 /// In addition to the scope check, this validates the credential's liveness:
 /// expired or revoked access tokens / sessions are rejected with `401`
@@ -446,22 +444,9 @@ pub(crate) async fn require_session_grant_caller(
 
     if crate::handlers::admin::has_admin_scope(&scope) {
         Ok(SessionGrantCaller::admin())
-    } else if scope.contains(STATION_SESSION_BIND_SCOPE) {
-        // A `session.bind`-scoped caller is a Station. The scope does
-        // not pin which configured server, so the caller may read any of the
-        // configured station audiences (and only those). The list /
-        // introspect handlers further require the caller to pin one of these
-        // audiences before any subject/device enumeration is allowed.
-        let allowed_audiences = arkret_config
-            .stations
-            .iter()
-            .filter_map(|server| effective_audience(server, station_trust::shared()))
-            .map(|audience| audience.to_string())
-            .collect();
-        Ok(SessionGrantCaller::station(allowed_audiences))
     } else {
         Err(ArkretRouteError::Forbidden(
-            "missing admin or station scope".to_owned(),
+            "missing admin scope".to_owned(),
         ))
     }
 }
@@ -1124,8 +1109,8 @@ pub async fn debug_issue_dpop_grant(
     let principal_id = binding.principal_id;
     let scopes = body.scopes.clone().unwrap_or_else(|| {
         vec![
+            "ak.self.account.read.viewer.v1".to_owned(),
             format!("urn:arkret:client:device:{}", body.device_id),
-            STATION_SESSION_BIND_SCOPE.to_owned(),
         ]
     });
 

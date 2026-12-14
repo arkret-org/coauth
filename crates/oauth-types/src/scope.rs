@@ -67,10 +67,6 @@ pub const ARKRET_CLIENT: ScopeToken = ScopeToken::from_static("urn:arkret:client
 /// `urn:arkret:station:*` — Station capability family.
 pub const ARKRET_STATION: ScopeToken = ScopeToken::from_static("urn:arkret:station:*");
 
-/// `urn:arkret:station:session.bind` — session-grant binding scope.
-pub const ARKRET_STATION_SESSION_BIND: ScopeToken =
-    ScopeToken::from_static("urn:arkret:station:session.bind");
-
 /// `urn:arkret:admin:*` — Arkret admin capability family.
 pub const ARKRET_ADMIN: ScopeToken = ScopeToken::from_static("urn:arkret:admin:*");
 

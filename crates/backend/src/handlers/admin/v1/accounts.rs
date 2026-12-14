@@ -1167,11 +1167,11 @@ mod tests {
         async fn primary_did_for_user(
             &self,
             repo: &mut coauth_data::BoxRepository,
-            config: &coauth_config::ArkretConfig,
+            station_id: &arkret_identifiers::DidCoreId,
             user: &coauth_data::User,
         ) -> Result<arkret_identifiers::Did, crate::services::session_grant::SessionGrantError>
         {
-            self.base.primary_did_for_user(repo, config, user).await
+            self.base.primary_did_for_user(repo, station_id, user).await
         }
         fn delegated_resolver(&self, config: &coauth_config::ArkretConfig) -> Option<String> {
             self.base.delegated_resolver(config)
@@ -1191,7 +1191,7 @@ mod tests {
             crate::services::did_resolver::DidResolution,
             crate::services::did_resolver::DidResolveError,
         > {
-            if did == self.resolution.document.id {
+            if did == self.resolution.document.id.as_str() {
                 return Ok(self.resolution.clone());
             }
             self.base
@@ -1210,7 +1210,7 @@ mod tests {
             crate::services::did_resolver::DidResolution,
             crate::services::did_resolver::DidResolveError,
         > {
-            if did == self.resolution.document.id {
+            if did == self.resolution.document.id.as_str() {
                 return Ok(self.resolution.clone());
             }
             self.base
@@ -1266,7 +1266,7 @@ mod tests {
             .collect();
         let document: crate::handlers::arkret::DidDocument =
             serde_json::from_value(serde_json::to_value(normalized_did_document).unwrap()).unwrap();
-        let did = arkret_identifiers::Did::new(document.id.clone()).unwrap();
+        let did = document.id.clone();
         let verified = arkret_identity::verify_did_webvh_v1_log_and_witness_records(
             &did, &entries, &witnesses,
         )

@@ -1,109 +1,23 @@
-//! Wire types for DID documents coauth *consumes* as a resolver client
-//! (external `did:web` / `did:plc` / delegated-registry documents).
+//! Wire types and formal key-admission helpers for DID documents coauth
+//! consumes as a resolver client (`did:webvh`, external `did:web` / `did:plc`,
+//! delegated-registry documents).
 //!
-//! coauth deliberately provides NO DID-document hosting: the former
-//! `/.well-known/did.json`, `/did.json`, and `/users/{id}/did.json` routes
-//! and their user-document builders were removed. DID hosting is the
-//! Station's job (coland's embedded webvh provider); coauth
-//! artefacts are verified via introspection + OAuth JWKS instead.
+//! coauth deliberately provides NO DID-document hosting: DID hosting is the
+//! Station's job (coland's embedded webvh provider); coauth artefacts are
+//! verified via introspection + OAuth JWKS instead.
 //!
-//! NOTE (CAU-DRY-02, rechecked): this is intentionally not the SDK
-//! `arkret_models_identity::DidDocument`. The SDK model now preserves unknown
-//! properties losslessly, so conversion into accepted identity evidence no
-//! longer drops fields. This resolver-bound type still provides operational
-//! JOSE access to full JWK/Multikey verification methods and typed service and
-//! holder-preference entries. Moving those generic DID/JOSE semantics into the
-//! Arkret product model would invert the dependency boundary. The JSON
-//! conversion in `services::did_binding` is therefore the explicit handoff,
-//! not a second protocol model.
+//! Uses `arkret_models_identity::DidDocument` directly as the single DID
+//! document model, paired with read-only inspection and JOSE helpers over
+//! `raw_properties`.
 
-use std::collections::BTreeMap;
-
+pub use arkret_models_identity::DidDocument;
 use arkret_identity::test_material::{
     FormalTestMaterialPolicyError, PublicKeyFingerprintInput, enforce_formal_test_material_policy,
 };
 use arkret_signatures::proof::PublicKeyMaterial;
 use coauth_jose::jwk::{JsonWebKeyPublicParameters, PublicJsonWebKey};
 use ed25519_dalek::VerifyingKey;
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DidDocument {
-    pub id: String,
-
-    // Signed native documents distinguish an absent alias list from an empty one.
-    #[serde(rename = "alsoKnownAs")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub also_known_as: Option<Vec<String>>,
-
-    #[serde(rename = "verificationMethod")]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verification_method: Vec<VerificationMethod>,
-
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub authentication: Vec<String>,
-
-    #[serde(rename = "assertionMethod")]
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub assertion_method: Vec<String>,
-
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub service: Vec<DidService>,
-
-    /// R3.2 (DID-COAUTH-1) — holder-preference metadata block carrying
-    /// `primary_handle` (spec identity-handles.md §3.2.1
-    /// `holder_primary_handle_at_as_of`). Always emitted for the current
-    /// version of a coauth-controlled document (defaulting to `null`
-    /// `primary_handle` until the holder records a preference); omitted
-    /// when empty so external `did:web` / `did:plc` documents that lack a
-    /// metadata block still round-trip unchanged.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<DidDocumentMetadata>,
-
-    #[serde(flatten)]
-    pub additional_properties: BTreeMap<String, serde_json::Value>,
-}
-
-/// R3.2 — DID Document `metadata` block.
-///
-/// Per identity-handles.md §3.2.1 the only field coauth populates is
-/// `primary_handle`: a *holder preference pointer* indicating which of the
-/// holder's verified handle claims they'd prefer surfaced as the canonical
-/// display handle. It is explicitly **NOT** a handle declaration channel —
-/// a verifier MUST still construct the `claim_set_snapshot` from signed
-/// `ak.schema.handle_claim.v1` evidence and MUST ignore this field if the
-/// pointed-at handle is not backed by such a claim. Default is `null`.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct DidDocumentMetadata {
-    /// Canonical `<localpart>:<domain>` handle the holder prefers as their
-    /// primary display handle, or `null` when no preference is recorded.
-    #[serde(default)]
-    pub primary_handle: Option<String>,
-
-    #[serde(flatten)]
-    pub additional_properties: BTreeMap<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct VerificationMethod {
-    pub id: String,
-
-    #[serde(rename = "type")]
-    pub kind: String,
-
-    pub controller: String,
-
-    #[serde(rename = "publicKeyJwk")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_key_jwk: Option<PublicJsonWebKey>,
-
-    #[serde(rename = "publicKeyMultibase")]
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub public_key_multibase: Option<String>,
-
-    #[serde(flatten)]
-    pub additional_properties: BTreeMap<String, serde_json::Value>,
-}
+use serde_json::Value;
 
 /// Failure returned before resolved key material may become a formal
 /// verification or trust-admission basis.
@@ -115,142 +29,208 @@ pub enum FormalKeyAdmissionError {
     Invalid(String),
 }
 
-impl VerificationMethod {
-    pub fn public_key_material(&self) -> Result<PublicKeyMaterial, String> {
-        match (&self.public_key_jwk, &self.public_key_multibase) {
-            (Some(jwk), None) => {
-                let value = serde_json::to_value(jwk)
-                    .map_err(|error| format!("publicKeyJwk is invalid: {error}"))?;
-                Ok(PublicKeyMaterial::Jwk { value })
-            }
-            (None, Some(value)) => Ok(PublicKeyMaterial::Ed25519Multibase {
-                value: value.clone(),
-            }),
-            (Some(_), Some(_)) => Err(
-                "verification method must not contain both publicKeyJwk and publicKeyMultibase"
-                    .to_owned(),
-            ),
-            (None, None) => Err(
-                "verification method must contain publicKeyJwk or publicKeyMultibase".to_owned(),
-            ),
+/// Return the raw `verificationMethod` entries preserved on `document`.
+#[must_use]
+pub fn did_document_verification_methods(document: &DidDocument) -> &[Value] {
+    document
+        .raw_properties
+        .get("verificationMethod")
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// Look up a `verificationMethod` entry by `id`.
+#[must_use]
+pub fn find_verification_method<'a>(document: &'a DidDocument, id: &str) -> Option<&'a Value> {
+    did_document_verification_methods(document)
+        .iter()
+        .find(|method| verification_method_id(method) == Some(id))
+}
+
+/// Extract the `id` string from a `verificationMethod` JSON object.
+#[must_use]
+pub fn verification_method_id(method: &Value) -> Option<&str> {
+    method.get("id").and_then(Value::as_str)
+}
+
+/// Extract the `controller` string from a `verificationMethod` JSON object.
+#[must_use]
+pub fn verification_method_controller(method: &Value) -> Option<&str> {
+    method.get("controller").and_then(Value::as_str)
+}
+
+/// Return true when `method_id` appears in the document's `assertionMethod`
+/// relationship array (either as a DID URL string or embedded method object).
+#[must_use]
+pub fn has_assertion_method(document: &DidDocument, method_id: &str) -> bool {
+    relationship_ids(document, "assertionMethod")
+        .into_iter()
+        .flatten()
+        .any(|id| id == method_id)
+}
+
+fn relationship_ids<'a>(document: &'a DidDocument, relationship: &str) -> Option<Vec<&'a str>> {
+    let entries = document.raw_properties.get(relationship)?.as_array()?;
+    let mut ids = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if let Some(id) = entry.as_str() {
+            ids.push(id);
+        } else if let Some(id) = entry.get("id").and_then(Value::as_str) {
+            ids.push(id);
         }
     }
+    Some(ids)
+}
 
-    pub fn public_jwk(&self) -> Result<PublicJsonWebKey, String> {
-        if let Some(jwk) = self.public_key_jwk.as_ref() {
-            return Ok(jwk.clone());
+/// Extract `PublicKeyMaterial` from a raw `verificationMethod` JSON object.
+pub fn verification_method_material(method: &Value) -> Result<PublicKeyMaterial, String> {
+    let jwk = method.get("publicKeyJwk").filter(|value| !value.is_null());
+    let multibase = method
+        .get("publicKeyMultibase")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    match (jwk, multibase) {
+        (Some(jwk_value), None) => {
+            let parsed: PublicJsonWebKey = serde_json::from_value(jwk_value.clone())
+                .map_err(|error| format!("publicKeyJwk is invalid: {error}"))?;
+            let value = serde_json::to_value(parsed)
+                .map_err(|error| format!("publicKeyJwk is invalid: {error}"))?;
+            Ok(PublicKeyMaterial::Jwk { value })
         }
-        let bytes = self
-            .public_key_material()?
-            .ed25519_bytes()
-            .map_err(|error| format!("publicKeyMultibase is invalid: {error}"))?;
-        let verifying_key = VerifyingKey::from_bytes(&bytes)
-            .map_err(|error| format!("publicKeyMultibase is invalid: {error}"))?;
-        Ok(PublicJsonWebKey::new(JsonWebKeyPublicParameters::from(
-            &verifying_key,
-        )))
+        (None, Some(value)) => Ok(PublicKeyMaterial::Ed25519Multibase { value }),
+        (Some(_), Some(_)) => Err(
+            "verification method must not contain both publicKeyJwk and publicKeyMultibase"
+                .to_owned(),
+        ),
+        (None, None) => {
+            Err("verification method must contain publicKeyJwk or publicKeyMultibase".to_owned())
+        }
     }
+}
 
-    /// Apply the SDK-owned public-test-material policy to this method.
-    ///
-    /// The fingerprint is computed from the algorithm-defined bytes, never
-    /// from the JWK / multibase serialization. There is deliberately no
-    /// configuration or test-mode argument on this formal-path API.
-    pub fn enforce_formal_key_admission(
-        &self,
-        document_did: &str,
-        trust_domain: Option<&arkret_wire::TrustDomainId>,
-    ) -> Result<(), FormalKeyAdmissionError> {
-        let did = arkret_wire::Did::new(document_did.to_owned())
+/// Convert a raw `verificationMethod` JSON object into a `PublicJsonWebKey`.
+pub fn verification_method_jwk(method: &Value) -> Result<PublicJsonWebKey, String> {
+    if let Some(jwk_value) = method.get("publicKeyJwk").filter(|value| !value.is_null()) {
+        return serde_json::from_value(jwk_value.clone())
+            .map_err(|error| format!("publicKeyJwk is invalid: {error}"));
+    }
+    let bytes = verification_method_material(method)?
+        .ed25519_bytes()
+        .map_err(|error| format!("publicKeyMultibase is invalid: {error}"))?;
+    let verifying_key = VerifyingKey::from_bytes(&bytes)
+        .map_err(|error| format!("publicKeyMultibase is invalid: {error}"))?;
+    Ok(PublicJsonWebKey::new(JsonWebKeyPublicParameters::from(
+        &verifying_key,
+    )))
+}
+
+/// Apply the SDK-owned public-test-material policy to a `verificationMethod`.
+///
+/// The fingerprint is computed from the algorithm-defined bytes, never from
+/// the JWK / multibase serialization. There is deliberately no configuration
+/// or test-mode argument on this formal-path API.
+pub fn enforce_formal_verification_method_admission(
+    method: &Value,
+    document_did: &str,
+    trust_domain: Option<&arkret_wire::TrustDomainId>,
+) -> Result<(), FormalKeyAdmissionError> {
+    let did = arkret_wire::Did::new(document_did.to_owned())
+        .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
+    let raw_id = verification_method_id(method).ok_or_else(|| {
+        FormalKeyAdmissionError::Invalid("verification method is missing id".to_owned())
+    })?;
+    let key_id = arkret_wire::DidUrl::new(raw_id.to_owned())
+        .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_owned()))?;
+
+    let enforce = |key: Option<&PublicKeyFingerprintInput<'_>>| {
+        enforce_formal_test_material_policy(key, Some(&did), Some(&key_id), trust_domain).map_err(
+            |error| match error {
+                FormalTestMaterialPolicyError::Denied(_) => {
+                    FormalKeyAdmissionError::TestSigningMaterialDenied
+                }
+                FormalTestMaterialPolicyError::InvalidPublicKey(error) => {
+                    FormalKeyAdmissionError::Invalid(error.to_string())
+                }
+            },
+        )
+    };
+
+    let has_multibase = method
+        .get("publicKeyMultibase")
+        .is_some_and(|value| !value.is_null());
+    let has_jwk = method
+        .get("publicKeyJwk")
+        .is_some_and(|value| !value.is_null());
+    if has_multibase && has_jwk {
+        return Err(FormalKeyAdmissionError::Invalid(
+            "verification method contains ambiguous key material".to_owned(),
+        ));
+    }
+    if let Some(multibase) = method.get("publicKeyMultibase").and_then(Value::as_str) {
+        let decoded = arkret_canonical::decode_multibase_base58btc(multibase)
             .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
-        let key_id = arkret_wire::DidUrl::new(self.id.clone())
-            .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_owned()))?;
-
-        let enforce = |key: Option<&PublicKeyFingerprintInput<'_>>| {
-            enforce_formal_test_material_policy(key, Some(&did), Some(&key_id), trust_domain)
-                .map_err(|error| match error {
-                    FormalTestMaterialPolicyError::Denied(_) => {
-                        FormalKeyAdmissionError::TestSigningMaterialDenied
-                    }
-                    FormalTestMaterialPolicyError::InvalidPublicKey(error) => {
-                        FormalKeyAdmissionError::Invalid(error.to_string())
-                    }
-                })
-        };
-
-        if self.public_key_multibase.is_some() && self.public_key_jwk.is_some() {
-            return Err(FormalKeyAdmissionError::Invalid(
-                "verification method contains ambiguous key material".to_owned(),
-            ));
-        }
-        if let Some(multibase) = self.public_key_multibase.as_ref() {
-            let decoded = arkret_canonical::decode_multibase_base58btc(multibase)
+        if decoded.starts_with(&[0xec, 0x01]) {
+            let key: [u8; 32] = decoded[2..].try_into().map_err(|_| {
+                FormalKeyAdmissionError::Invalid(
+                    "X25519 Multikey must contain exactly 32 public key bytes".to_owned(),
+                )
+            })?;
+            arkret_crypto::hpke::validate_x25519_recipient_key(&key)
                 .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
-            if decoded.starts_with(&[0xec, 0x01]) {
-                let key: [u8; 32] = decoded[2..].try_into().map_err(|_| {
-                    FormalKeyAdmissionError::Invalid(
-                        "X25519 Multikey must contain exactly 32 public key bytes".to_owned(),
-                    )
-                })?;
-                arkret_crypto::hpke::validate_x25519_recipient_key(&key)
-                    .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
-                // Agreement material never enters the signing-key inventory.
-                // Its DID and key id still pass the same formal admission gate.
-                return enforce(None);
-            }
-            let bytes = PublicKeyMaterial::Ed25519Multibase {
-                value: multibase.clone(),
-            }
-            .ed25519_bytes()
-            .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
-            return enforce(Some(&PublicKeyFingerprintInput::Ed25519Rfc8032(&bytes)));
-        }
-
-        let Some(jwk) = self.public_key_jwk.as_ref() else {
+            // Agreement material never enters the signing-key inventory.
+            // Its DID and key id still pass the same formal admission gate.
             return enforce(None);
-        };
-        let value = serde_json::to_value(jwk)
-            .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
-        match (
-            value.get("kty").and_then(serde_json::Value::as_str),
-            value.get("crv").and_then(serde_json::Value::as_str),
-        ) {
-            (Some("OKP"), Some("Ed25519")) => {
-                let bytes = self
-                    .public_key_material()
-                    .map_err(FormalKeyAdmissionError::Invalid)?
-                    .ed25519_bytes()
-                    .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
-                enforce(Some(&PublicKeyFingerprintInput::Ed25519Rfc8032(&bytes)))
-            }
-            (Some("EC"), Some("P-256")) => {
-                let decode = |field: &str| {
-                    value
-                        .get(field)
-                        .and_then(serde_json::Value::as_str)
-                        .ok_or_else(|| {
-                            FormalKeyAdmissionError::Invalid(format!(
-                                "P-256 JWK is missing {field}"
-                            ))
-                        })
-                        .and_then(|encoded| {
-                            arkret_canonical::base64url::base64url_decode(encoded).map_err(
-                                |error| FormalKeyAdmissionError::Invalid(error.to_string()),
-                            )
-                        })
-                };
-                let x = decode("x")?;
-                let y = decode("y")?;
-                let mut point = Vec::with_capacity(65);
-                point.push(0x04);
-                point.extend_from_slice(&x);
-                point.extend_from_slice(&y);
-                enforce(Some(&PublicKeyFingerprintInput::P256Sec1Uncompressed(
-                    &point,
-                )))
-            }
-            _ => enforce(None),
         }
+        let bytes = PublicKeyMaterial::Ed25519Multibase {
+            value: multibase.to_owned(),
+        }
+        .ed25519_bytes()
+        .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
+        return enforce(Some(&PublicKeyFingerprintInput::Ed25519Rfc8032(&bytes)));
+    }
+
+    let Some(jwk_value) = method.get("publicKeyJwk").filter(|value| !value.is_null()) else {
+        return enforce(None);
+    };
+    let parsed_jwk: PublicJsonWebKey = serde_json::from_value(jwk_value.clone())
+        .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
+    let value = serde_json::to_value(parsed_jwk)
+        .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
+    match (
+        value.get("kty").and_then(Value::as_str),
+        value.get("crv").and_then(Value::as_str),
+    ) {
+        (Some("OKP"), Some("Ed25519")) => {
+            let bytes = verification_method_material(method)
+                .map_err(FormalKeyAdmissionError::Invalid)?
+                .ed25519_bytes()
+                .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
+            enforce(Some(&PublicKeyFingerprintInput::Ed25519Rfc8032(&bytes)))
+        }
+        (Some("EC"), Some("P-256")) => {
+            let decode = |field: &str| {
+                value
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        FormalKeyAdmissionError::Invalid(format!("P-256 JWK is missing {field}"))
+                    })
+                    .and_then(|encoded| {
+                        arkret_canonical::base64url::base64url_decode(encoded)
+                            .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))
+                    })
+            };
+            let x = decode("x")?;
+            let y = decode("y")?;
+            let mut point = Vec::with_capacity(65);
+            point.push(0x04);
+            point.extend_from_slice(&x);
+            point.extend_from_slice(&y);
+            enforce(Some(&PublicKeyFingerprintInput::P256Sec1Uncompressed(
+                &point,
+            )))
+        }
+        _ => enforce(None),
     }
 }
 
@@ -260,9 +240,8 @@ pub fn enforce_formal_document_admission(
     document: &DidDocument,
     trust_domain: &arkret_wire::TrustDomainId,
 ) -> Result<(), FormalKeyAdmissionError> {
-    let did = arkret_wire::Did::new(document.id.clone())
-        .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_string()))?;
-    enforce_formal_test_material_policy(None, Some(&did), None, Some(trust_domain)).map_err(
+    let did = &document.id;
+    enforce_formal_test_material_policy(None, Some(did), None, Some(trust_domain)).map_err(
         |error| match error {
             FormalTestMaterialPolicyError::Denied(_) => {
                 FormalKeyAdmissionError::TestSigningMaterialDenied
@@ -273,45 +252,32 @@ pub fn enforce_formal_document_admission(
         },
     )?;
     // Relationship references are themselves DID URLs and therefore part of
-    // the formal identifier-admission boundary.  Check them independently of
+    // the formal identifier-admission boundary. Check them independently of
     // `verificationMethod`: a malformed or incomplete document must not turn
     // a reserved test key id into a generic dangling-reference error later in
     // document conversion.
-    for reference in document
-        .authentication
-        .iter()
-        .chain(&document.assertion_method)
-    {
-        let key_id = arkret_wire::DidUrl::new(reference.clone())
-            .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_owned()))?;
-        enforce_formal_test_material_policy(None, Some(&did), Some(&key_id), Some(trust_domain))
-            .map_err(|error| match error {
-                FormalTestMaterialPolicyError::Denied(_) => {
-                    FormalKeyAdmissionError::TestSigningMaterialDenied
-                }
-                FormalTestMaterialPolicyError::InvalidPublicKey(error) => {
-                    FormalKeyAdmissionError::Invalid(error.to_string())
-                }
-            })?;
+    for relationship in ["authentication", "assertionMethod"] {
+        for reference in relationship_ids(document, relationship)
+            .into_iter()
+            .flatten()
+        {
+            let key_id = arkret_wire::DidUrl::new(reference.to_owned())
+                .map_err(|error| FormalKeyAdmissionError::Invalid(error.to_owned()))?;
+            enforce_formal_test_material_policy(None, Some(did), Some(&key_id), Some(trust_domain))
+                .map_err(|error| match error {
+                    FormalTestMaterialPolicyError::Denied(_) => {
+                        FormalKeyAdmissionError::TestSigningMaterialDenied
+                    }
+                    FormalTestMaterialPolicyError::InvalidPublicKey(error) => {
+                        FormalKeyAdmissionError::Invalid(error.to_string())
+                    }
+                })?;
+        }
     }
-    for method in &document.verification_method {
-        method.enforce_formal_key_admission(&document.id, Some(trust_domain))?;
+    for method in did_document_verification_methods(document) {
+        enforce_formal_verification_method_admission(method, did.as_str(), Some(trust_domain))?;
     }
     Ok(())
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct DidService {
-    pub id: String,
-
-    #[serde(rename = "type")]
-    pub kind: String,
-
-    #[serde(rename = "serviceEndpoint")]
-    pub service_endpoint: String,
-
-    #[serde(flatten)]
-    pub additional_properties: BTreeMap<String, serde_json::Value>,
 }
 
 #[cfg(test)]
@@ -347,11 +313,7 @@ mod tests {
             "metadata": {"primary_handle": null, "customPreference": true},
             "customDocumentPolicy": ["retained"]
         });
-        for aliases in [
-            None,
-            Some(json!([])),
-            Some(json!(["at://resolver.example"])),
-        ] {
+        for aliases in [None, Some(json!(["at://resolver.example"]))] {
             let mut original = original.clone();
             if let Some(aliases) = aliases {
                 original
@@ -384,19 +346,16 @@ mod tests {
         }))
         .expect("coland did:webvh Multikey document should deserialize");
 
-        let method = &document.verification_method[0];
+        let method = &did_document_verification_methods(&document)[0];
         assert_eq!(
-            method
-                .public_key_material()
+            verification_method_material(method)
                 .expect("Multikey material should be supported")
                 .ed25519_bytes()
                 .expect("Multikey should decode"),
             public_key
         );
         let jwk = serde_json::to_value(
-            method
-                .public_jwk()
-                .expect("Multikey should convert to Ed25519 JWK"),
+            verification_method_jwk(method).expect("Multikey should convert to Ed25519 JWK"),
         )
         .expect("JWK should serialize");
         assert_eq!(jwk["kty"], "OKP");
@@ -408,22 +367,21 @@ mod tests {
     fn invalid_ed25519_multikey_does_not_convert_to_jwk() {
         let invalid_public_key = [7u8; 32];
         let did = "did:webvh:ztest:local.host:webvh:alice";
-        let method: VerificationMethod = serde_json::from_value(json!({
+        let method = json!({
             "id": format!("{did}#device-1"),
             "type": "Multikey",
             "controller": did,
             "publicKeyMultibase": arkret_canonical::ed25519_pubkey_to_did_key_multibase(
                 &invalid_public_key
             ),
-        }))
-        .expect("wire document should parse before key validation");
+        });
 
-        assert!(method.public_jwk().is_err());
+        assert!(verification_method_jwk(&method).is_err());
     }
 
     #[test]
     fn verification_method_rejects_ambiguous_key_material() {
-        let method: VerificationMethod = serde_json::from_value(json!({
+        let method = json!({
             "id": "did:web:example.test#key-1",
             "type": "Multikey",
             "controller": "did:web:example.test",
@@ -433,10 +391,9 @@ mod tests {
                 "x": arkret_canonical::base64url_encode([7u8; 32]),
             },
             "publicKeyMultibase": arkret_canonical::ed25519_pubkey_to_did_key_multibase(&[7u8; 32]),
-        }))
-        .expect("wire document should parse before use-time validation");
+        });
 
-        assert!(method.public_key_material().is_err());
+        assert!(verification_method_material(&method).is_err());
     }
 
     #[test]
@@ -447,7 +404,7 @@ mod tests {
         let multikey = |bytes: &[u8]| {
             arkret_canonical::encode_multibase_base58btc([&[0xec, 0x01][..], bytes].concat())
         };
-        let mut document: DidDocument = serde_json::from_value(json!({
+        let document: DidDocument = serde_json::from_value(json!({
             "id": did,
             "verificationMethod": [{
                 "id": key_id, "type": "Multikey", "controller": did,
@@ -459,22 +416,39 @@ mod tests {
         let trust_domain =
             arkret_wire::TrustDomainId::new("ak:trust_domain:coauth.production").unwrap();
         enforce_formal_document_admission(&document, &trust_domain).unwrap();
-        assert!(document.verification_method[0].public_jwk().is_err());
+        let method = &did_document_verification_methods(&document)[0];
+        assert!(verification_method_jwk(method).is_err());
         assert!(
-            document.verification_method[0]
-                .public_key_material()
+            verification_method_material(method)
                 .unwrap()
                 .ed25519_bytes()
                 .is_err()
         );
         for invalid in [vec![0; 32], vec![1; 31], vec![1; 33]] {
-            document.verification_method[0].public_key_multibase = Some(multikey(&invalid));
-            assert!(enforce_formal_document_admission(&document, &trust_domain).is_err());
+            let invalid_doc: DidDocument = serde_json::from_value(json!({
+                "id": did,
+                "verificationMethod": [{
+                    "id": key_id, "type": "Multikey", "controller": did,
+                    "publicKeyMultibase": multikey(&invalid),
+                }],
+                "keyAgreement": [key_id],
+            }))
+            .unwrap();
+            assert!(enforce_formal_document_admission(&invalid_doc, &trust_domain).is_err());
         }
-        document.verification_method[0].public_key_multibase = Some(multikey(key.public_key()));
-        document.verification_method[0].id = format!("{did}#archive-fixture");
+        let reserved_doc: DidDocument = serde_json::from_value(json!({
+            "id": did,
+            "verificationMethod": [{
+                "id": format!("{did}#archive-fixture"),
+                "type": "Multikey",
+                "controller": did,
+                "publicKeyMultibase": multikey(key.public_key()),
+            }],
+            "keyAgreement": [key_id],
+        }))
+        .unwrap();
         assert!(matches!(
-            enforce_formal_document_admission(&document, &trust_domain),
+            enforce_formal_document_admission(&reserved_doc, &trust_domain),
             Err(FormalKeyAdmissionError::TestSigningMaterialDenied)
         ));
     }
@@ -567,15 +541,12 @@ mod tests {
             *roles.entry(role).or_default() += 1;
 
             let document = inventory_document(value);
-            // Inventory roles classify each concrete occurrence by its own
-            // terminal: bare values exercise document-DID admission, while a
-            // DID URL exercises key-id admission independently of the DID it
-            // hangs under.  A deployment-like key-id may intentionally be
-            // shown beneath a reserved prose DID, so feeding every URL through
-            // whole-document admission would test two inventory rows at once.
             let result = if value.contains('#') {
-                document.verification_method[0]
-                    .enforce_formal_key_admission("did:web:coauth.production", Some(&trust_domain))
+                enforce_formal_verification_method_admission(
+                    &did_document_verification_methods(&document)[0],
+                    "did:web:coauth.production",
+                    Some(&trust_domain),
+                )
             } else {
                 enforce_formal_document_admission(&document, &trust_domain)
             };
@@ -605,7 +576,7 @@ mod tests {
                 )
                 .expect("derivation fixture should parse");
                 assert_eq!(
-                    fixture.pointer(pointer).and_then(serde_json::Value::as_str),
+                    fixture.pointer(pointer).and_then(Value::as_str),
                     Some(value),
                     "{value}: derived identity must equal its formal fixture pointer"
                 );

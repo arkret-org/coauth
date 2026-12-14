@@ -83,6 +83,12 @@ pub struct RevokeDeviceRequestBody {
     /// Optional approval proof for high-risk revocations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_proof: Option<String>,
+    /// Timestamp covered by `approval_proof`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_approved_at: Option<DateTime<Utc>>,
+    /// One-time nonce covered by `approval_proof` to prevent replay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval_nonce: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

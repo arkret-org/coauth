@@ -2,8 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Update endpoint: `PATCH /accounts/{id}` (profile / lifecycle patch).
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+//! Update endpoint: `PATCH /accounts/{id}` (low-risk profile patch only).
 use salvo::prelude::*;
 use serde::Deserialize;
 
@@ -18,6 +17,7 @@ use crate::services::station_trust::{owning_station_did_for, owning_station_id_f
 use crate::{AppError, JsonResult};
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
 pub struct UpdateRequestBody {
     #[serde(default, with = "serde_with::rust::double_option")]
@@ -29,15 +29,6 @@ pub struct UpdateRequestBody {
     #[serde(default, with = "serde_with::rust::double_option")]
     #[cfg_attr(feature = "openapi", schemars(with = "Option<Option<String>>"))]
     preferred_locale: Option<Option<String>>,
-    admin: Option<bool>,
-    #[cfg_attr(
-        feature = "openapi",
-        schemars(with = "Option<coauth_admin_types::AdminAccountStatus>")
-    )]
-    status: Option<AccountStatus>,
-    locked: Option<bool>,
-    deactivated: Option<bool>,
-    principal_erase: Option<bool>,
 }
 
 #[endpoint]
@@ -85,10 +76,10 @@ pub async fn update_account(
         display_name: body.display_name,
         avatar_url: body.avatar_url,
         preferred_locale,
-        can_request_admin: body.admin,
-        status: body.status,
-        locked: body.locked,
-        deactivated: body.deactivated,
+        can_request_admin: None,
+        status: None,
+        locked: None,
+        deactivated: None,
     };
 
     let user = crate::services::user_admin::patch_user(
@@ -99,7 +90,7 @@ pub async fn update_account(
         admin_user.as_ref(),
         id,
         patch,
-        body.principal_erase.unwrap_or(true),
+        false,
         Some(audit_signing),
     )
     .await

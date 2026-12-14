@@ -43,7 +43,7 @@ spec:
           env:
             - name: COAUTH_METRICS_BIND
               value: "0.0.0.0:{{ .Values.service.metricsPort }}"
-            - name: DATABASE_URL
+            - name: COAUTH_DATABASE__URI
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.database.urlSecret }}
@@ -72,10 +72,18 @@ spec:
             - name: config
               mountPath: /etc/coauth
               readOnly: true
+            - name: data
+              mountPath: /var/lib/coauth
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: config
           configMap:
             name: {{ include "coauth.fullname" . }}-config
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

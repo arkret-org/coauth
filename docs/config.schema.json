@@ -1318,7 +1318,7 @@
           ]
         },
         "deployment_profile": {
-          "description": "Deployment profile that gates principal DID method choices.\n\n`did:web` is only valid for principal DIDs when this is\n`personal_node` and `principal_method` is explicitly `did:web`.\nOther built-in profiles use `did:webvh` for coauth-managed\nprincipal issuance.",
+          "description": "Deployment profile that constrains operational identity and transport\nposture.\n\nAll built-in profiles, including `personal_node`, use `did:webvh` for\ncoauth-managed principal issuance.",
           "allOf": [
             {
               "$ref": "#/definitions/DeploymentProfileConfig"
@@ -1326,7 +1326,7 @@
           ]
         },
         "principal_method": {
-          "description": "Principal DID method selected by this deployment.\n\nDefaults to `did:webvh`; setting `did:web` is accepted only for\n`deployment_profile=personal_node`.",
+          "description": "Principal DID method selected by this deployment (`did:webvh` only).",
           "allOf": [
             {
               "$ref": "#/definitions/PrincipalMethodConfig"
@@ -1456,7 +1456,7 @@
       "description": "Deployment profile used to constrain Arkret identity and trust choices.",
       "oneOf": [
         {
-          "description": "Single-user node profile that may opt into local `did:web` principals.",
+          "description": "Single-user node profile with `did:webvh` principal issuance.",
           "type": "string",
           "const": "personal_node"
         },
@@ -1479,23 +1479,23 @@
           "description": "Sovereign deployment profile for isolated trust domains.",
           "type": "string",
           "const": "sovereign_deployment"
+        },
+        {
+          "description": "Sovereign enclave deployment profile.",
+          "type": "string",
+          "const": "sovereign_enclave"
+        },
+        {
+          "description": "Isolated sovereign network deployment profile.",
+          "type": "string",
+          "const": "isolated_sovereign_network"
         }
       ]
     },
     "PrincipalMethodConfig": {
       "description": "Principal DID method selected for coauth-managed principals.",
-      "oneOf": [
-        {
-          "description": "Use `did:webvh` principal DIDs.",
-          "type": "string",
-          "const": "did:webvh"
-        },
-        {
-          "description": "Use `did:web` principal DIDs.",
-          "type": "string",
-          "const": "did:web"
-        }
-      ]
+      "type": "string",
+      "const": "did:webvh"
     },
     "IdentityRegistryConfig": {
       "description": "External identity-registry resolver configuration.",

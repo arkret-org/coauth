@@ -64,13 +64,13 @@ use arkret_identity::{
     ResolverFailMode, ResolverPolicy, ResolverPolicySnapshot, VerifiedDidBinding,
     VerifiedDidBindingDocumentInput, VerifiedDidBindingKey, VerifiedDidBindingStore,
 };
+use arkret_models_identity::DidDocument;
 use arkret_wire::DidFreshnessProfileId;
 use chrono::{DateTime, Duration, Utc};
 use coauth_config::ArkretConfig;
 use coauth_data::{BoxRepository, UrlBuilder};
 use coauth_keyring::Keyring;
 
-use crate::handlers::arkret::DidDocument as CoauthDidDocument;
 use crate::services::did_resolver::{
     DidResolution, DidResolutionIdentityFactRejection, DidResolutionSource, DidResolveError,
     DidResolverService,
@@ -328,6 +328,33 @@ pub enum DidBindingError {
     /// (§3 ordinary read path).
     #[error("no accepted DID binding for {did} (purpose {purpose})")]
     NoAcceptedBinding { did: String, purpose: &'static str },
+
+    /// The DID method is not admissible for the requested binding purpose.
+    #[error("DID {did} uses a method that is not allowed for purpose {purpose}")]
+    UnsupportedMethodForPurpose { did: String, purpose: &'static str },
+}
+
+/// Enforce per-purpose DID method rules (`identity-did.md` §3.1).
+///
+/// Both `Principal` and `AdminAction` bindings require `did:webvh:` even
+/// under `personal_node`; lower-trust purposes such as `AccountBinding` or
+/// `Controller` may still bind external DIDs as configured by the resolver
+/// policy.
+pub fn enforce_purpose_did_method(
+    did: &str,
+    purpose: DidBindingPurpose,
+) -> Result<(), DidBindingError> {
+    if matches!(
+        purpose,
+        DidBindingPurpose::Principal | DidBindingPurpose::AdminAction
+    ) && !did.starts_with("did:webvh:")
+    {
+        return Err(DidBindingError::UnsupportedMethodForPurpose {
+            did: did.to_owned(),
+            purpose: purpose.as_str(),
+        });
+    }
+    Ok(())
 }
 
 // ============================================================================
@@ -440,37 +467,6 @@ fn evidence_receipt(
     ))
 }
 
-/// Convert coauth's full-document wire shape into the shared SDK model.
-///
-/// CAU-DRY-02 keeps the resolver/JOSE type distinct from the SDK product
-/// model. The conversion is a JSON round-trip through the SDK's `Deserialize`,
-/// which files every non-indexed property into `raw_properties`; the pinned
-/// document is therefore loss-free for digest purposes while generic DID JWK
-/// behavior remains in coauth.
-pub fn to_shared_document(
-    document: &CoauthDidDocument,
-) -> Result<arkret_models_identity::DidDocument, DidBindingError> {
-    let value = serde_json::to_value(document)
-        .map_err(|error| DidBindingError::Document(error.to_string()))?;
-    serde_json::from_value(value).map_err(|error| DidBindingError::Document(error.to_string()))
-}
-
-/// Inverse of [`to_shared_document`], used to hand a *pinned* document back to
-/// the existing coauth verifiers (which need the JWK / Multikey shape, not the
-/// SDK's collapsed index).
-///
-/// The SDK type keeps the wire `verificationMethod` array verbatim in
-/// `raw_properties` and re-emits it unchanged when its derived index still
-/// matches, so this round-trip is loss-free for documents that entered through
-/// [`to_shared_document`]. `did_document_round_trip_is_loss_free` pins that.
-pub fn from_shared_document(
-    document: &arkret_models_identity::DidDocument,
-) -> Result<CoauthDidDocument, DidBindingError> {
-    let value = serde_json::to_value(document)
-        .map_err(|error| DidBindingError::Document(error.to_string()))?;
-    serde_json::from_value(value).map_err(|error| DidBindingError::Document(error.to_string()))
-}
-
 /// Re-apply today's formal test-material policy to a durable acceptance.
 ///
 /// Durable bindings may predate a newly published deny-list entry. Loading
@@ -479,9 +475,8 @@ pub fn from_shared_document(
 pub fn enforce_formal_accepted_binding_admission(
     accepted: &AcceptedDidBinding,
 ) -> Result<(), DidBindingError> {
-    let document = from_shared_document(accepted.document())?;
     crate::handlers::arkret::enforce_formal_document_admission(
-        &document,
+        accepted.document(),
         accepted.binding().trust_domain(),
     )
     .map_err(|error| match error {
@@ -517,9 +512,10 @@ pub fn binding_from_resolution(
     freshness: &FreshnessProfile,
     now: DateTime<Utc>,
 ) -> Result<AcceptedDidBinding, DidBindingError> {
+    enforce_purpose_did_method(resolution.document.id.as_str(), purpose)?;
     if let Err(reason) = is_storable(resolution) {
         return Err(DidBindingError::NotAuthorityGrade {
-            did: resolution.document.id.clone(),
+            did: resolution.document.id.to_string(),
             reason,
         });
     }
@@ -534,7 +530,7 @@ pub fn binding_from_resolution(
             }
         })?;
 
-    let document = to_shared_document(&resolution.document)?;
+    let document = resolution.document.clone();
     let receipt = evidence_receipt(resolution, &document)?;
     let evidence_digest = receipt
         .digest()
@@ -547,7 +543,7 @@ pub fn binding_from_resolution(
         evidence.history_head.as_deref(),
         evidence.version_id.as_deref(),
     );
-    let limited_trust = if method_is_evidence_bearing(&resolution.document.id) {
+    let limited_trust = if method_is_evidence_bearing(resolution.document.id.as_str()) {
         LimitedTrust::for_evidence_bearing_method(pins.0, pins.1)
     } else {
         LimitedTrust::for_proofless_method(pins.0, pins.1)
@@ -677,6 +673,7 @@ pub async fn resolve_and_accept_binding(
     request: &CoauthBindingRequest<'_>,
     now: DateTime<Utc>,
 ) -> Result<AcceptedDidBinding, DidBindingError> {
+    enforce_purpose_did_method(request.did, request.purpose)?;
     let key = request.key()?;
     let requirement = request.freshness.requirement();
     let held = store.load(repo, &key, now).await?;
@@ -803,7 +800,7 @@ pub async fn authority_document(
     )
     .await?;
     Ok(AuthorityDocument {
-        document: from_shared_document(accepted.document())?,
+        document: accepted.document().clone(),
         history_head: history_head_digest(&accepted)?,
         accepted,
     })
@@ -825,7 +822,8 @@ pub async fn accept_authority_resolution(
     freshness: FreshnessProfile,
     now: DateTime<Utc>,
 ) -> Result<AuthorityDocument, DidBindingError> {
-    if resolution.document.id != did {
+    enforce_purpose_did_method(did, purpose)?;
+    if resolution.document.id.as_str() != did {
         return Err(DidBindingError::Document(
             "resolved DID document id differs from requested DID".to_owned(),
         ));
@@ -858,16 +856,16 @@ pub async fn accept_authority_resolution(
         });
     }
     Ok(AuthorityDocument {
-        document: from_shared_document(accepted.document())?,
+        document: accepted.document().clone(),
         history_head: history_head_digest(&accepted)?,
         accepted,
     })
 }
 
-/// The product of an authority path: the pinned document in coauth's wire
-/// shape plus the acceptance it came from.
+/// The product of an authority path: the pinned document plus the acceptance it
+/// came from.
 pub struct AuthorityDocument {
-    pub document: CoauthDidDocument,
+    pub document: DidDocument,
     pub history_head: Option<Hash>,
     pub accepted: AcceptedDidBinding,
 }
@@ -915,6 +913,7 @@ pub async fn ordinary_read_document(
     purpose: DidBindingPurpose,
     now: DateTime<Utc>,
 ) -> Result<AuthorityDocument, DidBindingError> {
+    enforce_purpose_did_method(did, purpose)?;
     let key = VerifiedDidBindingKey {
         did: Did::new(did.to_owned())
             .map_err(|error| DidBindingError::Document(error.to_string()))?,
@@ -932,7 +931,7 @@ pub async fn ordinary_read_document(
             purpose: purpose.as_str(),
         })?;
     Ok(AuthorityDocument {
-        document: from_shared_document(accepted.document())?,
+        document: accepted.document().clone(),
         history_head: history_head_digest(&accepted)?,
         accepted,
     })
@@ -996,6 +995,7 @@ pub fn mirrored_acceptance(
     if binding.purpose() == purpose {
         return Ok(None);
     }
+    enforce_purpose_did_method(binding.did().as_str(), purpose)?;
     let mirrored = VerifiedDidBinding::new(arkret_identity::VerifiedDidBindingInput {
         did: binding.did().clone(),
         trust_domain: binding.trust_domain().clone(),
@@ -1057,16 +1057,8 @@ pub(crate) fn test_resolution(
     method_evidence: serde_json::Value,
 ) -> DidResolution {
     DidResolution {
-        document: CoauthDidDocument {
-            id: did.to_owned(),
-            also_known_as: None,
-            verification_method: Vec::new(),
-            authentication: Vec::new(),
-            assertion_method: Vec::new(),
-            service: Vec::new(),
-            metadata: None,
-            additional_properties: std::collections::BTreeMap::new(),
-        },
+        document: serde_json::from_value(serde_json::json!({ "id": did }))
+            .expect("valid test DID document"),
         source,
         verified_local_binding: false,
         key_log_head,

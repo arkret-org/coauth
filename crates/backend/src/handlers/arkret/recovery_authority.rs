@@ -759,7 +759,7 @@ async fn verify_station_completion(
     let config = depot.arkret_config()?;
     let resolver = depot.did_resolver_service()?;
     let document = if signer.method() == "webvh" {
-        let historical = crate::services::did_resolver::resolve_verified_webvh_service_document_at(
+        crate::services::did_resolver::resolve_verified_webvh_service_document_at(
             &http,
             resolver.resolver_egress_policy(),
             &signer,
@@ -768,9 +768,7 @@ async fn verify_station_completion(
         .await
         .map_err(|error| {
             signature_invalid(format!("historical Station authority unavailable: {error}"))
-        })?;
-        crate::services::did_binding::to_shared_document(&historical)
-            .map_err(|error| signature_invalid(error.to_string()))?
+        })?
     } else {
         let mut repo = depot.read_repo().await?;
         let resolution = crate::services::did_binding::authority_document(

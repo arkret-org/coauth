@@ -210,8 +210,8 @@ struct FingerprintRow {
 /// documents that they "are expected to already have been applied"), and this
 /// repository rewrites its single migration in place rather than adding a new
 /// one -- so a database prepared before an edit keeps its old schema silently.
-/// Measured on 2026-09-05, that produced 73 failures reading `字段 X 不存在` /
-/// `关系 Y 不存在` spread across unrelated modules: a shape that reads like a
+/// Measured on 2026-09-05, that produced 73 failures reading `column X does not exist` /
+/// `relation Y does not exist` spread across unrelated modules: a shape that reads like a
 /// broad functional regression and costs a full debugging cycle before anyone
 /// suspects the database.
 ///
@@ -271,7 +271,7 @@ async fn verify_schema_fingerprint(connection: &mut AsyncPgConnection, database_
             "the test database at {database_url} was migrated under schema {}, but \
              migrations/00000000000000_initial/up.sql now fingerprints as {current}. coauth \
              rewrites that migration in place and never re-applies it, so this database keeps \
-             its old columns; the failures you would otherwise see read `... 不存在` and are \
+             its old columns; the failures you would otherwise see read `... does not exist` and are \
              not regressions. Recreate the database from the current up.sql, apply the diesel \
              ledger row for 00000000000000, and point DATABASE_URL at it -- \
              arkret-work/memory/coauth-postgres-face-only-runs-with-database-url.md has the \

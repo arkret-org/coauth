@@ -102,28 +102,29 @@ pub fn validate_account_registration_control_proof(
     if version_id.as_str() != proof.did_version_id
         || resolution.key_log_head.as_ref() != Some(&stored.log_head_digest)
         || control_key_digest != &proof.control_key_digest
-        || resolution.document.id != proof.did.as_str()
+        || resolution.document.id.as_str() != proof.did.as_str()
     {
         return Err(DidBindingProofError::ResolutionPinsMismatch);
     }
-    let method = resolution
-        .document
-        .verification_method
-        .iter()
-        .find(|method| method.id == proof.verification_method.as_str())
-        .ok_or(DidBindingProofError::VerificationMethodNotFound)?;
-    method
-        .enforce_formal_key_admission(&resolution.document.id, Some(expected_trust_domain))
-        .map_err(|error| match error {
-            crate::handlers::arkret::FormalKeyAdmissionError::TestSigningMaterialDenied => {
-                DidBindingProofError::TestSigningMaterialDenied
-            }
-            crate::handlers::arkret::FormalKeyAdmissionError::Invalid(message) => {
-                DidBindingProofError::InvalidShape(message)
-            }
-        })?;
-    let material = method
-        .public_key_material()
+    let method = crate::handlers::arkret::find_verification_method(
+        &resolution.document,
+        proof.verification_method.as_str(),
+    )
+    .ok_or(DidBindingProofError::VerificationMethodNotFound)?;
+    crate::handlers::arkret::enforce_formal_verification_method_admission(
+        method,
+        resolution.document.id.as_str(),
+        Some(expected_trust_domain),
+    )
+    .map_err(|error| match error {
+        crate::handlers::arkret::FormalKeyAdmissionError::TestSigningMaterialDenied => {
+            DidBindingProofError::TestSigningMaterialDenied
+        }
+        crate::handlers::arkret::FormalKeyAdmissionError::Invalid(message) => {
+            DidBindingProofError::InvalidShape(message)
+        }
+    })?;
+    let material = crate::handlers::arkret::verification_method_material(method)
         .map_err(DidBindingProofError::InvalidShape)?;
     let raw_verification_key = material
         .ed25519_bytes()
@@ -162,7 +163,7 @@ pub(crate) enum SdkJwsVerifyError {
 pub(crate) fn verify_detached_jws_with_sdk(
     detached_jws: &str,
     payload_bytes: &[u8],
-    verification_methods: &[crate::handlers::arkret::VerificationMethod],
+    verification_methods: &[serde_json::Value],
 ) -> Result<String, SdkJwsVerifyError> {
     let verifier = Ed25519DetachedJwsVerifier::new();
     let verification_method = verifier
@@ -172,10 +173,16 @@ pub(crate) fn verify_detached_jws_with_sdk(
         .clone();
     let method = verification_methods
         .iter()
-        .find(|method| method.id == verification_method)
+        .find(|method| {
+            crate::handlers::arkret::verification_method_id(method)
+                == Some(verification_method.as_str())
+        })
         .ok_or_else(|| SdkJwsVerifyError::MethodNotFound(verification_method.clone()))?;
-    method
-        .enforce_formal_key_admission(&method.controller, None)
+    let controller = crate::handlers::arkret::verification_method_controller(method)
+        .ok_or_else(|| {
+            SdkJwsVerifyError::UnsupportedJwk("verification method is missing controller".to_owned())
+        })?;
+    crate::handlers::arkret::enforce_formal_verification_method_admission(method, controller, None)
         .map_err(|error| match error {
             crate::handlers::arkret::FormalKeyAdmissionError::TestSigningMaterialDenied => {
                 SdkJwsVerifyError::TestSigningMaterialDenied
@@ -184,8 +191,7 @@ pub(crate) fn verify_detached_jws_with_sdk(
                 SdkJwsVerifyError::UnsupportedJwk(message)
             }
         })?;
-    let material = method
-        .public_key_material()
+    let material = crate::handlers::arkret::verification_method_material(method)
         .map_err(SdkJwsVerifyError::UnsupportedJwk)?;
     let verified = verifier
         .verify_detached_jws_with_metadata(detached_jws, payload_bytes, &material)
@@ -214,7 +220,7 @@ mod tests {
     fn detached_jws_fixture(
         payload: &[u8],
         extra_header: serde_json::Map<String, serde_json::Value>,
-    ) -> (String, Vec<crate::handlers::arkret::VerificationMethod>) {
+    ) -> (String, Vec<serde_json::Value>) {
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&[37; 32]);
         let verification_method = "did:web:issuer.example#key-1";
         let mut header = serde_json::Map::from_iter([
@@ -231,21 +237,18 @@ mod tests {
         let signature = Base64UrlUnpadded::encode_string(
             &signing_key.sign(signing_input.as_bytes()).to_bytes(),
         );
-        let methods = vec![
-            serde_json::from_value(serde_json::json!({
-                "id": verification_method,
-                "type": "JsonWebKey2020",
-                "controller": "did:web:issuer.example",
-                "publicKeyJwk": {
-                    "kty": "OKP",
-                    "crv": "Ed25519",
-                    "x": Base64UrlUnpadded::encode_string(
-                        signing_key.verifying_key().as_bytes()
-                    )
-                }
-            }))
-            .unwrap(),
-        ];
+        let methods = vec![serde_json::json!({
+            "id": verification_method,
+            "type": "JsonWebKey2020",
+            "controller": "did:web:issuer.example",
+            "publicKeyJwk": {
+                "kty": "OKP",
+                "crv": "Ed25519",
+                "x": Base64UrlUnpadded::encode_string(
+                    signing_key.verifying_key().as_bytes()
+                )
+            }
+        })];
         (format!("{header_b64u}..{signature}"), methods)
     }
 
@@ -419,24 +422,16 @@ mod tests {
         };
         let public_key = Base64UrlUnpadded::encode_string(signing_key.verifying_key().as_bytes());
         let resolution = DidResolution {
-            document: crate::handlers::arkret::DidDocument {
-                id: did.to_string(),
-                also_known_as: None,
-                verification_method: vec![
-                    serde_json::from_value(serde_json::json!({
-                        "id": verification_method,
-                        "type": "JsonWebKey2020",
-                        "controller": did,
-                        "publicKeyJwk": {"kty": "OKP", "crv": "Ed25519", "x": public_key}
-                    }))
-                    .unwrap(),
-                ],
-                authentication: Vec::new(),
-                assertion_method: Vec::new(),
-                service: Vec::new(),
-                metadata: None,
-                additional_properties: std::collections::BTreeMap::new(),
-            },
+            document: serde_json::from_value(serde_json::json!({
+                "id": did,
+                "verificationMethod": [{
+                    "id": verification_method,
+                    "type": "JsonWebKey2020",
+                    "controller": did,
+                    "publicKeyJwk": {"kty": "OKP", "crv": "Ed25519", "x": public_key}
+                }],
+            }))
+            .unwrap(),
             source: crate::services::did_resolver::DidResolutionSource::DelegatedResolver,
             verified_local_binding: false,
             key_log_head: Some(log_head_digest.clone()),
@@ -465,8 +460,8 @@ mod tests {
         let seed: [u8; 32] = std::array::from_fn(|index| index as u8);
         let (proof, challenge, mut resolution, account_id, subject, audience, trust_domain) =
             fixture_with_seed(seed);
-        let method = &resolution.document.verification_method[0];
-        let material = method.public_key_material().unwrap();
+        let method = &crate::handlers::arkret::did_document_verification_methods(&resolution.document)[0];
+        let material = crate::handlers::arkret::verification_method_material(method).unwrap();
         assert!(verify_detached_ed25519_signature(
             &material,
             &proof.canonical_signing_bytes().unwrap(),
@@ -498,10 +493,22 @@ mod tests {
         let public_key = ed25519_dalek::SigningKey::from_bytes(&seed)
             .verifying_key()
             .to_bytes();
-        resolution.document.verification_method[0].public_key_jwk = None;
-        resolution.document.verification_method[0].public_key_multibase = Some(
-            arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public_key),
-        );
+        let verification_method = crate::handlers::arkret::verification_method_id(
+            &crate::handlers::arkret::did_document_verification_methods(&resolution.document)[0],
+        )
+        .unwrap()
+        .to_owned();
+        let did = resolution.document.id.to_string();
+        resolution.document = serde_json::from_value(serde_json::json!({
+            "id": did,
+            "verificationMethod": [{
+                "id": verification_method,
+                "type": "Multikey",
+                "controller": resolution.document.id.to_string(),
+                "publicKeyMultibase": arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public_key),
+            }],
+        }))
+        .unwrap();
         let error = validate_account_registration_control_proof(
             &proof,
             &challenge,

@@ -323,8 +323,7 @@ mod tests {
             .json(serde_json::json!({
                 "display_name": "Alice Admin",
                 "preferred_locale": "zh-CN",
-                "admin": true,
-                "locked": true
+                "avatar_url": "https://example.test/alice.png"
             }));
 
         let response = state.request(request).await;
@@ -335,8 +334,29 @@ mod tests {
         // The locale is stored as a supported language tag, so a regional
         // request tag is narrowed to the language it resolves to.
         assert_eq!(body["data"]["attributes"]["preferred_locale"], "zh");
-        assert_eq!(body["data"]["attributes"]["admin"], true);
-        assert!(body["data"]["attributes"]["locked_at"].is_string());
+        assert_eq!(
+            body["data"]["attributes"]["avatar_url"],
+            "https://example.test/alice.png"
+        );
+        assert_eq!(body["data"]["attributes"]["admin"], false);
+        assert!(body["data"]["attributes"]["locked_at"].is_null());
+
+        for forbidden_patch in [
+            serde_json::json!({ "admin": true }),
+            serde_json::json!({ "status": "locked" }),
+            serde_json::json!({ "locked": true }),
+            serde_json::json!({ "deactivated": true }),
+            serde_json::json!({ "principal_erase": true }),
+        ] {
+            let response = state
+                .request(
+                    Request::patch(format!("/_coauth/admin/accounts/{}", user.id))
+                        .bearer(&token)
+                        .json(forbidden_patch),
+                )
+                .await;
+            response.assert_status(StatusCode::BAD_REQUEST);
+        }
 
         let user = state.station_admin.query_user(&username).await.unwrap();
         assert_eq!(user.displayname.as_deref(), Some("Alice Admin"));

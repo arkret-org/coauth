@@ -216,7 +216,7 @@ fn metadata_record_fixture(now: chrono::DateTime<Utc>, subject: &str) -> Session
         account_id: arkret_wire::AccountId::new(subject.clone(), audience.clone()),
         device_id: Some(device.clone()),
         audience_id: audience.clone(),
-        scopes: vec![STATION_SESSION_BIND_SCOPE.to_owned()],
+        scopes: vec!["ak.self.committed_event.stream.subscribe.v1".to_owned()],
         not_before: now,
         expires_at,
         session_id: "test-session".into(),
@@ -247,7 +247,7 @@ fn metadata_record_fixture(now: chrono::DateTime<Utc>, subject: &str) -> Session
         local_account_id: coauth_data::LocalAccountId::new("test-account").unwrap(),
         device_id: Some(device.to_string()),
         audience_id: audience,
-        scope: Scope::from_iter([STATION_SESSION_BIND_SCOPE.parse().unwrap()]),
+        scope: Scope::from_iter(["ak.self.committed_event.stream.subscribe.v1".parse().unwrap()]),
         session_grant: arkret_wire::SessionGrantSecret::from_bytes([0x11; 32]),
         metadata,
         session_id: "test-session".into(),
@@ -338,7 +338,7 @@ fn personal_node_did_web_config() -> ArkretConfig {
             trust_domain: Some("ak:trust_domain:principal.example.com".to_owned()),
         }],
         deployment_profile: DeploymentProfileConfig::PersonalNode,
-        principal_method: PrincipalMethodConfig::DidWeb,
+        principal_method: PrincipalMethodConfig::DidWebvh,
         ..ArkretConfig::default()
     };
     crate::services::station_trust::shared().insert_for_test(
@@ -527,7 +527,7 @@ fn session_grant_is_opaque_for_the_bound_principal_id() {
             )
             .unwrap(),
             scopes: vec![
-                STATION_SESSION_BIND_SCOPE.to_owned(),
+                "ak.self.committed_event.stream.subscribe.v1".to_owned(),
                 device_scope.to_owned(),
             ],
         },
@@ -545,7 +545,10 @@ fn session_grant_is_opaque_for_the_bound_principal_id() {
     );
     assert_eq!(
         payload.scopes,
-        vec![device_scope, STATION_SESSION_BIND_SCOPE]
+        vec![
+            "ak.self.committed_event.stream.subscribe.v1",
+            device_scope,
+        ]
     );
     assert_eq!(payload.session_id, browser_session.id.to_string());
     assert_eq!(
@@ -627,10 +630,11 @@ fn recovery_session_grant_is_candidate_bound_short_lived_and_scope_closed() {
         payload.expires_at - payload.not_before,
         Duration::minutes(15)
     );
-    assert_eq!(
-        payload.scopes,
-        arkret_models_identity::RECOVERY_SESSION_GRANT_OPERATIONS.map(str::to_owned)
-    );
+    let mut expected_scopes = arkret_models_identity::RECOVERY_SESSION_GRANT_OPERATIONS
+        .map(str::to_owned)
+        .to_vec();
+    expected_scopes.sort();
+    assert_eq!(payload.scopes, expected_scopes);
 
     let overlong_seed = SessionGrantIssuanceSeed::new(
         arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.timestamp_millis()).unwrap()),
@@ -673,13 +677,11 @@ fn session_grant_uses_configured_ttl() {
     let clock = SystemClock::default();
     let url_builder = UrlBuilder::new("https://example.com/".parse().unwrap(), None, None);
     let arkret_config = ArkretConfig {
-        // Personal-node no-history profile legitimately advertises a did:web
-        // service DID (spec identity-did.md §3.1 personal_node exception).
         runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
-            "did:web:auth.example.com",
+            "did:webvh:ztest:auth.example.com:webvh:service",
         ),
         deployment_profile: DeploymentProfileConfig::PersonalNode,
-        principal_method: PrincipalMethodConfig::DidWeb,
+        principal_method: PrincipalMethodConfig::DidWebvh,
         admin_audience: Some("ak:did_core:web:principal.example.com".to_owned()),
         session_grant_ttl: Duration::try_minutes(15).unwrap(),
         ..ArkretConfig::default()
@@ -717,7 +719,7 @@ fn session_grant_uses_configured_ttl() {
             )
             .unwrap(),
             scopes: vec![
-                STATION_SESSION_BIND_SCOPE.to_owned(),
+                "ak.self.committed_event.stream.subscribe.v1".to_owned(),
                 "urn:arkret:client:device:ak:device:01964137-0000-7000-8000-000000000001"
                     .to_owned(),
             ],
@@ -748,7 +750,7 @@ fn session_grant_record_exposes_metadata_without_secrets() {
     assert_eq!(body["audience_id"], "ak:did_core:web:coland.example.com");
     assert_eq!(
         body["scopes"],
-        serde_json::json!([STATION_SESSION_BIND_SCOPE])
+        serde_json::json!(["ak.self.committed_event.stream.subscribe.v1"])
     );
     assert!(body.get("session_grant").is_none());
     assert!(body.get("session_public_key").is_none());
@@ -930,7 +932,7 @@ async fn seed_persisted_session_grant(
                 "ak:device:01964137-0000-7000-8000-000000000001",
             )
             .unwrap(),
-            scopes: vec![STATION_SESSION_BIND_SCOPE.to_owned()],
+            scopes: vec!["ak.self.committed_event.stream.subscribe.v1".to_owned()],
         },
     )
     .unwrap();
@@ -1159,10 +1161,12 @@ async fn session_grant_http_list_and_filter_work() {
     let mut state = TestState::from_pool(pool.clone()).await.unwrap();
     let (browser_session, grant, _material, _session_key) =
         seed_persisted_session_grant(&mut state).await;
-    let station_token = state.token_with_scope(STATION_SESSION_BIND_SCOPE).await;
+    let retired_station_token = state.token_with_scope("urn:arkret:station:session.bind").await;
+    let admin_token = state.token_with_scope("urn:coauth:admin").await;
 
     // The deployment-internal shared secret does not authorize the product
-    // listing route; a live Station-scoped token does.
+    // listing route; a live admin-scoped token does, and the retired sentinel
+    // scope is rejected.
     let internal_secret = state
         .request(
             Request::get("/_coauth/account/session-grants")
@@ -1172,11 +1176,19 @@ async fn session_grant_http_list_and_filter_work() {
         .await;
     internal_secret.assert_status(StatusCode::UNAUTHORIZED);
 
-    // Session-grant listing is pinned to the calling Station's own audience.
+    let retired_response = state
+        .request(
+            Request::get("/_coauth/account/session-grants")
+                .bearer(&retired_station_token)
+                .empty(),
+        )
+        .await;
+    retired_response.assert_status(StatusCode::FORBIDDEN);
+
     let response = state
         .request(
             Request::get("/_coauth/account/session-grants")
-                .bearer(&station_token)
+                .bearer(&admin_token)
                 .empty(),
         )
         .await;
@@ -1190,7 +1202,7 @@ async fn session_grant_http_list_and_filter_work() {
     );
     assert_eq!(
         body["grants"][0]["scopes"],
-        serde_json::json!([STATION_SESSION_BIND_SCOPE])
+        serde_json::json!(["ak.self.committed_event.stream.subscribe.v1"])
     );
 
     let response = state
@@ -1199,7 +1211,7 @@ async fn session_grant_http_list_and_filter_work() {
                 "/_coauth/account/session-grants?browser_session_id={}&active_only=true",
                 browser_session.id
             ))
-            .bearer(&station_token)
+            .bearer(&admin_token)
             .empty(),
         )
         .await;
@@ -1210,7 +1222,7 @@ async fn session_grant_http_list_and_filter_work() {
     let response = state
         .request(
             Request::get("/_coauth/account/session-grants?browser_session_id=not-a-ulid")
-                .bearer(&station_token)
+                .bearer(&admin_token)
                 .empty(),
         )
         .await;
@@ -1526,7 +1538,7 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
     let bearer = "agent-session-grant-introspection";
     state.arkret_config = ArkretConfig {
         deployment_profile: DeploymentProfileConfig::PersonalNode,
-        principal_method: PrincipalMethodConfig::DidWeb,
+        principal_method: PrincipalMethodConfig::DidWebvh,
         ..config_with_internal_authority_shared_secret(bearer)
     };
 

@@ -1,19 +1,19 @@
 //! Local admin approvals consume the Station's verified current native control
 //! pin. The proof contributes a key locator and signature, never authority.
 
-use arkret_identifiers::{Did, DidCoreId, Hash, project_did_to_core_id};
+use arkret_identifiers::{DidCoreId, Hash, project_did_to_core_id};
 use arkret_signatures::{Ed25519DetachedJwsVerifier, PublicKeyMaterial};
 use arkret_wire::DidUrl;
 
 use crate::services::did_resolver::DidResolution;
 
-pub(super) fn verify_native_approval_jws(
+pub(in crate::handlers::admin::v1) fn verify_native_approval_jws(
     resolution: &DidResolution,
     principal: &DidCoreId,
     payload: &[u8],
     proof: &str,
 ) -> Result<String, String> {
-    let did = Did::new(resolution.document.id.clone()).map_err(|error| error.to_string())?;
+    let did = resolution.document.id.clone();
     if did.method() != "webvh"
         || project_did_to_core_id(&did).map_err(|error| error.to_string())? != *principal
         || resolution.identity_fact_rejection().is_some()
@@ -86,6 +86,8 @@ mod tests {
     use arkret_signatures::webvh::{PrincipalInceptionInput, PrincipalRotationInput};
     use arkret_wire::NonEmptyString;
     use serde_json::json;
+
+    use arkret_identifiers::Did;
 
     use super::*;
     use crate::services::did_resolver::{DidResolutionIdentityFactRejection, DidResolutionSource};
@@ -162,7 +164,10 @@ mod tests {
         let current_method = format!("did:key:{}#{}", multikey(&current), multikey(&current));
         let payload = b"exact local admin transcript";
         let initial = resolution(&did, std::slice::from_ref(&inception.log_entry));
-        assert!(initial.document.verification_method.is_empty());
+        assert!(
+            crate::handlers::arkret::did_document_verification_methods(&initial.document)
+                .is_empty()
+        );
         verify_native_approval_jws(
             &initial,
             &principal,

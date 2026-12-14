@@ -35,11 +35,23 @@ fn session_grant_ttl_is_default(ttl: &Duration) -> bool {
     *ttl == default_session_grant_ttl()
 }
 
+/// Environment variable carrying an externally verified PQ-hybrid TLS
+/// deployment probe result (aligned with `arkret/spec/v1/artifacts/deployment-probes.json`).
+pub const PQ_HYBRID_TLS_DEPLOYMENT_PROBE_ENV: &str = "ARKRET_PQ_TLS_DEPLOYMENT_PROBE";
+
+/// Required post-quantum hybrid key-exchange group for strict deployment profiles.
+pub const PQ_HYBRID_TLS_REQUIRED_GROUP: &str = "X25519MLKEM768";
+
+/// Accepted `ARKRET_PQ_TLS_DEPLOYMENT_PROBE` values from
+/// `arkret/spec/v1/artifacts/deployment-probes.json`.
+pub const PQ_HYBRID_TLS_SUCCESS_VALUES: [&str; 3] =
+    ["verified", "x25519mlkem768", "tls13+x25519mlkem768"];
+
 /// Deployment profile used to constrain Arkret identity and trust choices.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DeploymentProfileConfig {
-    /// Single-user node profile that may opt into local `did:web` principals.
+    /// Single-user node profile with `did:webvh` principal issuance.
     PersonalNode,
     /// Small team deployment with managed principal issuance.
     SmallTeam,
@@ -50,6 +62,10 @@ pub enum DeploymentProfileConfig {
     HighSecurityOrganization,
     /// Sovereign deployment profile for isolated trust domains.
     SovereignDeployment,
+    /// Sovereign enclave deployment profile.
+    SovereignEnclave,
+    /// Isolated sovereign network deployment profile.
+    IsolatedSovereignNetwork,
 }
 
 impl DeploymentProfileConfig {
@@ -57,6 +73,59 @@ impl DeploymentProfileConfig {
     #[must_use]
     pub const fn is_default(value: &Self) -> bool {
         matches!(value, Self::Organization)
+    }
+
+    /// Return true when this profile requires PQ-hybrid TLS 1.3
+    /// (`X25519MLKEM768`) and rejects classical fallback.
+    #[must_use]
+    pub const fn requires_pq_hybrid_tls(self) -> bool {
+        matches!(
+            self,
+            Self::HighSecurityOrganization
+                | Self::SovereignDeployment
+                | Self::SovereignEnclave
+                | Self::IsolatedSovereignNetwork
+        )
+    }
+}
+
+/// Shared runtime state for the PQ-hybrid TLS deployment probe.
+#[derive(Clone, Debug)]
+pub struct PqHybridTlsProbeState(std::sync::Arc<std::sync::RwLock<Option<String>>>);
+
+impl Default for PqHybridTlsProbeState {
+    fn default() -> Self {
+        let initial = crate::runtime_var(PQ_HYBRID_TLS_DEPLOYMENT_PROBE_ENV)
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty());
+        Self(std::sync::Arc::new(std::sync::RwLock::new(initial)))
+    }
+}
+
+impl PqHybridTlsProbeState {
+    /// Build a probe state seeded with a fixed optional value (for tests).
+    #[must_use]
+    pub fn from_value(value: Option<String>) -> Self {
+        let normalized = value
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty());
+        Self(std::sync::Arc::new(std::sync::RwLock::new(normalized)))
+    }
+
+    fn current(&self) -> Option<String> {
+        self.0
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn set(&self, value: Option<String>) {
+        let mut guard = self
+            .0
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = value;
     }
 }
 
@@ -67,9 +136,6 @@ pub enum PrincipalMethodConfig {
     #[serde(rename = "did:webvh")]
     #[default]
     DidWebvh,
-    /// Use `did:web` principal DIDs.
-    #[serde(rename = "did:web")]
-    DidWeb,
 }
 
 impl PrincipalMethodConfig {
@@ -78,7 +144,6 @@ impl PrincipalMethodConfig {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::DidWebvh => "did:webvh",
-            Self::DidWeb => "did:web",
         }
     }
 
@@ -168,19 +233,15 @@ pub struct ArkretConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owning_station: Option<String>,
 
-    /// Deployment profile that gates principal DID method choices.
+    /// Deployment profile that constrains operational identity and transport
+    /// posture.
     ///
-    /// `did:web` is only valid for principal DIDs when this is
-    /// `personal_node` and `principal_method` is explicitly `did:web`.
-    /// Other built-in profiles use `did:webvh` for coauth-managed
-    /// principal issuance.
+    /// All built-in profiles, including `personal_node`, use `did:webvh` for
+    /// coauth-managed principal issuance.
     #[serde(default, skip_serializing_if = "DeploymentProfileConfig::is_default")]
     pub deployment_profile: DeploymentProfileConfig,
 
-    /// Principal DID method selected by this deployment.
-    ///
-    /// Defaults to `did:webvh`; setting `did:web` is accepted only for
-    /// `deployment_profile=personal_node`.
+    /// Principal DID method selected by this deployment (`did:webvh` only).
     #[serde(default, skip_serializing_if = "PrincipalMethodConfig::is_default")]
     pub principal_method: PrincipalMethodConfig,
 
@@ -290,6 +351,12 @@ pub struct ArkretConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[serde_as(as = "Option<serde_with::DurationSeconds<i64>>")]
     pub erasure_request_max_auth_age: Option<Duration>,
+
+    /// Runtime-only PQ-hybrid TLS deployment probe outcome
+    /// (`ARKRET_PQ_TLS_DEPLOYMENT_PROBE` or live startup probe).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub pq_hybrid_tls_probe: PqHybridTlsProbeState,
 }
 
 fn default_high_risk_threshold() -> u32 {
@@ -318,6 +385,7 @@ impl Default for ArkretConfig {
             allow_recovery_reactivation: false,
             allow_restricted_recovery_candidates: false,
             erasure_request_max_auth_age: None,
+            pq_hybrid_tls_probe: PqHybridTlsProbeState::default(),
         }
     }
 }
@@ -443,6 +511,55 @@ impl ArkretConfig {
             .strip_prefix(TRUST_DOMAIN_PREFIX)
             .ok_or("trust_domain MUST start with `ak:trust_domain:`")
     }
+
+    /// Parse whether an `ARKRET_PQ_TLS_DEPLOYMENT_PROBE` string represents a
+    /// verified PQ-hybrid TLS probe outcome per
+    /// `arkret/spec/v1/artifacts/deployment-probes.json`.
+    #[must_use]
+    pub fn pq_hybrid_tls_probe_verified_from_value(value: Option<&str>) -> bool {
+        value.is_some_and(|raw| PQ_HYBRID_TLS_SUCCESS_VALUES.contains(&raw.trim()))
+    }
+
+    /// Return true when the PQ-hybrid TLS deployment probe is verified.
+    #[must_use]
+    pub fn pq_hybrid_tls_probe_verified(&self) -> bool {
+        Self::pq_hybrid_tls_probe_verified_from_value(
+            self.pq_hybrid_tls_probe.current().as_deref(),
+        )
+    }
+
+    /// Return true when an explicit probe value is already configured.
+    #[must_use]
+    pub fn pq_hybrid_tls_probe_configured(&self) -> bool {
+        self.pq_hybrid_tls_probe.current().is_some()
+    }
+
+    /// Mark the PQ-hybrid TLS deployment probe as verified in process state.
+    pub fn set_pq_hybrid_tls_probe_verified(&self) {
+        self.pq_hybrid_tls_probe.set(Some("verified".to_owned()));
+    }
+
+    /// Refresh the runtime probe state from `ARKRET_PQ_TLS_DEPLOYMENT_PROBE`
+    /// when not already populated.
+    pub fn refresh_pq_hybrid_tls_probe_from_env(&self) {
+        if self.pq_hybrid_tls_probe.current().is_none()
+            && let Ok(raw) = crate::runtime_var(PQ_HYBRID_TLS_DEPLOYMENT_PROBE_ENV)
+        {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                self.pq_hybrid_tls_probe.set(Some(trimmed.to_owned()));
+            }
+        }
+    }
+
+    /// Return true when PQ-hybrid TLS requirements are satisfied for this
+    /// deployment profile and mode.
+    #[must_use]
+    pub fn pq_hybrid_tls_ready(&self, development_mode: bool) -> bool {
+        !self.deployment_profile.requires_pq_hybrid_tls()
+            || development_mode
+            || self.pq_hybrid_tls_probe_verified()
+    }
 }
 
 impl ConfigurationSection for ArkretConfig {
@@ -457,18 +574,6 @@ impl ConfigurationSection for ArkretConfig {
         if self.session_grant_ttl < min_ttl || self.session_grant_ttl > max_ttl {
             return Err(std::io::Error::other(
                 "arkret.session_grant_ttl must be between 60 and 86400 seconds",
-            )
-            .into());
-        }
-
-        if matches!(self.principal_method, PrincipalMethodConfig::DidWeb)
-            && !matches!(
-                self.deployment_profile,
-                DeploymentProfileConfig::PersonalNode
-            )
-        {
-            return Err(std::io::Error::other(
-                "arkret.principal_method=did:web requires arkret.deployment_profile=personal_node",
             )
             .into());
         }
@@ -760,19 +865,100 @@ mod tests {
     }
 
     #[test]
-    fn did_web_principal_requires_explicit_personal_node_profile() {
-        let personal_web = ArkretConfig {
-            deployment_profile: DeploymentProfileConfig::PersonalNode,
-            principal_method: PrincipalMethodConfig::DidWeb,
-            ..ArkretConfig::default()
-        };
-        assert!(personal_web.validate(&figment::Figment::new()).is_ok());
+    fn did_web_principal_method_is_rejected_even_for_personal_node() {
+        let personal_web: Result<ArkretConfig, _> = serde_json::from_value(serde_json::json!({
+            "deployment_profile": "personal_node",
+            "principal_method": "did:web"
+        }));
+        assert!(personal_web.is_err());
 
-        let organization_web = ArkretConfig {
-            principal_method: PrincipalMethodConfig::DidWeb,
+        let organization_web: Result<ArkretConfig, _> = serde_json::from_value(serde_json::json!({
+            "principal_method": "did:web"
+        }));
+        assert!(organization_web.is_err());
+
+        let personal_webvh: ArkretConfig = serde_json::from_value(serde_json::json!({
+            "deployment_profile": "personal_node",
+            "principal_method": "did:webvh"
+        }))
+        .unwrap();
+        assert!(personal_webvh.validate(&figment::Figment::new()).is_ok());
+    }
+
+    #[test]
+    fn pq_hybrid_tls_probe_parser_accepts_only_artifact_success_values() {
+        for accepted in [
+            "verified",
+            "x25519mlkem768",
+            "tls13+x25519mlkem768",
+            "  verified  ",
+        ] {
+            assert!(
+                ArkretConfig::pq_hybrid_tls_probe_verified_from_value(Some(accepted)),
+                "{accepted:?} must be accepted"
+            );
+        }
+        for rejected in [
+            "verified_at_deploy",
+            "true",
+            "TRUE",
+            "1",
+            "ok",
+            "failed",
+            "classical-only",
+            "",
+        ] {
+            assert!(
+                !ArkretConfig::pq_hybrid_tls_probe_verified_from_value(Some(rejected)),
+                "{rejected:?} must be rejected"
+            );
+        }
+        assert!(!ArkretConfig::pq_hybrid_tls_probe_verified_from_value(None));
+    }
+
+    #[test]
+    fn high_security_profiles_require_pq_hybrid_tls_probe_when_not_in_dev_mode() {
+        for (raw, expected) in [
+            (
+                "high_security_organization",
+                DeploymentProfileConfig::HighSecurityOrganization,
+            ),
+            (
+                "sovereign_deployment",
+                DeploymentProfileConfig::SovereignDeployment,
+            ),
+            (
+                "sovereign_enclave",
+                DeploymentProfileConfig::SovereignEnclave,
+            ),
+            (
+                "isolated_sovereign_network",
+                DeploymentProfileConfig::IsolatedSovereignNetwork,
+            ),
+        ] {
+            let parsed: DeploymentProfileConfig =
+                serde_json::from_value(serde_json::Value::String(raw.to_owned())).unwrap();
+            assert_eq!(parsed, expected);
+            assert!(parsed.requires_pq_hybrid_tls());
+
+            let cfg = ArkretConfig {
+                deployment_profile: parsed,
+                pq_hybrid_tls_probe: PqHybridTlsProbeState::from_value(None),
+                ..ArkretConfig::default()
+            };
+            assert!(!cfg.pq_hybrid_tls_ready(false));
+            assert!(cfg.pq_hybrid_tls_ready(true));
+
+            cfg.set_pq_hybrid_tls_probe_verified();
+            assert!(cfg.pq_hybrid_tls_ready(false));
+        }
+
+        let org = ArkretConfig {
+            deployment_profile: DeploymentProfileConfig::Organization,
+            pq_hybrid_tls_probe: PqHybridTlsProbeState::from_value(None),
             ..ArkretConfig::default()
         };
-        assert!(organization_web.validate(&figment::Figment::new()).is_err());
+        assert!(org.pq_hybrid_tls_ready(false));
     }
 
     #[test]
