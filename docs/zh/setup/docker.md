@@ -1,12 +1,6 @@
 # 使用 Docker / Docker Compose 运行
 
-`coauth` 在 `ghcr.io/arkret-org/coauth` 发布 OCI 镜像，每个版本提供两种变体：
-
-- `:latest` / `:vX.Y.Z` —— distroless `nonroot`，适合生产环境。
-- `:latest-debug` / `:vX.Y.Z-debug` —— distroless `debug-nonroot`，自带 BusyBox shell，方便排查问题。
-
-镜像同时提供 `linux/amd64` 与 `linux/arm64`，并使用
-[Sigstore Cosign](https://docs.sigstore.dev/cosign/overview/) 进行签名。
+双架构镜像使用 Cosign 签名。[镜像标签和 Digest 固定方式](../../container-images.zh.md)
 
 ## 最小 `docker-compose.yaml`
 
@@ -28,7 +22,7 @@ services:
     restart: unless-stopped
 
   coauth:
-    image: ghcr.io/arkret-org/coauth:latest
+    image: ghcr.io/arkret-org/coauth:edge
     depends_on:
       postgres:
         condition: service_healthy
@@ -76,7 +70,7 @@ readinessProbe:
 cosign verify \
   --certificate-identity-regexp 'https://github\.com/arkret-org/coauth/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  ghcr.io/arkret-org/coauth:latest
+  ghcr.io/arkret-org/coauth:edge
 ```
 
 ## 相关文档

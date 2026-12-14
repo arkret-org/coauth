@@ -16,34 +16,21 @@ on:
 env:
   CARGO_NET_GIT_FETCH_WITH_CLI: "true"
   CARGO_TERM_COLOR: always
-  IMAGE: ghcr.io/${{ github.repository }}
-  BUILDCACHE: ghcr.io/${{ github.repository }}/buildcache
 
 concurrency:
   group: build-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
-  build-image:
-    uses: ./.github/workflows/docker.yml
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    secrets:
-      CI_REPO_TOKEN: ${{ secrets.CI_REPO_TOKEN }}
-
-  # -- Tagged release --
-
   release:
     name: Publish tagged release
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/')
     needs:
-      - build-image
       - build-binaries
     permissions:
       contents: write
+      actions: write
 
     steps:
       - uses: actions/download-artifact@v5
@@ -55,7 +42,6 @@ jobs:
         working-directory: release-assets
         run: sha256sum --check ./*.sha256
 
-
       - name: Create GitHub release
         uses: softprops/action-gh-release@a06a81a03ee405af7f2048a818ed3f03bbf83c7b # v2.5.0
         with:
@@ -64,19 +50,12 @@ jobs:
           fail_on_unmatched_files: true
           files: release-assets/*
           generate_release_notes: true
-          body: |
-            ### Docker image
 
-            Release image:
-
-            - Digest:
-              ```
-              ${{ env.IMAGE }}@${{ needs.build-image.outputs.digest }}
-              ```
-            - Tags:
-              ```
-              ${{ needs.build-image.outputs.tags_text }}
-              ```
+      # GITHUB_TOKEN-created releases do not trigger release.published workflows.
+      - name: Publish images for the completed GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docker.yml -R "$GITHUB_REPOSITORY" --ref main -f "release_tag=$GITHUB_REF_NAME"
 
   release-frontend:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.label.name == 'Z-Build-Workflow')
@@ -142,7 +121,7 @@ jobs:
           frontend_pid=$!
           trap 'kill "$frontend_pid" 2>/dev/null || true' EXIT
           ready=0
-          for attempt in $(seq 1 150); do
+          for _ in $(seq 1 150); do
             kill -0 "$frontend_pid" || exit 1
             if curl --fail --silent "${COAUTH_TEST_URL}/ui-build-info.json" -o "${RUNNER_TEMP}/coauth-frontend-served.json" && cmp -s frontend-dist/ui-build-info.json "${RUNNER_TEMP}/coauth-frontend-served.json"; then
               ready=1

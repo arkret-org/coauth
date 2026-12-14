@@ -42,10 +42,9 @@ curl -sL "$URL" | tar xzC /path/to/mas
 
 ## Using the Docker image
 
-A pre-built Docker image is available here: [`ghcr.io/arkret-org/coauth:latest`](https://ghcr.io/arkret-org/coauth:latest)
-
-The `latest` tag is built using the latest release.
-The `main` tag is built from the `main` branch, and each commit on the `main` branch is also tagged with a stable `sha-<commit sha>` tag.
+Use `ghcr.io/arkret-org/coauth:edge` or `:main` to follow main, including before
+the first stable release. Snapshots also have a `sha-<7 hex digits>` tag.
+Only the highest stable release marked Latest by GitHub can update `:latest`.
 
 The image can also be built from the source:
 
@@ -95,3 +94,5 @@ Building from the source requires:
 The service needs deployment configuration and a durable KeyStore backend.
 Private keys are provisioned into that backend rather than written into YAML.
 Follow the [configuration guide](./general.md) to configure the service.
+
+[Image tags and digest pinning](../../container-images.md)

@@ -67,7 +67,7 @@ WantedBy=multi-user.target
 ```yaml
 services:
   coauth:
-    image: ghcr.io/arkret-org/coauth:latest
+    image: ghcr.io/arkret-org/coauth:edge
     command: server -c /config.yaml
     volumes:
       - ./config.yaml:/config.yaml:ro
@@ -131,3 +131,5 @@ COAUTH_DEVELOPMENT_MODE=true coauth server -c config.yaml
 错误响应；测试端点和不安全的开发旁路仍需各自的显式开关。若未显式设置
 `RUST_LOG`，开发模式会将默认日志过滤级别设为 `debug`。详细错误可能包含敏感的
 部署信息，因此不应在生产环境启用。
+
+[镜像标签和 Digest 固定方式](../../container-images.zh.md)
