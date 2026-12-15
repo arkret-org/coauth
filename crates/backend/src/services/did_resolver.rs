@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use arkret_identifiers::Did;
+use arkret_models_identity::DidDocument;
 use async_trait::async_trait;
 use coauth_config::ArkretConfig;
 use coauth_data::{BoxRepository, RepositoryAccess, UrlBuilder, User};
@@ -11,7 +12,6 @@ use serde_json::Value;
 use thiserror::Error;
 use url::Url;
 
-use arkret_models_identity::DidDocument;
 use crate::outbound_http::RequestBuilderExt as _;
 use crate::services::session_grant::SessionGrantError;
 use crate::services::station_trust::{owning_station_did_for, owning_station_id_for};
@@ -814,7 +814,10 @@ impl ResolverEgressPolicy {
 
     /// Build the resolver posture with an explicit server `development_mode`.
     #[must_use]
-    pub fn from_config_with_development_mode(config: &ArkretConfig, development_mode: bool) -> Self {
+    pub fn from_config_with_development_mode(
+        config: &ArkretConfig,
+        development_mode: bool,
+    ) -> Self {
         Self {
             guard: crate::outbound_http::egress_guard(
                 crate::outbound_http::insecure_loopback_http_enabled(),

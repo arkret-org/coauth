@@ -83,11 +83,10 @@ pub(in crate::handlers::admin::v1) fn verify_native_approval_jws(
 
 #[cfg(test)]
 mod tests {
+    use arkret_identifiers::Did;
     use arkret_signatures::webvh::{PrincipalInceptionInput, PrincipalRotationInput};
     use arkret_wire::NonEmptyString;
     use serde_json::json;
-
-    use arkret_identifiers::Did;
 
     use super::*;
     use crate::services::did_resolver::{DidResolutionIdentityFactRejection, DidResolutionSource};

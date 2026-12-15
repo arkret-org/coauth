@@ -120,11 +120,7 @@ async fn check_arkret_server_describe(http: &reqwest::Client, public_base_url: &
         }
     };
 
-    match http
-        .get(url.as_str())
-        .send()
-        .await
-    {
+    match http.get(url.as_str()).send().await {
         Ok(response) if response.status().is_success() => {
             info!(%url, "Arkret server description endpoint is reachable");
         }

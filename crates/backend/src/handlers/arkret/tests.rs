@@ -247,7 +247,9 @@ fn metadata_record_fixture(now: chrono::DateTime<Utc>, subject: &str) -> Session
         local_account_id: coauth_data::LocalAccountId::new("test-account").unwrap(),
         device_id: Some(device.to_string()),
         audience_id: audience,
-        scope: Scope::from_iter(["ak.self.committed_event.stream.subscribe.v1".parse().unwrap()]),
+        scope: Scope::from_iter(["ak.self.committed_event.stream.subscribe.v1"
+            .parse()
+            .unwrap()]),
         session_grant: arkret_wire::SessionGrantSecret::from_bytes([0x11; 32]),
         metadata,
         session_id: "test-session".into(),
@@ -545,10 +547,7 @@ fn session_grant_is_opaque_for_the_bound_principal_id() {
     );
     assert_eq!(
         payload.scopes,
-        vec![
-            "ak.self.committed_event.stream.subscribe.v1",
-            device_scope,
-        ]
+        vec!["ak.self.committed_event.stream.subscribe.v1", device_scope,]
     );
     assert_eq!(payload.session_id, browser_session.id.to_string());
     assert_eq!(
@@ -1161,7 +1160,9 @@ async fn session_grant_http_list_and_filter_work() {
     let mut state = TestState::from_pool(pool.clone()).await.unwrap();
     let (browser_session, grant, _material, _session_key) =
         seed_persisted_session_grant(&mut state).await;
-    let retired_station_token = state.token_with_scope("urn:arkret:station:session.bind").await;
+    let retired_station_token = state
+        .token_with_scope("urn:arkret:station:session.bind")
+        .await;
     let admin_token = state.token_with_scope("urn:coauth:admin").await;
 
     // The deployment-internal shared secret does not authorize the product

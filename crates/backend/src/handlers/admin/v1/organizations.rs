@@ -168,11 +168,11 @@ async fn verify_organization_controller_proof(
         crate::handlers::arkret::did_document_verification_methods(&resolution.document),
     )
     .map_err(|error| AppError::bad_request(format!("controller_proof_jws_invalid: {error}")))?;
-    let method =
-        crate::handlers::arkret::find_verification_method(&resolution.document, &verification_method)
-            .ok_or_else(|| {
-                AppError::bad_request("controller proof verification method not found")
-            })?;
+    let method = crate::handlers::arkret::find_verification_method(
+        &resolution.document,
+        &verification_method,
+    )
+    .ok_or_else(|| AppError::bad_request("controller proof verification method not found"))?;
     if crate::handlers::arkret::verification_method_controller(method)
         != Some(body.organization_did.as_str())
     {

@@ -202,7 +202,6 @@ impl Options {
                 station_admin.clone(),
                 url_builder.clone(),
                 &site_config,
-                encrypter.clone(),
                 shutdown.soft_shutdown_token(),
                 shutdown.task_tracker(),
             )

@@ -10,10 +10,10 @@
 //! document model, paired with read-only inspection and JOSE helpers over
 //! `raw_properties`.
 
-pub use arkret_models_identity::DidDocument;
 use arkret_identity::test_material::{
     FormalTestMaterialPolicyError, PublicKeyFingerprintInput, enforce_formal_test_material_policy,
 };
+pub use arkret_models_identity::DidDocument;
 use arkret_signatures::proof::PublicKeyMaterial;
 use coauth_jose::jwk::{JsonWebKeyPublicParameters, PublicJsonWebKey};
 use ed25519_dalek::VerifyingKey;

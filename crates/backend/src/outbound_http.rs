@@ -852,9 +852,10 @@ mod tests {
             rustls::NamedGroup::X25519MLKEM768
         );
 
-        let custom_roots =
-            arkret_http_client::pq_hybrid_rustls_client_config_with_roots(rustls::RootCertStore::empty())
-                .expect("PQ-hybrid custom root config builds");
+        let custom_roots = arkret_http_client::pq_hybrid_rustls_client_config_with_roots(
+            rustls::RootCertStore::empty(),
+        )
+        .expect("PQ-hybrid custom root config builds");
         assert_eq!(custom_roots.crypto_provider().kx_groups.len(), 1);
         assert_eq!(
             custom_roots.crypto_provider().kx_groups[0].name(),

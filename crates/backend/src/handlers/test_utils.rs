@@ -51,7 +51,6 @@ use crate::policy::PolicyFactory;
 use crate::salvo_utils::cookies::{CookieJar, CookieManager};
 use crate::services::account_claims::account_claims_service;
 use crate::services::admin_invite_review::admin_invite_review_service;
-use crate::services::did_resolver::default_did_resolver_service;
 use crate::services::principal_facade::DbConnectorAdmin;
 use crate::services::risk_action_proposals::risk_action_proposals_service;
 use crate::services::risk_action_state::default_risk_action_state_service;
@@ -578,7 +577,6 @@ impl TestState {
             station_admin.clone(),
             url_builder.clone(),
             &site_config,
-            encrypter.clone(),
             shutdown_token.child_token(),
         )
         .await

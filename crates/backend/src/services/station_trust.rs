@@ -434,7 +434,7 @@ pub async fn verify_station_identity(
         "principal_trust_describe",
         describe_url,
         outbound_http::DESCRIBE_MAX_BYTES,
-        )
+    )
     .await?;
     let description: ServiceDescribe = serde_json::from_slice(&describe_bytes)
         .map_err(|error| TrustVerificationError::InvalidEvidence(error.to_string()))?;
@@ -550,7 +550,7 @@ pub async fn verify_station_identity(
         "principal_trust_resolution_record",
         record_url.clone(),
         AUTHENTICATED_RESOLUTION_MAX_BYTES,
-        )
+    )
     .await?;
     let authenticated_resolution: AuthenticatedServiceResolution =
         arkret_canonical::canonical::from_canonical_json_slice(&record_bytes)

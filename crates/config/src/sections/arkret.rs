@@ -107,9 +107,7 @@ impl PqHybridTlsProbeState {
     /// Build a probe state seeded with a fixed optional value (for tests).
     #[must_use]
     pub fn from_value(value: Option<String>) -> Self {
-        let normalized = value
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty());
+        let normalized = value.map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         Self(std::sync::Arc::new(std::sync::RwLock::new(normalized)))
     }
 
@@ -523,9 +521,7 @@ impl ArkretConfig {
     /// Return true when the PQ-hybrid TLS deployment probe is verified.
     #[must_use]
     pub fn pq_hybrid_tls_probe_verified(&self) -> bool {
-        Self::pq_hybrid_tls_probe_verified_from_value(
-            self.pq_hybrid_tls_probe.current().as_deref(),
-        )
+        Self::pq_hybrid_tls_probe_verified_from_value(self.pq_hybrid_tls_probe.current().as_deref())
     }
 
     /// Return true when an explicit probe value is already configured.

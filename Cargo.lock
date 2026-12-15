@@ -1903,7 +1903,6 @@ dependencies = [
  "chrono",
  "coauth-data",
  "coauth-i18n",
- "coauth-keyring",
  "coauth-messaging",
  "coauth-oauth-types",
  "coauth-principal",

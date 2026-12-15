@@ -68,7 +68,9 @@ fn validate_approval_timestamp_and_nonce<'a>(
     approval_nonce: Option<&'a str>,
 ) -> Result<(DateTime<Utc>, &'a str), AppError> {
     let approved_at = approval_approved_at.ok_or_else(|| {
-        AppError::bad_request("approval_approved_at_required: approval_proof requires approval_approved_at")
+        AppError::bad_request(
+            "approval_approved_at_required: approval_proof requires approval_approved_at",
+        )
     })?;
     let nonce = approval_nonce
         .map(str::trim)
@@ -88,7 +90,11 @@ fn validate_approval_timestamp_and_nonce<'a>(
     Ok((approved_at, nonce))
 }
 
-fn revocation_replay_digest(approved_by: &Did, operation: &str, nonce: &str) -> Result<String, AppError> {
+fn revocation_replay_digest(
+    approved_by: &Did,
+    operation: &str,
+    nonce: &str,
+) -> Result<String, AppError> {
     let scope = serde_json::json!({
         "kind": "admin_revocation_approval",
         "approved_by": approved_by.as_str(),

@@ -1238,7 +1238,8 @@ fn all_five_key_dimensions_project_onto_distinct_columns() {
     assert_eq!(columns.policy_digest, digest('b').as_str());
     assert_eq!(columns.verification_method, None);
 
-    let method = arkret_wire::DidUrl::new("did:webvh:ztest:alice.example#key-1".to_owned()).unwrap();
+    let method =
+        arkret_wire::DidUrl::new("did:webvh:ztest:alice.example#key-1".to_owned()).unwrap();
     /// A named single-dimension mutation of the binding key.
     type NamedKeyMutation = (&'static str, Box<dyn Fn(&mut VerifiedDidBindingKey)>);
 
@@ -1319,7 +1320,8 @@ fn a_tampered_row_is_discarded_rather_than_trusted() {
 
     // 2. The document was swapped for one belonging to another DID.
     let mut swapped_subject = pristine.clone();
-    swapped_subject.accepted["document"]["id"] = serde_json::json!("did:webvh:ztest:mallory.example");
+    swapped_subject.accepted["document"]["id"] =
+        serde_json::json!("did:webvh:ztest:mallory.example");
     assert!(
         decode_row(&key, swapped_subject).is_none(),
         "a document belonging to another DID must be discarded"
@@ -1377,7 +1379,10 @@ fn the_invalidation_selector_keeps_its_semantics_in_columns() {
         );
     let columns = invalidation_columns(&selector);
     assert!(!columns.is_empty());
-    assert_eq!(columns.did.as_deref(), Some("did:webvh:ztest:alice.example"));
+    assert_eq!(
+        columns.did.as_deref(),
+        Some("did:webvh:ztest:alice.example")
+    );
     assert_eq!(
         columns.trust_domain.as_deref(),
         Some("ak:trust_domain:auth.production")
@@ -1422,8 +1427,8 @@ fn principal_and_admin_action_purposes_reject_did_web() {
         now,
     )
     .expect("AccountBinding remains constructible for did:web");
-    let mirror_error = mirrored_acceptance(&account_binding, DidBindingPurpose::Principal)
-        .unwrap_err();
+    let mirror_error =
+        mirrored_acceptance(&account_binding, DidBindingPurpose::Principal).unwrap_err();
     assert!(matches!(
         mirror_error,
         DidBindingError::UnsupportedMethodForPurpose { .. }

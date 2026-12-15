@@ -377,8 +377,7 @@ pub async fn revoke_account_device(
     // Same atomic cascade as the flat endpoint, scoped strictly to
     // `account_id`: device-revoke audit entry + every active session grant
     // for `(account_id, device_id)`, committed together.
-    let outcome =
-        cascade_revoke_session_grants(&mut repo, &*clock, &device_id, Some(account_id))
+    let outcome = cascade_revoke_session_grants(&mut repo, &*clock, &device_id, Some(account_id))
         .await
         .map_err(AppError::internal)?;
 

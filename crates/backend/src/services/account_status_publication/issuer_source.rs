@@ -395,7 +395,9 @@ pub(crate) mod fixtures {
             station_id: &DidCoreId,
             user: &coauth_data::User,
         ) -> Result<Did, crate::services::session_grant::SessionGrantError> {
-            self.inner.primary_did_for_user(repo, station_id, user).await
+            self.inner
+                .primary_did_for_user(repo, station_id, user)
+                .await
         }
         fn delegated_resolver(&self, config: &coauth_config::ArkretConfig) -> Option<String> {
             self.inner.delegated_resolver(config)

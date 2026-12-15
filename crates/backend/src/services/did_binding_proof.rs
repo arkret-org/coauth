@@ -178,9 +178,11 @@ pub(crate) fn verify_detached_jws_with_sdk(
                 == Some(verification_method.as_str())
         })
         .ok_or_else(|| SdkJwsVerifyError::MethodNotFound(verification_method.clone()))?;
-    let controller = crate::handlers::arkret::verification_method_controller(method)
-        .ok_or_else(|| {
-            SdkJwsVerifyError::UnsupportedJwk("verification method is missing controller".to_owned())
+    let controller =
+        crate::handlers::arkret::verification_method_controller(method).ok_or_else(|| {
+            SdkJwsVerifyError::UnsupportedJwk(
+                "verification method is missing controller".to_owned(),
+            )
         })?;
     crate::handlers::arkret::enforce_formal_verification_method_admission(method, controller, None)
         .map_err(|error| match error {
@@ -460,7 +462,8 @@ mod tests {
         let seed: [u8; 32] = std::array::from_fn(|index| index as u8);
         let (proof, challenge, mut resolution, account_id, subject, audience, trust_domain) =
             fixture_with_seed(seed);
-        let method = &crate::handlers::arkret::did_document_verification_methods(&resolution.document)[0];
+        let method =
+            &crate::handlers::arkret::did_document_verification_methods(&resolution.document)[0];
         let material = crate::handlers::arkret::verification_method_material(method).unwrap();
         assert!(verify_detached_ed25519_signature(
             &material,
