@@ -1811,7 +1811,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 return Ok(SessionBudgetCheck::Unknown);
             }
             Ok(SessionBudgetCheck::Current {
-                operation: operation.clone(),
+                operation: Box::new(operation.clone()),
                 started_at,
                 checked_at: now,
                 expires_at: live.expires_at,
