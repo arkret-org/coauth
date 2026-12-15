@@ -653,7 +653,7 @@ fn validate_issuer_signer_evidence_delivery(
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
 ) -> Result<(), AgentAuthRejection> {
     view.current_signer_evidence
-        .validate_against(&view.signer_resolution_evidence_ref)
+        .validate_against(&view.current_signer_evidence.signer_resolution_evidence_ref)
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let source = &view.current_key_authorization;
     source
@@ -2002,10 +2002,9 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
             },
         )),
         current_signer_evidence: KeyStateCurrentSignerEvidence {
-            signer_resolution_evidence_ref: evidence_ref.clone(),
+            signer_resolution_evidence_ref: evidence_ref,
             authenticated_signer_evidence: evidence,
         },
-        signer_resolution_evidence_ref: evidence_ref,
         verified_birth: AgentVerifiedBirth {
             provision_event_ref: arkret_identifiers::EventId::from_digest(
                 arkret_canonical::DigestSuite::Sha256,

@@ -2148,7 +2148,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
         request_digest: &arkret_identifiers::Hash,
         device_id: &arkret_identifiers::DeviceId,
-        authorized_event_ref: &arkret_wire::CommittedEventRef,
+        authorized_event_ref: &arkret_wire::EventId,
         canonical_outcome: &[u8],
         now: DateTime<Utc>,
     ) -> Result<DevicePairingAdmissionCommit, Self::Error> {

@@ -192,7 +192,7 @@ pub struct DevicePairingPendingRecord {
     pub finalize_outcome: Option<Vec<u8>>,
     pub admission: Option<DevicePairingAdmissionRecord>,
     pub authorized_device_id: Option<arkret_identifiers::DeviceId>,
-    pub authorized_event_ref: Option<arkret_wire::CommittedEventRef>,
+    pub authorized_event_ref: Option<arkret_wire::EventId>,
     pub expires_at: DateTime<Utc>,
 }
 

@@ -63,6 +63,7 @@ fn require_bound_device_id<'a>(
 
 fn validate_human_refresh_before_reservation(
     body: &HumanSessionGrantRefreshRequestBody,
+    session_grant: &arkret_identifiers::SessionGrantSecret,
     prior_grant: &coauth_data::SessionGrant,
     prior_payload: &SessionGrantMetadata,
     holder_jkt: &str,
@@ -87,7 +88,7 @@ fn validate_human_refresh_before_reservation(
     }
     let audience_id = prior_grant.audience_id.clone();
     let expected_digest = session_grant_refresh_request_digest(
-        &body.session_grant,
+        session_grant,
         &prior_grant.metadata.grant_ref(),
         &prior_payload.account_id.principal_id,
         &body.device_id,
@@ -158,49 +159,50 @@ pub async fn refresh_session_grant(
         )
     })?;
 
-    let body: SessionGrantRefreshRequestBody = req
-        .parse_json()
-        .await
-        .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    body.validate().map_err(|error| {
-        ArkretRouteError::coded(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            arkret_wire::ErrorCode::SCHEMA_VIOLATION,
-            error.to_string(),
-        )
-    })?;
-    let (session_grant, requested_audience, request_digest) = match &body {
-        SessionGrantRefreshRequestBody::Human(request) => (
-            &request.session_grant,
-            request.audience_id.as_ref(),
-            &request
-                .accepted_device_possession_proof
-                .session_intent_digest,
-        ),
-        SessionGrantRefreshRequestBody::Agent(request) => (
-            &request.session_grant,
-            request.audience_id.as_ref(),
-            &request.agent_session_refresh_proof.request_canonical_digest,
-        ),
-    };
     let presented_grant =
         crate::services::dpop::dpop_authorization_token(req).ok_or_else(|| {
             ArkretRouteError::Unauthorized(
                 "Authorization: DPoP <session_grant> is required".to_owned(),
             )
         })?;
-    if presented_grant != session_grant.as_str() {
-        return Err(ArkretRouteError::Unauthorized(
-            "DPoP authorization credential does not match session_grant".to_owned(),
-        ));
-    }
+    let session_grant =
+        arkret_identifiers::SessionGrantSecret::new(presented_grant.to_owned()).map_err(|error| {
+                ArkretRouteError::Unauthorized(format!(
+                    "Authorization: DPoP <session_grant> is invalid: {error}"
+                ))
+            },
+        )?;
+
+    let body: SessionGrantRefreshRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
+    body.validate(&session_grant).map_err(|error| {
+        ArkretRouteError::coded(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            arkret_wire::ErrorCode::SCHEMA_VIOLATION,
+            error.to_string(),
+        )
+    })?;
+    let (requested_audience, request_digest) = match &body {
+        SessionGrantRefreshRequestBody::Human(request) => (
+            request.audience_id.as_ref(),
+            &request
+                .accepted_device_possession_proof
+                .session_intent_digest,
+        ),
+        SessionGrantRefreshRequestBody::Agent(request) => (
+            request.audience_id.as_ref(),
+            &request.agent_session_refresh_proof.request_canonical_digest,
+        ),
+    };
 
     // The exact issuer-local record, never token contents, is the metadata authority.
     let issuer_id = crate::services::station_trust::owning_station_id_for(&arkret_config);
     let mut repo = depot.repo().await?;
     let prior_grant = repo
         .oauth_session_grant()
-        .lookup_by_secret(&issuer_id, session_grant)
+        .lookup_by_secret(&issuer_id, &session_grant)
         .await?
         .ok_or_else(|| {
             ArkretRouteError::coded(
@@ -252,6 +254,7 @@ pub async fn refresh_session_grant(
         ) => {
             validate_human_refresh_before_reservation(
                 request,
+                &session_grant,
                 &prior_grant,
                 &prior_payload,
                 &verification.jkt,
@@ -467,7 +470,7 @@ pub async fn refresh_session_grant(
             &depot.encrypter()?,
             &arkret_config,
             &prior_payload,
-            &agent_request.session_grant,
+            &session_grant,
             agent_request,
             proof,
         )

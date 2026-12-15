@@ -54,7 +54,7 @@ async fn reserve_issue_operation(
             serde_json::json!({
                 "proof_kind": "account_handoff",
                 "account_id": request.accepted_device_possession_proof.account_id,
-                "request_id": request.request_id,
+                "request_id": request.accepted_device_possession_proof.request_id,
             }),
             None,
         ),
@@ -633,7 +633,7 @@ async fn issue_account_handoff_session_grant(
         &handoff,
         AccountHandoffAllowedOperation::IssueSessionGrant,
     )?;
-    if dpop.jkt != handoff.cnf_jkt || body.audience_id.as_str() != handoff.audience_id {
+    if dpop.jkt != handoff.cnf_jkt || proof.audience_id.as_str() != handoff.audience_id {
         repo.cancel().await.ok();
         return Err(proof_invalid(
             "AccountHandoff holder key or audience_id does not match",
@@ -658,7 +658,7 @@ async fn issue_account_handoff_session_grant(
         .principal_did()
         .get_for_user_and_audience(&user, &handoff.audience_id)
         .await?
-        .filter(|binding| binding.principal_id == body.principal_id)
+        .filter(|binding| binding.principal_id == proof.account_id.principal_id)
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::NOT_FOUND,
@@ -698,7 +698,7 @@ async fn issue_account_handoff_session_grant(
     let handoff_expires_at = handoff.expires_at;
     repo.cancel().await.ok();
 
-    let device_id = body.device_id.clone();
+    let device_id = proof.device_id.clone();
     let device_admission = acquire_private_current_device_admission(
         depot,
         &binding.account_id,
@@ -749,7 +749,7 @@ async fn issue_account_handoff_session_grant(
         session_public_key: arkret_models_identity::CanonicalSessionPublicJwk::new(
             &material.session_public_key,
         )?,
-        audience_id: body.audience_id.clone(),
+        audience_id: proof.audience_id.clone(),
         granted_scope: material.scopes.clone(),
         previous_session_grant_id: None,
     };
@@ -1313,15 +1313,24 @@ async fn issue_agent_key_proof_session_grant(
         ));
     }
 
-    let body_dpop = verify_agent_body_dpop(
-        &dpop_binding.jkt,
-        &body.dpop_binding_proof,
-        req.method().as_str(),
-        &crate::services::dpop::dpop_htu(&url_builder.http_base(), req),
-        clock.now(),
-    )?;
-    let body_dpop_valid_through = crate::services::dpop::verified_proof_valid_through(&body_dpop)
-        .map_err(|error| grant_proof_invalid(error.to_string()))?;
+    let header_dpop_raw = crate::services::dpop::dpop_header_from_request(req)
+        .ok_or_else(|| grant_proof_invalid("agent DPoP header missing"))?;
+    let reuse_header_dpop =
+        header_dpop_raw.as_bytes() == body.dpop_binding_proof.proof_jwt.as_bytes();
+    let (body_dpop_jti, body_dpop_valid_through) = if reuse_header_dpop {
+        (dpop_binding.jti.clone(), dpop_binding.valid_through)
+    } else {
+        let body_dpop = verify_agent_body_dpop(
+            &dpop_binding.jkt,
+            &body.dpop_binding_proof,
+            req.method().as_str(),
+            &crate::services::dpop::dpop_htu(&url_builder.http_base(), req),
+            clock.now(),
+        )?;
+        let valid_through = crate::services::dpop::verified_proof_valid_through(&body_dpop)
+            .map_err(|error| grant_proof_invalid(error.to_string()))?;
+        (body_dpop.claims.jti, valid_through)
+    };
 
     let agent_id = body.principal_id.as_str();
     let authoritative_agent = match enforce_authoritative_agent_lifecycle(
@@ -1506,11 +1515,11 @@ async fn issue_agent_key_proof_session_grant(
                 repo.cancel().await.ok();
                 return Err(grant_proof_invalid("agent DPoP JTI was already consumed"));
             }
-            if body_dpop.claims.jti != dpop_binding.jti
+            if !reuse_header_dpop
                 && !repo
                     .dpop_replay()
                     .consume_jti(crate::services::dpop::dpop_replay_record(
-                        &body_dpop.claims.jti,
+                        &body_dpop_jti,
                         clock.now(),
                     ))
                     .await?
@@ -1573,9 +1582,16 @@ async fn issue_agent_key_proof_session_grant(
 }
 
 fn require_principal_id(raw_body: &serde_json::Value) -> Result<(), ArkretRouteError> {
-    if raw_body
+    let top_level = raw_body
         .get("principal_id")
-        .and_then(serde_json::Value::as_str)
+        .and_then(serde_json::Value::as_str);
+    let human_proof = raw_body
+        .get("accepted_device_possession_proof")
+        .and_then(|proof| proof.get("account_id"))
+        .and_then(|account| account.get("principal_id"))
+        .and_then(serde_json::Value::as_str);
+    if top_level
+        .or(human_proof)
         .is_none_or(|principal_id| principal_id.trim().is_empty())
     {
         return Err(ArkretRouteError::coded(

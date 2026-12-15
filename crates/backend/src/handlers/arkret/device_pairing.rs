@@ -871,12 +871,7 @@ async fn resume_device_pairing_admission(
         commit
     };
 
-    let authorized_event_ref = CommittedEventRef {
-        event_id: commit.event_ref.clone(),
-        commit_id: commit.commit_id.clone(),
-        stream_ref: commit.stream_ref.clone(),
-        stream_position: commit.stream_position,
-    };
+    let authorized_event_ref = commit.event_ref.clone();
     let payload = DeviceAuthorizePayload::try_from(&event_submission.event)
         .map_err(|_| pairing_temporarily_unavailable())?;
     let outcome = AccountDevicePairResponseBody {
@@ -1206,15 +1201,13 @@ pub async fn claim_device_pairing_code(
         return Err(ArkretRouteError::NotFound);
     }
 
+    let arkret_config = depot.arkret_config()?;
+    let station = arkret_config
+        .owning_station()
+        .ok_or_else(pairing_temporarily_unavailable)?;
     let outcome = DevicePairingCodeClaimResponseBody {
-        device_pairing_request_id: record.device_pairing_request_id.clone(),
         bootstrap: DevicePairingBootstrap {
-            arkret_base_url: depot
-                .url_builder()?
-                .http_base()
-                .as_str()
-                .trim_end_matches('/')
-                .to_owned(),
+            arkret_base_url: station.endpoint.origin().ascii_serialization(),
             device_pairing_request_id: record.device_pairing_request_id,
             pairing_code: record.pairing_code,
             new_device_public_key: record.new_device_public_key,
