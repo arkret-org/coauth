@@ -2248,7 +2248,8 @@ mod tests {
             "ak.self.committed_event.resource.get.v1",
             "ak.self.committed_event.stream.subscribe.v1",
             "ak.self.keys.keypackages.command.consume.v1",
-            "ak.self.keys.keypackages.command.revoke.v1",
+            "ak.self.keys.keypackages.read.claim.v1",
+            "ak.self.keys.keypackages.read.disposal.v1",
             "ak.self.keys.keypackages.upload.create.v1",
             "ak.self.signal.command.send.v1",
         ]
@@ -2560,6 +2561,8 @@ mod tests {
                 "ak.reaction.add".to_owned(),
                 "ak.self.keys.keypackages.upload.create.v1".to_owned(),
                 "ak.self.keys.keypackages.command.consume.v1".to_owned(),
+                "ak.self.keys.keypackages.read.claim.v1".to_owned(),
+                "ak.self.keys.keypackages.read.disposal.v1".to_owned(),
                 "ak.self.device_messages.read.list.v1".to_owned(),
                 "ak.self.device_messages.command.ack.v1".to_owned(),
             ],
@@ -2575,6 +2578,8 @@ mod tests {
                 "ak.self.device_messages.read.list.v1".to_owned(),
                 "ak.self.events.command.submit.v1".to_owned(),
                 "ak.self.keys.keypackages.command.consume.v1".to_owned(),
+                "ak.self.keys.keypackages.read.claim.v1".to_owned(),
+                "ak.self.keys.keypackages.read.disposal.v1".to_owned(),
                 "ak.self.keys.keypackages.upload.create.v1".to_owned(),
                 "ak.self.signal.command.send.v1".to_owned(),
             ]
@@ -2587,6 +2592,8 @@ mod tests {
             "ak.self.device_messages.command.ack.v1",
             "ak.self.device_messages.read.list.v1",
             "ak.self.keys.keypackages.command.consume.v1",
+            "ak.self.keys.keypackages.read.claim.v1",
+            "ak.self.keys.keypackages.read.disposal.v1",
             "ak.self.keys.keypackages.upload.create.v1",
         ]
         .map(str::to_owned);
