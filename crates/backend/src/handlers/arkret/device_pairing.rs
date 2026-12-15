@@ -18,9 +18,7 @@ use arkret_models_identity::{
 use arkret_signatures::device_pairing::{
     ServerDevicePairingChallenge, verify_server_device_pairing_target_proof,
 };
-use arkret_wire::{
-    AuthorityCommitStatus, AuthorityRejectionStatus, CommittedEventRef, Hash, StreamRef,
-};
+use arkret_wire::{AuthorityCommitStatus, AuthorityRejectionStatus, Hash, StreamRef};
 use base64ct::{Base64UrlUnpadded, Encoding as _};
 use chrono::Duration;
 use coauth_data::user::{PrincipalDidRepository as _, UserRepository as _};
@@ -230,7 +228,7 @@ pub async fn private_resolve_device_pairing_adapter(
         })
         .ok_or_else(internal_not_found)?;
     let outcome = DevicePairingBootstrap {
-        arkret_base_url: station.endpoint.origin().ascii_serialization(),
+        arkret_base_url: station.endpoint.as_str().trim_end_matches('/').to_owned(),
         device_pairing_request_id: record.device_pairing_request_id,
         pairing_code: record.pairing_code,
         new_device_public_key: record.new_device_public_key,
@@ -1207,7 +1205,7 @@ pub async fn claim_device_pairing_code(
         .ok_or_else(pairing_temporarily_unavailable)?;
     let outcome = DevicePairingCodeClaimResponseBody {
         bootstrap: DevicePairingBootstrap {
-            arkret_base_url: station.endpoint.origin().ascii_serialization(),
+            arkret_base_url: station.endpoint.as_str().trim_end_matches('/').to_owned(),
             device_pairing_request_id: record.device_pairing_request_id,
             pairing_code: record.pairing_code,
             new_device_public_key: record.new_device_public_key,

@@ -365,12 +365,19 @@ pub(crate) fn dpop_replay_record(jti: &str, now: DateTime<Utc>) -> NewDpopJtiRep
     }
 }
 
+// Both credential fields are non-list fields. Reject ambiguity before any
+// parsing, proof consumption or ledger lookup, including proxy folding.
+fn single_credential_header<'a>(req: &'a salvo::Request, name: &'static str) -> Option<&'a str> {
+    let mut values = req.headers().get_all(name).iter();
+    let value = values.next()?.to_str().ok()?;
+    (values.next().is_none() && !value.is_empty() && !value.contains(',')).then_some(value)
+}
+
 /// Read the `DPoP` header off a salvo request.
 #[must_use]
 pub fn dpop_header_from_request(req: &salvo::Request) -> Option<String> {
-    req.headers()
-        .get("dpop")
-        .and_then(|value| value.to_str().ok())
+    single_credential_header(req, "dpop")
+        .filter(|value| !value.contains(char::is_whitespace))
         .map(str::to_owned)
 }
 
@@ -380,8 +387,7 @@ pub fn dpop_header_from_request(req: &salvo::Request) -> Option<String> {
 /// values fail closed instead of selecting a compatibility parser.
 #[must_use]
 pub fn dpop_authorization_token(req: &salvo::Request) -> Option<&str> {
-    let header = req.headers().get(http::header::AUTHORIZATION)?;
-    let value = header.to_str().ok()?;
+    let value = single_credential_header(req, "authorization")?;
     let (scheme, token) = value.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("DPoP")
         || token.is_empty()
@@ -405,11 +411,19 @@ pub fn dpop_authorization_token(req: &salvo::Request) -> Option<&str> {
 #[must_use]
 pub fn dpop_htu(public_base_url: &url::Url, req: &salvo::Request) -> String {
     let path = req.uri().path();
-    let scheme = public_base_url.scheme();
-    let host = public_base_url.host_str().unwrap_or("localhost");
-    match public_base_url.port() {
-        Some(port) => format!("{scheme}://{host}:{port}{path}"),
-        None => format!("{scheme}://{host}{path}"),
+    let origin = public_base_url.origin().ascii_serialization();
+    // The deployment may strip the external mount before Salvo routing.
+    // Only restore it for a registered path received at the service root.
+    let mount = public_base_url.path().trim_end_matches('/');
+    if path.starts_with("/_arkret/")
+        && !mount.is_empty()
+        && !path
+            .strip_prefix(mount)
+            .is_some_and(|rest| rest.starts_with("/_arkret/"))
+    {
+        format!("{origin}{mount}{path}")
+    } else {
+        format!("{origin}{path}")
     }
 }
 
@@ -425,6 +439,56 @@ mod tests {
     use rand_core::OsRng;
 
     use super::*;
+
+    #[test]
+    fn gate_dpop_uses_exact_external_mount_once() {
+        let base = url::Url::parse("https://issuer.example:8443/auth/").unwrap();
+        for suffix in [
+            "device-pair",
+            "device-pairing/finalizations",
+            "device-pairing/code-claims",
+            "session-grants/refresh",
+        ] {
+            let path = format!("/_arkret/gate/account/{suffix}");
+            for prefix in ["", "/auth"] {
+                let mut req = salvo::Request::new();
+                *req.uri_mut() = format!("https://internal.invalid{prefix}{path}?ignore")
+                    .parse()
+                    .unwrap();
+                assert_eq!(
+                    dpop_htu(&base, &req),
+                    format!("https://issuer.example:8443/auth{path}")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_requires_one_unfolded_presentation_and_one_proof() {
+        for (name, value, other) in [
+            ("Authorization", "DPoP grant", "DPoP other"),
+            ("DPoP", "header.payload.proof", "other.jwt.proof"),
+        ] {
+            let read = |values: &[&str]| {
+                let mut req = salvo::Request::new();
+                for value in values {
+                    req.headers_mut().append(name, value.parse().unwrap());
+                }
+                if name == "DPoP" {
+                    dpop_header_from_request(&req)
+                } else {
+                    dpop_authorization_token(&req).map(str::to_owned)
+                }
+            };
+            assert!(read(&[value]).is_some());
+            assert!(read(&[]).is_none());
+            for duplicate in [value, other] {
+                assert!(read(&[value, duplicate]).is_none());
+                assert!(read(&[&format!("{value},{duplicate}")]).is_none());
+                assert!(read(&[&format!("{value}, {duplicate}")]).is_none());
+            }
+        }
+    }
 
     fn sign_proof(claims: &VerifiedDpopClaims, signing: &SigningKey) -> String {
         let verifying = signing.verifying_key();

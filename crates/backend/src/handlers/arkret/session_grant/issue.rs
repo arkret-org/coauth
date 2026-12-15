@@ -1327,6 +1327,12 @@ async fn issue_agent_key_proof_session_grant(
             &crate::services::dpop::dpop_htu(&url_builder.http_base(), req),
             clock.now(),
         )?;
+        if body_dpop.claims.jti == dpop_binding.jti {
+            repo.cancel().await.ok();
+            return Err(grant_proof_invalid(
+                "distinct Agent DPoP proofs share a JTI",
+            ));
+        }
         let valid_through = crate::services::dpop::verified_proof_valid_through(&body_dpop)
             .map_err(|error| grant_proof_invalid(error.to_string()))?;
         (body_dpop.claims.jti, valid_through)

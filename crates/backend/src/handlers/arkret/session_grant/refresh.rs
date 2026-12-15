@@ -130,7 +130,7 @@ fn ensure_refreshable_credential_class(
 ///
 /// * A `DPoP` header that proves possession of the same key the existing grant is bound to
 ///   (`cnf.jkt` on the old grant must match the new proof's `jkt`).
-/// * A request body carrying the prior opaque credential, the bound `device_id`, and a fresh
+/// * The unique Authorization header carries the prior opaque credential. The body binds a fresh
 ///   human-device DID proof over the soft-logout restore transcript.
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject, responses((status_code = 200, description = "Accepted", body = arkret_models_identity::SessionGrantResponseBody))))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
@@ -139,13 +139,6 @@ pub async fn refresh_session_grant(
     depot: &Depot,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
     use crate::services::dpop::{DpopVerifier, dpop_header_from_request, dpop_htu};
-
-    let url_builder = depot.url_builder()?;
-    let arkret_config = depot.arkret_config()?;
-    let keyring = depot.keyring()?;
-    let http_client = depot.http_client()?;
-    let clock = crate::handlers::make_clock();
-    let mut rng = crate::handlers::make_rng();
 
     // 1. DPoP proof must be present — the refresh endpoint is the canonical proof-of-possession
     //    check.
@@ -184,6 +177,13 @@ pub async fn refresh_session_grant(
             error.to_string(),
         )
     })?;
+    let url_builder = depot.url_builder()?;
+    let arkret_config = depot.arkret_config()?;
+    let keyring = depot.keyring()?;
+    let http_client = depot.http_client()?;
+    let clock = crate::handlers::make_clock();
+    let mut rng = crate::handlers::make_rng();
+
     let (requested_audience, request_digest) = match &body {
         SessionGrantRefreshRequestBody::Human(request) => (
             request.audience_id.as_ref(),
@@ -1122,6 +1122,48 @@ mod tests {
             }
             other => panic!("expected coded error, got {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn refresh_router_rejects_ambiguous_transport_before_repository_access() {
+        use salvo::test::TestClient;
+        let path = "_arkret/gate/account/session-grants/refresh";
+        let service =
+            salvo::Service::new(salvo::Router::with_path(path).post(refresh_session_grant));
+        let auth = format!(
+            "DPoP {}",
+            arkret_identifiers::SessionGrantSecret::from_bytes([9; 32]).as_str()
+        );
+        let proof = "test.header.proof";
+        // No repository or issuer configuration is installed. Selection of
+        // one value from a repeated credential would reach the wrong error.
+        for (name, value) in [("authorization", auth.as_str()), ("dpop", proof)] {
+            for alternate in [value, "other"] {
+                for folded in [false, true] {
+                    let mut request = TestClient::post(format!("https://issuer.example/{path}"))
+                        .add_header("authorization", auth.as_str(), true)
+                        .add_header("dpop", proof, true);
+                    request = if folded {
+                        request.add_header(name, format!("{value}, {alternate}"), true)
+                    } else {
+                        request.add_header(name, alternate, false)
+                    };
+                    let response = request.json(&serde_json::json!({})).send(&service).await;
+                    assert_eq!(
+                        response.status_code,
+                        Some(StatusCode::UNAUTHORIZED),
+                        "{name} {folded}"
+                    );
+                }
+            }
+        }
+        let response = TestClient::post(format!("https://issuer.example/{path}"))
+            .add_header("authorization", auth.as_str(), true)
+            .add_header("dpop", proof, true)
+            .json(&serde_json::json!({"session_grant": "legacy"}))
+            .send(&service)
+            .await;
+        assert_eq!(response.status_code, Some(StatusCode::BAD_REQUEST));
     }
 
     #[test]
