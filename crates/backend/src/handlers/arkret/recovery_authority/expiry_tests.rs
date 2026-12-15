@@ -9,6 +9,22 @@ use rand_core::SeedableRng as _;
 
 use super::*;
 
+fn fixture_receipt() -> arkret_models_crypto::RecoveryReceipt {
+    let value: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
+    )))
+    .unwrap();
+    serde_json::from_value(
+        value["single_submit_recovery_kat"]["expected_outcome"]["recovery_receipt"].clone(),
+    )
+    .unwrap()
+}
+
+fn fixture_issuer() -> arkret_identifiers::DidCoreId {
+    fixture_receipt().session_grant_ref.issuer_id
+}
+
 fn fixture() -> (
     RecoveryCompletionGrantRequestBody,
     arkret_wire::RecoveryCompletionAttestation,
@@ -90,8 +106,8 @@ async fn seed_first_attempt(
     clock: &MockClock,
     proof_deadline: DateTime<Utc>,
 ) -> Result<Vec<u8>, Box<coauth_data::SessionGrantOperation>> {
-    let issuer = &request.terminal_receipt.session_grant_ref.issuer_id;
-    let account = &request.terminal_receipt.account_id;
+    let issuer = &fixture_issuer();
+    let account = &request.accepted_device_possession_proof.account_id;
     let mut rng = rand_chacha::ChaChaRng::seed_from_u64(19);
     let user = repo
         .user()
@@ -158,7 +174,7 @@ async fn seed_first_attempt(
     };
     metadata.validate().unwrap();
     let outcome = IssueRecoveryCompletionGrantResponseBody {
-        transaction_id: request.terminal_receipt.transaction_id.clone(),
+        transaction_id: request.transaction_id.clone(),
         issued_at: not_before,
         issued_session: SessionGrantResponseBody {
             account_id: account.clone(),
@@ -230,8 +246,8 @@ async fn seed_first_attempt(
             .insert_completion_issuance(NewRecoveryCompletionGrantIssuance {
                 issuer_id: issuer.clone(),
                 account_id: account.clone(),
-                transaction_id: request.terminal_receipt.transaction_id.clone(),
-                terminal_receipt_digest: request.terminal_receipt.receipt_digest().unwrap(),
+                transaction_id: request.transaction_id.clone(),
+                terminal_receipt_digest: request.receipt_digest.clone(),
                 local_account_id: user.id,
                 reanchor_ref: completion.reanchor_event_ref.clone(),
                 device_authorization_ref: completion.device_authorization_event_ref.clone(),
@@ -258,8 +274,8 @@ async fn wait_for_completion_business_lock(
     let identity = arkret_canonical::canonical_json_bytes(&serde_json::json!({
         "issuer_id": issuer,
         "operation": arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_RECOVERY_COMPLETION_GRANT_V1,
-        "account_id": request.terminal_receipt.account_id,
-        "transaction_id": request.terminal_receipt.transaction_id,
+        "account_id": request.accepted_device_possession_proof.account_id,
+        "transaction_id": request.transaction_id,
     })).unwrap();
     let key = coauth_storage_postgres::advisory_lock::advisory_lock_key(&format!(
         "coauth:recovery-completion:{}",
@@ -287,7 +303,7 @@ async fn old_request_waiting_for_the_business_lock_cannot_accept_after_expiry() 
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
     let (request, _) = fixture();
-    let issuer = request.terminal_receipt.session_grant_ref.issuer_id.clone();
+    let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,
     ));
@@ -296,8 +312,8 @@ async fn old_request_waiting_for_the_business_lock_cannot_accept_after_expiry() 
         .recovery_authority()
         .lock_completion_business_key(
             &issuer,
-            &request.terminal_receipt.account_id,
-            &request.terminal_receipt.transaction_id,
+            &request.accepted_device_possession_proof.account_id,
+            &request.transaction_id,
         )
         .await
         .unwrap();
@@ -332,7 +348,7 @@ async fn accepted_before_the_expiry_probe_replays_original_bytes_after_old_pop_e
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
     let (request, completion) = fixture();
-    let issuer = request.terminal_receipt.session_grant_ref.issuer_id.clone();
+    let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,
     ));
@@ -341,8 +357,8 @@ async fn accepted_before_the_expiry_probe_replays_original_bytes_after_old_pop_e
         .recovery_authority()
         .lock_completion_business_key(
             &issuer,
-            &request.terminal_receipt.account_id,
-            &request.terminal_receipt.transaction_id,
+            &request.accepted_device_possession_proof.account_id,
+            &request.transaction_id,
         )
         .await
         .unwrap();
@@ -416,7 +432,11 @@ async fn seed_handoff(
             .unwrap(),
             local_account_id: user.id,
             browser_session_id: Some(browser.id),
-            audience_id: request.terminal_receipt.account_id.station_id.to_string(),
+            audience_id: request
+                .accepted_device_possession_proof
+                .account_id
+                .station_id
+                .to_string(),
             account_subject: request
                 .accepted_device_possession_proof
                 .account_subject
@@ -467,7 +487,7 @@ async fn late_business_lock_cannot_extend_handoff_even_while_inner_pop_is_valid(
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
     let (request, _) = fixture();
-    let issuer = request.terminal_receipt.session_grant_ref.issuer_id.clone();
+    let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,
     ));
@@ -485,8 +505,8 @@ async fn late_business_lock_cannot_extend_handoff_even_while_inner_pop_is_valid(
         .recovery_authority()
         .lock_completion_business_key(
             &issuer,
-            &request.terminal_receipt.account_id,
-            &request.terminal_receipt.transaction_id,
+            &request.accepted_device_possession_proof.account_id,
+            &request.transaction_id,
         )
         .await
         .unwrap();
@@ -540,7 +560,7 @@ async fn revoked_handoff_during_business_lock_wait_is_not_fresh_authentication()
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
     let (request, _) = fixture();
-    let issuer = request.terminal_receipt.session_grant_ref.issuer_id.clone();
+    let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,
     ));
@@ -558,8 +578,8 @@ async fn revoked_handoff_during_business_lock_wait_is_not_fresh_authentication()
         .recovery_authority()
         .lock_completion_business_key(
             &issuer,
-            &request.terminal_receipt.account_id,
-            &request.terminal_receipt.transaction_id,
+            &request.accepted_device_possession_proof.account_id,
+            &request.transaction_id,
         )
         .await
         .unwrap();
@@ -663,7 +683,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
         (4, "allow", arkret_wire::ErrorCode::UNAUTHENTICATED),
     ] {
         let (request, completion) = fixture();
-        let issuer = request.terminal_receipt.session_grant_ref.issuer_id.clone();
+        let issuer = fixture_issuer();
         let clock = Arc::new(MockClock::new(
             request.accepted_device_possession_proof.issued_at,
         ));
@@ -682,14 +702,17 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
         .await;
         let before = issuer_and_handoff_snapshot(&pool).await;
         let expected = arkret_models_identity::SessionGrantDeviceBinding {
-            device_id: request.terminal_receipt.new_device_id.clone(),
+            device_id: request.accepted_device_possession_proof.device_id.clone(),
             authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
-            model_generation_ref: request.terminal_receipt.new_model_generation_ref,
+            model_generation_ref: completion.new_model_generation_ref,
         };
         let server = MockServer::start().await;
         let depot = current_device_depot(
             server.uri().parse().unwrap(),
-            &request.terminal_receipt.account_id.station_id,
+            &request
+                .accepted_device_possession_proof
+                .account_id
+                .station_id,
         );
         let current_decision = Arc::new(AtomicU8::new(0));
         let peer_decision = Arc::clone(&current_decision);
@@ -710,7 +733,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                 );
                 assert_eq!(
                     body["account_id"],
-                    serde_json::to_value(&peer_request.terminal_receipt.account_id).unwrap()
+                    serde_json::to_value(&peer_request.accepted_device_possession_proof.account_id).unwrap()
                 );
                 assert_eq!(body["device_id"], serde_json::json!(peer_expected.device_id));
                 assert_eq!(
@@ -728,7 +751,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                 let allow = peer_decision.load(Ordering::SeqCst) == 0 || decision == "allow";
                 let now = peer_clock.now();
                 let mut response = serde_json::json!({
-                    "account_id": peer_request.terminal_receipt.account_id,
+                    "account_id": peer_request.accepted_device_possession_proof.account_id,
                     "device_id": peer_expected.device_id,
                     "authorization_event_id": peer_expected.authorization_event_id,
                     "device_generation_ref": peer_expected.model_generation_ref,
@@ -761,8 +784,8 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
             .recovery_authority()
             .lock_completion_business_key(
                 &issuer,
-                &request.terminal_receipt.account_id,
-                &request.terminal_receipt.transaction_id,
+                &request.accepted_device_possession_proof.account_id,
+                &request.transaction_id,
             )
             .await
             .unwrap();
@@ -785,7 +808,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
             let result = async {
                 let admission = acquire_private_current_device_admission(
                     &depot,
-                    &request.terminal_receipt.account_id,
+                    &request.accepted_device_possession_proof.account_id,
                     expected.device_id.clone(),
                     arkret_wire::DeviceRevocationDeniedAction::SessionGrantIssueOrRefresh,
                     Some(&expected),
@@ -805,8 +828,10 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                 let now =
                     fresh_completion_handoff_at_cut(&mut repo, &handoff, &*next_clock).await?;
                 let proof = &request.accepted_device_possession_proof;
+                let receipt = fixture_receipt();
                 request
                     .validate_first_issue(
+                        &receipt,
                         &candidate_completion,
                         &proof.account_subject,
                         &proof.account_handoff_grant_digest,
@@ -879,7 +904,7 @@ async fn accepted_replay_handoff_remains_fresh_without_readmitting_the_historica
     request
         .validate_exact_replay(
             &request,
-            &request.terminal_receipt.account_id,
+            &request.accepted_device_possession_proof.account_id,
             &handoff.cnf_jkt,
         )
         .unwrap();
@@ -897,26 +922,29 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
     let (request, completion) = fixture();
-    let issuer = request.terminal_receipt.session_grant_ref.issuer_id.clone();
+    let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,
     ));
     let expected = arkret_models_identity::SessionGrantDeviceBinding {
-        device_id: request.terminal_receipt.new_device_id.clone(),
+        device_id: request.accepted_device_possession_proof.device_id.clone(),
         authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
         model_generation_ref: completion.new_model_generation_ref,
     };
     let peer = MockServer::start().await;
     let depot = current_device_depot(
         peer.uri().parse().unwrap(),
-        &request.terminal_receipt.account_id.station_id,
+        &request
+            .accepted_device_possession_proof
+            .account_id
+            .station_id,
     );
     let proof = arkret_wire::AcceptedDevicePossessionProof::Issue(
         request.accepted_device_possession_proof.clone(),
     );
     let peer_clock = Arc::clone(&clock);
     let response_base = serde_json::json!({
-        "account_id":request.terminal_receipt.account_id,
+        "account_id":request.accepted_device_possession_proof.account_id,
         "device_id":expected.device_id,"authorization_event_id":expected.authorization_event_id,
         "device_generation_ref":expected.model_generation_ref,"action_class":"session_grant_issue_or_refresh",
         "intent_digest":request.accepted_device_possession_proof.session_intent_digest,
@@ -941,7 +969,7 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
         .await;
     let observation = acquire_private_current_device_admission(
         &depot,
-        &request.terminal_receipt.account_id,
+        &request.accepted_device_possession_proof.account_id,
         expected.device_id.clone(),
         arkret_wire::DeviceRevocationDeniedAction::SessionGrantIssueOrRefresh,
         Some(&expected),
@@ -962,7 +990,10 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
     // Hold the real last issuer lock, not a process mutex or a fabricated wait.
     let key = coauth_storage_postgres::advisory_lock::advisory_lock_key(&format!(
         "coauth:session-grant-ledger:{issuer}:{}",
-        request.terminal_receipt.account_id.principal_id
+        request
+            .accepted_device_possession_proof
+            .account_id
+            .principal_id
     ));
     let mut holder = coauth_storage_postgres::pool::get_connection(&pool)
         .await
@@ -980,14 +1011,9 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
     let mut waiting = tokio::spawn(async move {
         let mut repo = next_factory.create().await.unwrap();
         assert!(matches!(
-            inspect_completion_attempt(
-                &mut repo,
-                &candidate,
-                &candidate.terminal_receipt.session_grant_ref.issuer_id,
-                &*next_clock
-            )
-            .await
-            .unwrap(),
+            inspect_completion_attempt(&mut repo, &candidate, &fixture_issuer(), &*next_clock)
+                .await
+                .unwrap(),
             CompletionAttempt::Unaccepted
         ));
         let result =
@@ -1036,7 +1062,7 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
         // reserved seed or outcome survived the rolled-back first transaction.
         let renewed = acquire_private_current_device_admission(
             &depot,
-            &request.terminal_receipt.account_id,
+            &request.accepted_device_possession_proof.account_id,
             expected.device_id.clone(),
             arkret_wire::DeviceRevocationDeniedAction::SessionGrantIssueOrRefresh,
             Some(&expected),
@@ -1120,7 +1146,7 @@ async fn final_handoff_row_wait_requires_a_new_clock_and_rollback_before_pop_ren
     let next_clock = Arc::clone(&clock);
     let mut waiting = tokio::spawn(async move {
         let mut repo = next_factory.create().await.unwrap();
-        let issuer = request.terminal_receipt.session_grant_ref.issuer_id.clone();
+        let issuer = fixture_issuer();
         assert!(matches!(
             inspect_completion_attempt(&mut repo, &request, &issuer, &*next_clock)
                 .await
@@ -1250,13 +1276,16 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
     let outer = near_expiry_outer(&handoff, clock.now(), "completion-first-outer-at-last-lock");
     let peer = MockServer::start().await;
     let expected = arkret_models_identity::SessionGrantDeviceBinding {
-        device_id: request.terminal_receipt.new_device_id.clone(),
+        device_id: request.accepted_device_possession_proof.device_id.clone(),
         authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
         model_generation_ref: completion.new_model_generation_ref,
     };
     let depot = current_device_depot(
         peer.uri().parse().unwrap(),
-        &request.terminal_receipt.account_id.station_id,
+        &request
+            .accepted_device_possession_proof
+            .account_id
+            .station_id,
     );
     let proof = arkret_wire::AcceptedDevicePossessionProof::Issue(
         request.accepted_device_possession_proof.clone(),
@@ -1265,7 +1294,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
         .and(path("/_coland/account-authority/current-device/check"))
         .and(header("authorization", "Bearer completion-test-registered-channel"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "account_id":request.terminal_receipt.account_id,"device_id":expected.device_id,
+            "account_id":request.accepted_device_possession_proof.account_id,"device_id":expected.device_id,
             "authorization_event_id":expected.authorization_event_id,"device_generation_ref":expected.model_generation_ref,
             "action_class":"session_grant_issue_or_refresh","intent_digest":request.accepted_device_possession_proof.session_intent_digest,
             "accepted_device_possession_proof_digest":proof.proof_digest().unwrap(),"decision":"allow","linearization_seq":1,
@@ -1275,7 +1304,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
         .expect(1).mount(&peer).await;
     let witness = acquire_private_current_device_admission(
         &depot,
-        &request.terminal_receipt.account_id,
+        &request.accepted_device_possession_proof.account_id,
         expected.device_id.clone(),
         arkret_wire::DeviceRevocationDeniedAction::SessionGrantIssueOrRefresh,
         Some(&expected),
@@ -1289,10 +1318,13 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
     .await
     .unwrap();
     let before = issuer_and_handoff_snapshot(&pool).await;
-    let issuer = &request.terminal_receipt.session_grant_ref.issuer_id;
+    let issuer = &fixture_issuer();
     let key = coauth_storage_postgres::advisory_lock::advisory_lock_key(&format!(
         "coauth:session-grant-ledger:{issuer}:{}",
-        request.terminal_receipt.account_id.principal_id
+        request
+            .accepted_device_possession_proof
+            .account_id
+            .principal_id
     ));
     let mut holder = coauth_storage_postgres::pool::get_connection(&pool)
         .await
@@ -1401,14 +1433,10 @@ async fn outer_expiry_while_waiting_for_jti(accepted_history: bool) {
     let next_clock = Arc::clone(&clock);
     let mut waiting = tokio::spawn(async move {
         let mut repo = next_factory.create().await.unwrap();
-        let state = inspect_completion_attempt(
-            &mut repo,
-            &request,
-            &request.terminal_receipt.session_grant_ref.issuer_id,
-            &*next_clock,
-        )
-        .await
-        .unwrap();
+        let state =
+            inspect_completion_attempt(&mut repo, &request, &fixture_issuer(), &*next_clock)
+                .await
+                .unwrap();
         match state {
             CompletionAttempt::Accepted(record) if accepted_history => {
                 let original: RecoveryCompletionGrantRequestBody =

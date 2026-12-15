@@ -143,20 +143,11 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         request
             .validate_structural()
             .map_err(|_| DatabaseError::invalid_operation())?;
-        let receipt = &request.terminal_receipt;
-        if input.issuer_id != receipt.session_grant_ref.issuer_id
-            || input.account_id != receipt.account_id
-            || input.transaction_id != receipt.transaction_id
-            || input.terminal_receipt_digest
-                != receipt
-                    .receipt_digest()
-                    .map_err(|_| DatabaseError::invalid_operation())?
+        if input.account_id != request.accepted_device_possession_proof.account_id
+            || input.transaction_id != request.transaction_id
+            || input.terminal_receipt_digest != request.receipt_digest
             || input.canonical_request_digest != request.canonical_request_digest
             || arkret_canonical::canonical_json_bytes(&request)? != input.canonical_request
-            || input.new_model_generation_ref != receipt.new_model_generation_ref
-            || input.reanchor_ref.event_id != receipt.recovery_unit.events[0].event.event_id
-            || input.device_authorization_ref.event_id
-                != receipt.recovery_unit.events[1].event.event_id
         {
             return Err(DatabaseError::invalid_operation());
         }

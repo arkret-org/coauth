@@ -52,12 +52,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
     let canonical_request = arkret_canonical::canonical_json_bytes(&request)?;
     let config = depot.arkret_config()?;
     let issuer = owning_station_id_for(&config);
-    let receipt = &request.terminal_receipt;
-    if receipt.session_grant_ref.issuer_id != issuer {
-        return Err(signature_invalid(
-            "historical Recovery record belongs to another issuer",
-        ));
-    }
+    let request_account_id = &request.accepted_device_possession_proof.account_id;
     let operation_identity = request.operation_identity(&issuer)?;
     let request_identity = arkret_canonical::sha256_digest(&operation_identity);
     let (handoff_token, replay_dpop) = verify_account_handoff_holder_without_lookup(req, depot)?;
@@ -75,7 +70,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
     )?;
     if replay_dpop.jkt != handoff.cnf_jkt
         || request.accepted_device_possession_proof.holder_jkt != handoff.cnf_jkt
-        || handoff.audience_id != receipt.account_id.station_id.as_str()
+        || handoff.audience_id != request_account_id.station_id.as_str()
     {
         return Err(signature_invalid(
             "fresh AccountHandoff, DPoP, new holder and full Account disagree",
@@ -85,7 +80,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
         &mut repo,
         handoff.local_account_id,
         &handoff.audience_id,
-        &receipt.account_id,
+        request_account_id,
     )
     .await?;
     let browser_session_id = handoff.browser_session_id.ok_or_else(|| {
@@ -175,9 +170,15 @@ pub async fn issue_recovery_completion_grant_endpoint(
         ));
     }
     let completed = fetch_station_completion(depot, &request).await?;
+    let receipt = &completed.recovery_receipt;
+    if receipt.session_grant_ref.issuer_id != issuer {
+        return Err(signature_invalid(
+            "historical Recovery record belongs to another issuer",
+        ));
+    }
     let completion = &completed.completion_attestation;
     request
-        .validate_completion(completion)
+        .validate_completion(receipt, completion)
         .map_err(|error| failed_precondition(error.to_string()))?;
     if completion.reanchor_event_ref.stream_ref
         != (arkret_wire::StreamRef::Realm {
@@ -315,7 +316,14 @@ pub async fn issue_recovery_completion_grant_endpoint(
     }
     let expires_at = now + config.session_grant_ttl;
     request
-        .validate_first_issue(completion, &subject, &handoff_digest, &dpop.jkt, now)
+        .validate_first_issue(
+            receipt,
+            completion,
+            &subject,
+            &handoff_digest,
+            &dpop.jkt,
+            now,
+        )
         .map_err(|error| signature_invalid(error.to_string()))?;
     let reserved = repo
         .oauth_session_grant()
@@ -447,7 +455,14 @@ pub async fn issue_recovery_completion_grant_endpoint(
         .await;
     }
     request
-        .validate_first_issue(completion, &subject, &handoff_digest, &dpop.jkt, now)
+        .validate_first_issue(
+            receipt,
+            completion,
+            &subject,
+            &handoff_digest,
+            &dpop.jkt,
+            now,
+        )
         .map_err(|error| signature_invalid(error.to_string()))?;
     match current_user.status {
         AccountStatus::Active => {}
@@ -641,11 +656,6 @@ async fn reject_stale_first_attempt(
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
     repo.cancel().await?;
     let issuer = owning_station_id_for(&depot.arkret_config()?);
-    if issuer != request.terminal_receipt.session_grant_ref.issuer_id {
-        return Err(signature_invalid(
-            "completion issuer changed during the first attempt",
-        ));
-    }
     let mut repo = depot.repo().await?;
     let observed = inspect_completion_attempt(&mut repo, request, &issuer, clock).await?;
     let qualification =
@@ -680,14 +690,14 @@ async fn fetch_station_completion(
     depot: &Depot,
     request: &RecoveryCompletionGrantRequestBody,
 ) -> Result<RecoveryTransactionCompletion, ArkretRouteError> {
-    let receipt = &request.terminal_receipt;
+    let account_id = &request.accepted_device_possession_proof.account_id;
     let config = depot.arkret_config()?;
     let destination = config
         .stations
         .iter()
         .find(|server| {
             crate::services::station_trust::effective_audience_shared(server).as_ref()
-                == Some(&receipt.account_id.station_id)
+                == Some(&account_id.station_id)
         })
         .ok_or_else(|| {
             failed_precondition(
@@ -699,14 +709,14 @@ async fn fetch_station_completion(
         &destination.endpoint,
         &http,
         destination.internal_authority_shared_secret(),
-        receipt.account_id.station_id.clone(),
+        account_id.station_id.clone(),
     )
     .map_err(|error| {
         failed_precondition(format!(
             "registered completion channel unavailable: {error}"
         ))
     })?;
-    let result = channel.get_recovery_completion(&receipt.transaction_id).await.map_err(|error| {
+    let result = channel.get_recovery_completion(&request.transaction_id).await.map_err(|error| {
         if matches!(&error, crate::services::peer_protocol_client::PeerProtocolClientError::Status { status: 404, .. }) {
             return failed_precondition("original Station has no visible immutable completion at this authenticated read cut; preserve the frozen Recovery intent");
         }
@@ -722,10 +732,9 @@ async fn fetch_station_completion(
         .validate_structural()
         .map_err(|error| failed_precondition(error.to_string()))?;
     if &completed.account_id.station_id != channel.destination_service_id()
-        || completed.account_id != receipt.account_id
-        || completed.transaction_id != receipt.transaction_id
-        || arkret_canonical::canonical_json_bytes(&completed.recovery_receipt)?
-            != arkret_canonical::canonical_json_bytes(receipt)?
+        || &completed.account_id != account_id
+        || completed.transaction_id != request.transaction_id
+        || completed.recovery_receipt.receipt_digest()? != request.receipt_digest
     {
         return Err(failed_precondition(
             "original Station returned another full signed Recovery",
@@ -920,7 +929,7 @@ async fn exact_replay(
     if record.local_account_id != handoff.local_account_id
         || record.canonical_request != canonical_request
         || record.canonical_request_digest != request.canonical_request_digest
-        || record.terminal_receipt_digest != request.terminal_receipt.receipt_digest()?
+        || record.terminal_receipt_digest != request.receipt_digest
     {
         return Err(duplicate_conflict(
             "completion replay changed the original account or complete request",
@@ -1138,11 +1147,11 @@ async fn replay_after_race(
     clock: &dyn coauth_data::Clock,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
     let issuer = owning_station_id_for(&depot.arkret_config()?);
-    let receipt = &request.terminal_receipt;
+    let account_id = &request.accepted_device_possession_proof.account_id;
     let mut repo = depot.read_repo().await?;
     let record = repo
         .recovery_authority()
-        .lookup_completion_issuance(&issuer, &receipt.account_id, &receipt.transaction_id)
+        .lookup_completion_issuance(&issuer, account_id, &request.transaction_id)
         .await?
         .ok_or_else(indeterminate_replay)?;
     repo.cancel().await?;
@@ -1186,13 +1195,13 @@ async fn inspect_completion_attempt(
     issuer: &arkret_identifiers::DidCoreId,
     clock: &dyn coauth_data::Clock,
 ) -> Result<CompletionAttempt, ArkretRouteError> {
-    let receipt = &request.terminal_receipt;
+    let account_id = &request.accepted_device_possession_proof.account_id;
     repo.recovery_authority()
-        .lock_completion_business_key(issuer, &receipt.account_id, &receipt.transaction_id)
+        .lock_completion_business_key(issuer, account_id, &request.transaction_id)
         .await?;
     if let Some(record) = repo
         .recovery_authority()
-        .lookup_completion_issuance(issuer, &receipt.account_id, &receipt.transaction_id)
+        .lookup_completion_issuance(issuer, account_id, &request.transaction_id)
         .await?
     {
         return Ok(CompletionAttempt::Accepted(Box::new(record)));
