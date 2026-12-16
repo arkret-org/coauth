@@ -3,7 +3,7 @@ use arkret_models_identity::{
     Handle, HandleClaim as HandleClaimPayload, HandleClaimCore, HandleClaimKind, HandleClaimStatus,
     HandleClaimVariant, HandleVisibility, handle_claim_proof_signing_bytes,
 };
-use arkret_wire::{Audience, PayloadProof, PayloadProofPurpose, SchemaId, proof_kind};
+use arkret_wire::{Audience, PayloadProof, PayloadProofPurpose, SchemaId};
 use chrono::{DateTime, Duration, Utc};
 use coauth_config::ArkretConfig;
 use coauth_data::{Clock, UrlBuilder, User};
@@ -202,19 +202,21 @@ fn handle_claim_proof(
         }
     };
     let mut proof = PayloadProof {
-        kind: proof_kind::DETACHED_JWS.to_owned(),
         verification_method,
-        payload_digest,
+        payload_digest: Some(payload_digest),
         created_at,
         domain: Some(domain.to_owned()),
         audience: audience.map(|value| Audience::Single(value.to_owned())),
         proof_purpose: Some(proof_purpose),
-        jws: String::new(),
+        signature: None,
+        jws: Some(String::new()),
     };
-    proof.jws = arkret_signatures::jws::sign_jws_ed25519(
-        &handle_claim_proof_signing_bytes(&proof)?,
-        signing_key,
-    )
-    .map_err(|error| SessionGrantError::Other(anyhow::anyhow!(error)))?;
+    proof.jws = Some(
+        arkret_signatures::jws::sign_jws_ed25519(
+            &handle_claim_proof_signing_bytes(&proof)?,
+            signing_key,
+        )
+        .map_err(|error| SessionGrantError::Other(anyhow::anyhow!(error)))?,
+    );
     Ok(proof)
 }

@@ -653,7 +653,8 @@ fn validate_issuer_signer_evidence_delivery(
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
 ) -> Result<(), AgentAuthRejection> {
     view.current_signer_evidence
-        .validate_against(&view.current_signer_evidence.signer_resolution_evidence_ref)
+        .authenticated_signer_evidence
+        .signer_evidence_ref()
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let source = &view.current_key_authorization;
     source
@@ -1945,7 +1946,7 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
             chrono::Utc::now(),
         )
         .unwrap();
-    let evidence_ref = evidence.signer_evidence_ref().unwrap();
+    let _evidence_ref = evidence.signer_evidence_ref().unwrap();
     let mut auth_event = arkret_wire::test_support::raw_event_for_actor_at(
         arkret_wire::EventKind::AgentKeyAuthorize.as_str(),
         arkret_wire::ScopeRef::Realm {
@@ -1976,13 +1977,10 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
         committed_at: chrono::Utc::now(),
         producer_signer_fact_digest: Some(sample_hash(9)),
         signature: arkret_wire::DetachedObjectSignature {
-            context: arkret_wire::DetachedSignatureContext::StreamCommit,
-            signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
             verification_method: arkret_wire::DidUrl::new(
                 "did:web:station.example#notary-key".to_owned(),
             )
             .unwrap(),
-            signed_digest: sample_hash(8),
             created_at: chrono::Utc::now(),
             signature: arkret_wire::Base64UrlString::new("A".repeat(86)).unwrap(),
         },
@@ -2002,7 +2000,6 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
             },
         )),
         current_signer_evidence: KeyStateCurrentSignerEvidence {
-            signer_resolution_evidence_ref: evidence_ref,
             authenticated_signer_evidence: evidence,
         },
         verified_birth: AgentVerifiedBirth {

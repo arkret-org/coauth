@@ -481,7 +481,6 @@ mod tests {
             issued_at: now,
             expires_at: now + chrono::Duration::minutes(5),
             proof: AgentDetachedJws {
-                kind: arkret_wire::NonEmptyString::new("detached_jws".to_owned()).unwrap(),
                 jws: arkret_wire::NonEmptyString::new("pending".to_owned()).unwrap(),
             },
         };

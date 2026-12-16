@@ -1313,14 +1313,16 @@ mod tests {
         receipt.proof.created_at = receipt.issued_at;
         receipt.proof.verification_method =
             arkret_wire::DidUrl::new(format!("{authority}#account-authority")).unwrap();
-        receipt.proof.payload_digest = receipt.canonical_payload_digest().unwrap();
-        receipt.proof.jws = arkret_signatures::sign_ed25519_detached_jws(
-            &crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
-                &state.keyring.account_authority_seed().unwrap(),
-            ),
-            &receipt.canonical_proof_binding_bytes().unwrap(),
-        )
-        .unwrap();
+        receipt.proof.payload_digest = Some(receipt.canonical_payload_digest().unwrap());
+        receipt.proof.jws = Some(
+            arkret_signatures::sign_ed25519_detached_jws(
+                &crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
+                    &state.keyring.account_authority_seed().unwrap(),
+                ),
+                &receipt.canonical_proof_binding_bytes().unwrap(),
+            )
+            .unwrap(),
+        );
         receipt.validate_shape().unwrap();
         let input = coauth_data::user::VerifiedPrincipalDidBindingInput {
             audience_id: audience.clone(),

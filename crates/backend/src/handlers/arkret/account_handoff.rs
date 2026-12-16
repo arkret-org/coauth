@@ -2,28 +2,27 @@
 use arkret_models_identity::{
     ACCOUNT_HANDOFF_ALLOWED_OPERATIONS, AccountHandoffAllowedOperation, AccountHandoffBinding,
     AccountHandoffRequestBody, AccountOnboardingGoal, AccountOnboardingState,
-    DidBindingChallengeRequestBody, IdentityAbandonmentRequestBody,
-    IdentityBindingChallengeRequestBody,
+    IdentityAbandonmentRequestBody,
 };
 use arkret_signatures::dpop::VerifiedDpopProof;
 use chrono::Duration;
 use coauth_data::{
-    AccountHandoffAuthorizationCheckpoint, AccountHandoffGrant, DidBindingChallengeInput,
-    DidBindingChallengeIssue, IdentityAbandonmentCommit, IdentityAbandonmentCommitInput,
-    IdentityBindingChallengeInput, IdentityBindingChallengeIssue, NewAccountHandoffCreationAttempt,
-    RepositoryAccess as _,
+    AccountHandoffAuthorizationCheckpoint, AccountHandoffGrant, IdentityAbandonmentCommit,
+    IdentityAbandonmentCommitInput, NewAccountHandoffCreationAttempt, RepositoryAccess as _,
 };
 use salvo::prelude::*;
 
 use super::session_grant::map_oidc_exchange_error;
-use super::{ArkretRouteError, DepotExt, trust_domain_for};
+#[cfg(test)]
+use super::trust_domain_for;
+use super::{ArkretRouteError, DepotExt};
 use crate::handlers::account::auth::oidc_bridge::{
     OidcCodeExchangeInput, authenticate_local_handoff_code, exchange_oidc_code_for_account_handoff,
 };
 use crate::handlers::account::auth::{
     DpopSessionBinding, extract_dpop_binding_for_kickoff_without_replay,
 };
-use crate::handlers::{make_clock, make_rng};
+use crate::handlers::make_clock;
 use crate::services::account_handoff::{
     AuthorizationCheckpoint, CreationReservation, canonical_account_handle,
     classify_authorization_checkpoint, classify_reservation, commit_authorized_handoff,
@@ -33,137 +32,9 @@ use crate::services::account_handoff::{
 pub(crate) use crate::services::account_handoff::{account_subject, random_opaque};
 use crate::services::dpop::{DpopVerifier, dpop_header_from_request, dpop_htu, dpop_replay_record};
 
-const IDENTITY_BINDING_CHALLENGE_TTL: Duration = Duration::minutes(5);
 const HANDOFF_ATTEMPT_RETENTION: Duration = Duration::days(7);
 
 use super::canonical_response::ArkretCanonicalJson;
-
-/// `POST /_arkret/gate/account/did-binding-challenges`.
-#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DidBindingChallengeRequestBody))]
-#[cfg_attr(not(feature = "openapi"), salvo::handler)]
-pub async fn issue_did_binding_challenge(
-    req: &mut Request,
-    depot: &Depot,
-) -> Result<Json<arkret_models_identity::DidBindingChallengeResponseBody>, ArkretRouteError> {
-    let (grant, _dpop) = authenticate_account_handoff(
-        req,
-        depot,
-        AccountHandoffAllowedOperation::IssueDidBindingChallenge,
-    )
-    .await?;
-    enforce_handoff_operation(
-        &grant,
-        AccountHandoffAllowedOperation::IssueDidBindingChallenge,
-    )?;
-    let body: DidBindingChallengeRequestBody = req
-        .parse_json()
-        .await
-        .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    let request_digest = body
-        .canonical_request_digest()
-        .map_err(|error| ArkretRouteError::BadRequest(error.to_string()))?;
-
-    let arkret_config = depot.arkret_config()?;
-    let account_subject = account_subject(
-        &crate::services::station_trust::owning_station_id_for(&arkret_config),
-        grant.local_account_id,
-    )?;
-    let url_builder = depot.url_builder()?;
-    let keyring = depot.keyring()?;
-    let resolver = depot.did_resolver_service()?;
-    let mut repo = depot.repo().await?;
-    let resolution = resolver
-        .resolve_did_binding_evidence(
-            &depot.http_client()?,
-            &url_builder,
-            &arkret_config,
-            &keyring,
-            &mut repo,
-            body.did.as_str(),
-        )
-        .await
-        .map_err(|error| {
-            failed_precondition(format!("published DID resolution failed: {error}"))
-        })?;
-    if resolution.document.id.as_str() != body.did.as_str() {
-        return Err(failed_precondition(
-            "resolved DID document does not match the requested did",
-        ));
-    }
-    let (did_version_id, log_head_digest, control_key_digest) =
-        match resolution.closed_method_evidence {
-            Some(arkret_models_identity::IdentityMethodEvidence::DidWebvh {
-                version_id,
-                control_key_digest,
-            }) => (
-                version_id.as_str().to_owned(),
-                resolution.key_log_head.clone().ok_or_else(|| {
-                    failed_precondition("verified DID resolution omits its full entry history pin")
-                })?,
-                control_key_digest,
-            ),
-            None => {
-                return Err(failed_precondition(
-                    "resolver did not return requested closed did_webvh method evidence",
-                ));
-            }
-        };
-    let audience = arkret_identifiers::DidCoreId::new(grant.audience_id.clone())
-        .map_err(|error| failed_precondition(error.to_string()))?;
-    let trust_domain =
-        arkret_identifiers::TrustDomainId::new(trust_domain_for(&url_builder, &arkret_config))
-            .map_err(|error| failed_precondition(error.to_string()))?;
-    let origin =
-        arkret_identifiers::WebOrigin::new(url_builder.http_base().origin().ascii_serialization())
-            .map_err(|error| failed_precondition(error.to_string()))?;
-    let now = make_clock().now();
-    let mut rng = make_rng();
-    let issue = repo
-        .account_handoff()
-        .issue_did_binding_challenge(DidBindingChallengeInput {
-            request_id: body.request_id,
-            request_digest,
-            issuing_handoff_grant_id: grant.id,
-            local_account_id: grant.local_account_id,
-            account_subject,
-            principal_id: body.principal_id,
-            did: body.did,
-            did_version_id,
-            log_head_digest,
-            control_key_digest,
-            witness_evidence: None,
-            challenge_id: random_opaque(&mut *rng, 24),
-            challenge: random_opaque(&mut *rng, 32),
-            dpop_jkt: grant.cnf_jkt,
-            audience_id: audience,
-            origin,
-            trust_domain,
-            issued_at: now,
-            expires_at: now + IDENTITY_BINDING_CHALLENGE_TTL,
-        })
-        .await?;
-    match issue {
-        DidBindingChallengeIssue::Issued(challenge)
-        | DidBindingChallengeIssue::Replay(challenge) => {
-            repo.save().await?;
-            Ok(Json(challenge.wire_outcome()))
-        }
-        DidBindingChallengeIssue::DuplicateConflict => {
-            repo.cancel().await.ok();
-            Err(ArkretRouteError::coded(
-                StatusCode::CONFLICT,
-                arkret_wire::ErrorCode::DUPLICATE_CONFLICT,
-                "request_id was reused for a different published-DID binding challenge",
-            ))
-        }
-        DidBindingChallengeIssue::StaleRequest => {
-            repo.cancel().await.ok();
-            Err(failed_precondition(
-                "published-DID binding challenge request is stale or already consumed",
-            ))
-        }
-    }
-}
 
 /// `POST /_arkret/gate/account/authentication-handoffs`.
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountHandoffRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_identity::AccountHandoffResponseBody))))]
@@ -595,151 +466,6 @@ pub async fn account_onboarding_state(
     Ok(Json(snapshot))
 }
 
-#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = IdentityBindingChallengeRequestBody))]
-#[cfg_attr(not(feature = "openapi"), salvo::handler)]
-pub async fn issue_identity_binding_challenge(
-    req: &mut Request,
-    depot: &Depot,
-) -> Result<Json<arkret_models_identity::IdentityBindingChallengeResponseBody>, ArkretRouteError> {
-    let (grant, _dpop) = authenticate_account_handoff(
-        req,
-        depot,
-        AccountHandoffAllowedOperation::IssueIdentityBindingChallenge,
-    )
-    .await?;
-    enforce_handoff_operation(
-        &grant,
-        AccountHandoffAllowedOperation::IssueIdentityBindingChallenge,
-    )?;
-    let body: IdentityBindingChallengeRequestBody = req
-        .parse_json()
-        .await
-        .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    let request_digest = body
-        .canonical_request_digest()
-        .map_err(|error| ArkretRouteError::BadRequest(error.to_string()))?;
-    let validated = arkret_identity::validate_principal_registration_anchor(
-        &body.principal_registration_anchor,
-    )
-    .map_err(|error| failed_precondition(error.to_string()))?;
-    let principal_id = arkret_identifiers::project_did_to_core_id(&body.did)
-        .map_err(|error| failed_precondition(error.to_string()))?;
-    if body.did != validated.did || validated.principal_id != principal_id {
-        return Err(failed_precondition(
-            "identity creation did/core projection does not match the registration anchor",
-        ));
-    }
-
-    let arkret_config = depot.arkret_config()?;
-    let account_subject = account_subject(
-        &crate::services::station_trust::owning_station_id_for(&arkret_config),
-        grant.local_account_id,
-    )?;
-    let url_builder = depot.url_builder()?;
-    let trust_domain = trust_domain_for(&url_builder, &arkret_config);
-    let trust_domain = arkret_identifiers::TrustDomainId::new(trust_domain)
-        .map_err(|error| failed_precondition(error.to_string()))?;
-    let audience = arkret_identifiers::DidCoreId::new(grant.audience_id.clone())
-        .map_err(|error| failed_precondition(error.to_string()))?;
-    let origin = arkret_identifiers::WebOrigin::new(
-        depot
-            .url_builder()?
-            .http_base()
-            .origin()
-            .ascii_serialization(),
-    )
-    .map_err(|error| failed_precondition(error.to_string()))?;
-    let mut rng = make_rng();
-    let mut repo = depot.repo().await?;
-    let issue = repo
-        .account_handoff()
-        .reserve_and_issue_challenge(IdentityBindingChallengeInput {
-            request_id: body.request_id,
-            request_digest,
-            local_account_id: grant.local_account_id,
-            audience_id: audience.clone(),
-            lease_id: body.identity_creation_lease_id,
-            lease_fence: body.lease_fence,
-            holder_jkt: grant.cnf_jkt.clone(),
-            principal_registration_anchor: body.principal_registration_anchor,
-            principal_id,
-            did: body.did,
-            registration_anchor_digest: validated.registration_anchor_digest,
-            account_subject,
-            did_version_id: validated.did_version_id,
-            method_history_head: validated.method_history_head,
-            control_key_digest: validated.control_key_digest,
-            pcr_realm_id: body.pcr_realm_id,
-            realm_create_payload_digest: body.realm_create_payload_digest,
-            founding_authorize_payload_digest: body.founding_authorize_payload_digest,
-            initial_session_request_digest: body.initial_session_request_digest,
-            challenge_id: random_opaque(&mut *rng, 24),
-            challenge: random_opaque(&mut *rng, 32),
-            origin,
-            trust_domain,
-            handoff_grant_id: grant.id,
-            challenge_ttl: IDENTITY_BINDING_CHALLENGE_TTL,
-        })
-        .await?;
-    match issue {
-        IdentityBindingChallengeIssue::Issued(challenge)
-        | IdentityBindingChallengeIssue::Replay(challenge) => {
-            repo.save().await?;
-            if challenge.audience_id != audience {
-                return Err(failed_precondition(
-                    "persisted challenge audience does not match the handoff",
-                ));
-            }
-            Ok(Json(challenge.wire_outcome()))
-        }
-        IdentityBindingChallengeIssue::DuplicateConflict
-        | IdentityBindingChallengeIssue::ReservationConflict => {
-            repo.cancel().await.ok();
-            Err(ArkretRouteError::coded(
-                StatusCode::CONFLICT,
-                arkret_wire::ErrorCode::DUPLICATE_CONFLICT,
-                "request or identity reservation conflicts with durable state",
-            ))
-        }
-        IdentityBindingChallengeIssue::LeaseMismatch
-        | IdentityBindingChallengeIssue::StaleRequest => {
-            repo.cancel().await.ok();
-            Err(failed_precondition(
-                "identity-creation lease, fence, holder, or challenge request is stale",
-            ))
-        }
-        IdentityBindingChallengeIssue::Expired | IdentityBindingChallengeIssue::Consumed => {
-            repo.cancel().await.ok();
-            let reason_code = if matches!(issue, IdentityBindingChallengeIssue::Expired) {
-                arkret_wire::ReasonCode::IDENTITY_CREATION_CHALLENGE_EXPIRED
-            } else {
-                arkret_wire::ReasonCode::IDENTITY_CREATION_CHALLENGE_ALREADY_CONSUMED
-            };
-            Err(identity_creation_error(
-                reason_code,
-                "identity-binding challenge is no longer usable",
-            ))
-        }
-        IdentityBindingChallengeIssue::RiskRejected => {
-            repo.cancel().await.ok();
-            Err(ArkretRouteError::coded(
-                StatusCode::FORBIDDEN,
-                arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
-                "account is not active",
-            ))
-        }
-        IdentityBindingChallengeIssue::RateLimited { retry_after_ms } => {
-            repo.cancel().await.ok();
-            Err(ArkretRouteError::rate_limited(
-                format!(
-                    "identity-binding challenge issuance is rate limited; retry after {retry_after_ms} ms"
-                ),
-                retry_after_ms,
-            ))
-        }
-    }
-}
-
 /// `POST /_arkret/gate/account/identity-abandonments`.
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = IdentityAbandonmentRequestBody))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
@@ -839,6 +565,13 @@ pub(crate) async fn authenticate_account_handoff(
     operation: AccountHandoffAllowedOperation,
 ) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {
     authenticate_account_handoff_inner(req, depot, Some(operation)).await
+}
+
+pub(crate) async fn authenticate_account_handoff_gate(
+    req: &Request,
+    depot: &Depot,
+) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {
+    authenticate_account_handoff_inner(req, depot, None).await
 }
 
 /// Re-authenticate possession of a presented handoff token without requiring

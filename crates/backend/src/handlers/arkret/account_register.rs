@@ -502,7 +502,6 @@ pub async fn account_register_endpoint(
         registration_anchor_digest: validated.registration_anchor_digest,
         issued_at: now,
         proof: arkret_wire::PayloadProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             verification_method: arkret_wire::DidUrl::new(format!(
                 "{}#{}",
                 owning_station_did_for(&depot.arkret_config()?),
@@ -513,12 +512,16 @@ pub async fn account_register_endpoint(
                     error.to_owned(),
                 ))
             })?,
-            payload_digest: arkret_identifiers::Hash::new(format!("sha256:{}", "0".repeat(64)))?,
+            payload_digest: Some(arkret_identifiers::Hash::new(format!(
+                "sha256:{}",
+                "0".repeat(64)
+            ))?),
             created_at: now,
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: String::new(),
+            signature: None,
+            jws: Some(String::new()),
         },
     };
     sign_account_binding_receipt(&mut receipt, &keyring)?;
@@ -936,14 +939,16 @@ fn sign_account_binding_receipt(
     keyring: &coauth_keyring::Keyring,
 ) -> Result<(), ArkretRouteError> {
     let payload_digest = receipt.canonical_payload_digest()?;
-    receipt.proof.payload_digest = payload_digest.clone();
+    receipt.proof.payload_digest = Some(payload_digest);
     let payload = receipt.canonical_proof_binding_bytes()?;
     let signing_seed = keyring
         .account_authority_seed()
         .map_err(|error| ArkretRouteError::Internal(Box::new(error)))?;
     let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&signing_seed);
-    receipt.proof.jws = arkret_signatures::sign_ed25519_detached_jws(&signing_key, &payload)
-        .map_err(|error| ArkretRouteError::Internal(Box::new(error)))?;
+    receipt.proof.jws = Some(
+        arkret_signatures::sign_ed25519_detached_jws(&signing_key, &payload)
+            .map_err(|error| ArkretRouteError::Internal(Box::new(error)))?,
+    );
     Ok(receipt.validate_shape()?)
 }
 
@@ -1082,7 +1087,8 @@ mod tests {
         let keyring = account_authority_keyring();
         sign_account_binding_receipt(&mut receipt, &keyring).unwrap();
 
-        let parts = receipt.proof.jws.split('.').collect::<Vec<_>>();
+        let jws = receipt.proof.jws.as_deref().expect("signed detached jws");
+        let parts = jws.split('.').collect::<Vec<_>>();
         assert_eq!(parts.len(), 3);
         assert_eq!(parts[1].len(), 0);
         assert_eq!(
@@ -1098,10 +1104,10 @@ mod tests {
         let transcript = receipt.canonical_proof_binding_bytes().unwrap();
         let verifier = arkret_signatures::Ed25519DetachedJwsVerifier::new();
         verifier
-            .verify_detached_jws(&receipt.proof.jws, &transcript, &material)
+            .verify_detached_jws(jws, &transcript, &material)
             .unwrap();
 
-        let attached = receipt.proof.jws.replacen("..", ".YXR0YWNoZWQ.", 1);
+        let attached = jws.replacen("..", ".YXR0YWNoZWQ.", 1);
         assert!(
             verifier
                 .verify_detached_jws(&attached, &transcript, &material)
@@ -1111,7 +1117,7 @@ mod tests {
         tampered[0] ^= 1;
         assert!(
             verifier
-                .verify_detached_jws(&receipt.proof.jws, &tampered, &material)
+                .verify_detached_jws(jws, &tampered, &material)
                 .is_err()
         );
     }

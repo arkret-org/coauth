@@ -2336,7 +2336,7 @@ fn issue_handle_claim_emits_canonical_handle_and_aliases() {
             .claim
             .proofs
             .iter()
-            .all(|proof| !proof.jws.is_empty())
+            .all(|proof| proof.jws.as_deref().is_some_and(|jws| !jws.is_empty()))
     );
     assert!(matches!(
         material.payload.claim.claim,

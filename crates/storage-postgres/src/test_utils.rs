@@ -470,27 +470,30 @@ pub fn account_binding_receipt(
         .unwrap(),
         issued_at,
         proof: arkret_wire::PayloadProof {
-            kind: arkret_wire::proof_kind::DETACHED_JWS.to_owned(),
             // The receipt proof controller MUST be the account authority.
             verification_method: arkret_wire::DidUrl::new(format!(
                 "{account_authority_did}#service-key"
             ))
             .unwrap(),
-            payload_digest: arkret_identifiers::Hash::new(format!("sha256:{}", "0".repeat(64)))
-                .unwrap(),
+            payload_digest: Some(
+                arkret_identifiers::Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
+            ),
             created_at: issued_at,
             domain: None,
             audience: None,
             proof_purpose: None,
-            jws: String::new(),
+            signature: None,
+            jws: Some(String::new()),
         },
     };
-    receipt.proof.payload_digest = receipt.canonical_payload_digest().unwrap();
+    receipt.proof.payload_digest = Some(receipt.canonical_payload_digest().unwrap());
     let signer = fixture_account_authority_signer(receipt.proof.verification_method.as_str());
-    receipt.proof.jws = signer.sign_detached_jws(
-        &receipt
-            .canonical_proof_binding_bytes()
-            .expect("a self-consistent fixture receipt has a proof binding"),
+    receipt.proof.jws = Some(
+        signer.sign_detached_jws(
+            &receipt
+                .canonical_proof_binding_bytes()
+                .expect("a self-consistent fixture receipt has a proof binding"),
+        ),
     );
     receipt.validate_shape().unwrap();
     receipt
@@ -564,14 +567,22 @@ mod tests {
             .expect("the fixture receipt has a proof binding");
 
         arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(receipt.proof.jws.as_str(), &transcript, &material)
+            .verify_detached_jws(
+                receipt.proof.jws.as_deref().expect("fixture jws"),
+                &transcript,
+                &material,
+            )
             .expect("the fixture receipt proof must really verify");
 
         let mut tampered = transcript.clone();
         let last = tampered.len() - 2;
         tampered[last] ^= 0x01;
         arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(receipt.proof.jws.as_str(), &tampered, &material)
+            .verify_detached_jws(
+                receipt.proof.jws.as_deref().expect("fixture jws"),
+                &tampered,
+                &material,
+            )
             .expect_err("one changed transcript byte must invalidate the receipt proof");
     }
 }

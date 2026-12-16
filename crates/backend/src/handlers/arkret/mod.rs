@@ -22,6 +22,7 @@ mod handle_claim;
 mod identity;
 mod recovery_authority;
 mod recovery_policy_approval;
+mod security_rotation_approval;
 mod session_grant;
 mod test_chaos;
 
@@ -39,6 +40,7 @@ pub use handle_claim::*;
 pub use identity::*;
 pub use recovery_authority::*;
 pub use recovery_policy_approval::*;
+pub use security_rotation_approval::*;
 pub use session_grant::*;
 
 #[cfg(test)]

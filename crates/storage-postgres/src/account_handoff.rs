@@ -32,9 +32,7 @@ use uuid::Uuid;
 
 use crate::DatabaseError;
 
-const ALLOWED_OPERATIONS: [&str; 7] = [
-    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_IDENTITY_BINDING_CHALLENGE_V1,
-    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_DID_BINDING_CHALLENGE_V1,
+const ALLOWED_OPERATIONS: [&str; 5] = [
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ABANDON_IDENTITY_CREATION_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_REGISTER_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_FINALIZE_DEVICE_PAIRING_V1,
@@ -2409,12 +2407,16 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .await?;
         } else {
             diesel::sql_query(
-                "UPDATE identity_creation_leases SET expires_at = GREATEST(expires_at, $3), \
-                 updated_at = $4 WHERE local_account_id = $1 AND audience_id = $2 \
-                 AND holder_jkt = $5",
+                "UPDATE identity_creation_leases \
+                 SET lease_id = CASE WHEN $4 > expires_at THEN $3 ELSE lease_id END, \
+                     expires_at = GREATEST(expires_at, $4), \
+                     updated_at = $5 \
+                 WHERE local_account_id = $1 AND audience_id = $2 \
+                 AND holder_jkt = $6 AND state = 'active'",
             )
             .bind::<SqlUuid, _>(Uuid::from(input.local_account_id))
             .bind::<Text, _>(&input.audience_id)
+            .bind::<Text, _>(&input.lease_id)
             .bind::<Timestamptz, _>(input.lease_expires_at)
             .bind::<Timestamptz, _>(input.issued_at)
             .bind::<Text, _>(&input.cnf_jkt)

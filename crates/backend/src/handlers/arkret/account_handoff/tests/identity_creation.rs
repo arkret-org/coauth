@@ -397,9 +397,8 @@ fn pcr_outcome(
     request: &arkret_models_collaboration::principal_operations::PcrGenesisAdmissionInput,
 ) -> arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody {
     use arkret_wire::{
-        Base64UrlString, DetachedObjectSignature, DetachedSignatureAlgorithm,
-        DetachedSignatureContext, DidUrl, Hash, StreamCommit, StreamCommitAuthorityRef,
-        StreamCommitId, StreamRef,
+        Base64UrlString, DetachedObjectSignature, DetachedSignatureContext, DidUrl, StreamCommit,
+        StreamCommitAuthorityRef, StreamCommitId, StreamRef,
     };
     let descriptor: arkret_models_collaboration::events_payloads::realm::FoundingDeviceDescriptor =
         serde_json::from_value(
@@ -416,10 +415,7 @@ fn pcr_outcome(
     let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let commit_id = StreamCommitId::from_digest([2; 32]);
     let signature = |suffix: char| DetachedObjectSignature {
-        context: DetachedSignatureContext::StreamCommit,
-        signature_algorithm: DetachedSignatureAlgorithm::Ed25519,
         verification_method: DidUrl::new(format!("{REGISTRATION_STATION_DID}#notary")).unwrap(),
-        signed_digest: Hash::new(format!("sha256:{}", suffix.to_string().repeat(64))).unwrap(),
         created_at: now,
         signature: Base64UrlString::new(suffix.to_string()).unwrap(),
     };
@@ -1156,166 +1152,4 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         "replaying a completed registration must not call the Station"
     );
     peer.verify().await;
-}
-
-#[tokio::test]
-async fn identity_challenge_http_uses_live_authority_without_renewal_and_replays_lost_response() {
-    setup();
-    let Some((state, _database)) = local_handoff_state().await else {
-        return;
-    };
-    let seed = seed_local_handoff(&state, "challengehttp").await;
-    let signing = SigningKey::generate(&mut OsRng);
-    let response = state
-        .request(local_handoff_request(
-            &state,
-            &seed,
-            &signing,
-            test_request_id(unique_test_nonce()),
-            format!("challenge-handoff-{}", unique_test_nonce()),
-            TEST_STATION_AUDIENCE,
-            None,
-            None,
-        ))
-        .await;
-    response.assert_status(StatusCode::OK);
-    let handoff: AccountHandoffResponseBody = response.json();
-    let AccountHandoffBinding::IdentityCreationActive {
-        identity_creation_lease: lease,
-    } = &handoff.binding
-    else {
-        panic!("initial lease absent")
-    };
-    let endpoint: url::Url = "https://station.example".parse().unwrap();
-    let next = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
-        &SigningKey::from_bytes(&[22; 32]).verifying_key().to_bytes(),
-    );
-    let inception = arkret_signatures::webvh::prepare_principal_inception(
-        &arkret_signatures::webvh::PrincipalInceptionInput {
-            provider_endpoint: &endpoint,
-            principal_endpoint: &endpoint,
-            local_id: "challengehttp",
-            also_known_as: &[],
-            version_created_at: arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
-            root_seed: &[21; 32],
-            next_root_public_key_multibase: &next,
-            witness_policy: None,
-        },
-    )
-    .unwrap();
-    let digest = arkret_identifiers::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap();
-    let principal_registration_anchor =
-        arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
-            registration_did_operation: Box::new(inception.submit_body.clone()),
-            log_entries: vec![serde_json::from_value(inception.log_entry.clone()).unwrap()],
-            witness_records: Vec::new(),
-            normalized_did_document: serde_json::from_value(inception.log_entry["state"].clone())
-                .unwrap(),
-        };
-    let body = IdentityBindingChallengeRequestBody {
-        request_id: test_request_id(unique_test_nonce()),
-        identity_creation_lease_id: lease.identity_creation_lease_id.clone(),
-        lease_fence: lease.fence,
-        did: inception.submit_body.did.clone(),
-        principal_registration_anchor,
-        pcr_realm_id: coauth_storage_postgres::test_utils::principal_control_realm_id(),
-        realm_create_payload_digest: digest.clone(),
-        founding_authorize_payload_digest: digest.clone(),
-        initial_session_request_digest: digest,
-    };
-    let mut conn = state.repository_factory.pool().get().await.unwrap();
-    // The challenge proof can outlive both credentials without extending either.
-    diesel::sql_query("UPDATE identity_creation_leases SET expires_at = date_trunc('second', clock_timestamp()) + interval '20 seconds'")
-        .execute(&mut conn).await.unwrap();
-    diesel::sql_query("UPDATE account_handoff_grants SET expires_at = date_trunc('second', clock_timestamp()) + interval '30 seconds'")
-        .execute(&mut conn).await.unwrap();
-    drop(conn);
-    let first = state
-        .request(authenticated_request(
-            CHALLENGE_PATH,
-            &handoff.account_handoff_grant,
-            &signing,
-            &body,
-        ))
-        .await;
-    first.assert_status(StatusCode::OK);
-    let challenge: IdentityBindingChallengeResponseBody = first.json();
-    assert_eq!(
-        (challenge.expires_at - challenge.issued_at).num_seconds(),
-        300
-    );
-    assert_eq!(table_count(&state, "identity_binding_challenges").await, 1);
-    // Ignore the first outcome and retransmit the actual signed HTTP request body.
-    let replay = state
-        .request(authenticated_request(
-            CHALLENGE_PATH,
-            &handoff.account_handoff_grant,
-            &signing,
-            &body,
-        ))
-        .await;
-    replay.assert_status(StatusCode::OK);
-    assert_eq!(first.body(), replay.body());
-    assert_eq!(table_count(&state, "identity_binding_challenges").await, 1);
-    assert_eq!(
-        table_count(&state, "identity_creation_rate_limit_events").await,
-        2
-    );
-    let mut second = body.clone();
-    second.request_id = test_request_id(unique_test_nonce());
-    let limited = state
-        .request(authenticated_request(
-            CHALLENGE_PATH,
-            &handoff.account_handoff_grant,
-            &signing,
-            &second,
-        ))
-        .await;
-    limited.assert_status(StatusCode::TOO_MANY_REQUESTS);
-    let problem: arkret_wire::problem_details::Problem = limited.json();
-    assert_eq!(problem.code(), arkret_wire::ErrorCode::RATE_LIMITED);
-    assert!(
-        problem
-            .extensions
-            .get("retry_after_ms")
-            .and_then(serde_json::Value::as_u64)
-            .is_some_and(|v| v > 0 && v <= 60_000)
-    );
-    assert!(limited.headers().get("retry-after").is_some());
-    assert_eq!(table_count(&state, "identity_binding_challenges").await, 1);
-    for (mutation, reason) in [
-        (
-            "consumed_at = clock_timestamp()",
-            arkret_wire::ReasonCode::IDENTITY_CREATION_CHALLENGE_ALREADY_CONSUMED,
-        ),
-        (
-            "consumed_at = NULL, issued_at = clock_timestamp() - interval '2 seconds', expires_at = clock_timestamp() - interval '1 second'",
-            arkret_wire::ReasonCode::IDENTITY_CREATION_CHALLENGE_EXPIRED,
-        ),
-    ] {
-        let mut conn = state.repository_factory.pool().get().await.unwrap();
-        diesel::sql_query(format!("UPDATE identity_binding_challenges SET {mutation}"))
-            .execute(&mut conn)
-            .await
-            .unwrap();
-        drop(conn);
-        let terminal = state
-            .request(authenticated_request(
-                CHALLENGE_PATH,
-                &handoff.account_handoff_grant,
-                &signing,
-                &body,
-            ))
-            .await;
-        terminal.assert_status(StatusCode::CONFLICT);
-        let problem: arkret_wire::problem_details::Problem = terminal.json();
-        assert_eq!(problem.code(), arkret_wire::ErrorCode::FAILED_PRECONDITION);
-        assert_eq!(
-            problem
-                .extensions
-                .get("reason_code")
-                .and_then(serde_json::Value::as_str),
-            Some(reason)
-        );
-    }
 }

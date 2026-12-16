@@ -416,14 +416,10 @@ mod tests {
                 .unwrap()
                 .with_timezone(&chrono::Utc),
             signature: arkret_wire::DetachedObjectSignature {
-                context: arkret_wire::DetachedSignatureContext::StreamCommit,
-                signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
                 verification_method: arkret_wire::DidUrl::new(
                     "did:web:auth.example#notary-key".to_owned(),
                 )
                 .unwrap(),
-                signed_digest: arkret_wire::Hash::new(format!("sha256:{}", "3".repeat(64)))
-                    .unwrap(),
                 created_at: chrono::DateTime::parse_from_rfc3339("2026-09-20T00:00:00.000Z")
                     .unwrap()
                     .with_timezone(&chrono::Utc),

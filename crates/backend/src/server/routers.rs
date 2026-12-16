@@ -174,7 +174,7 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .post(arkret::create_account_handoff),
         )
         .push(
-            Router::with_path("open/device-pairing/requests")
+            Router::with_path("gate/account/device-pairing/requests")
                 .options(oidc_preflight_handler)
                 .post(arkret::stage_device_pairing),
         )
@@ -197,16 +197,6 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
             Router::with_path("gate/account/onboarding")
                 .options(oidc_preflight_handler)
                 .get(arkret::account_onboarding_state),
-        )
-        .push(
-            Router::with_path("gate/account/did-binding-challenges")
-                .options(oidc_preflight_handler)
-                .post(arkret::issue_did_binding_challenge),
-        )
-        .push(
-            Router::with_path("gate/account/identity-binding-challenges")
-                .options(oidc_preflight_handler)
-                .post(arkret::issue_identity_binding_challenge),
         )
         .push(
             Router::with_path("gate/account/identity-abandonments")
@@ -232,6 +222,11 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
             Router::with_path("gate/account/recovery-policy-approvals")
                 .options(oidc_preflight_handler)
                 .post(arkret::issue_recovery_policy_approval),
+        )
+        .push(
+            Router::with_path("gate/account/security-rotation-approvals")
+                .options(oidc_preflight_handler)
+                .post(arkret::issue_security_rotation_approval),
         )
         .push(
             Router::with_path("gate/account/session-grants/revoke")

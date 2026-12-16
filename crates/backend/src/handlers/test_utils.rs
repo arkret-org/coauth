@@ -910,17 +910,19 @@ impl TestState {
         input.binding_receipt.proof.verification_method =
             arkret_wire::DidUrl::new(format!("{account_authority_did}#account-authority")).unwrap();
         input.binding_receipt.proof.payload_digest =
-            input.binding_receipt.canonical_payload_digest().unwrap();
-        input.binding_receipt.proof.jws = arkret_signatures::sign_ed25519_detached_jws(
-            &crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
-                &self.keyring.account_authority_seed().unwrap(),
-            ),
-            &input
-                .binding_receipt
-                .canonical_proof_binding_bytes()
-                .unwrap(),
-        )
-        .unwrap();
+            Some(input.binding_receipt.canonical_payload_digest().unwrap());
+        input.binding_receipt.proof.jws = Some(
+            arkret_signatures::sign_ed25519_detached_jws(
+                &crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
+                    &self.keyring.account_authority_seed().unwrap(),
+                ),
+                &input
+                    .binding_receipt
+                    .canonical_proof_binding_bytes()
+                    .unwrap(),
+            )
+            .unwrap(),
+        );
         input.binding_receipt_digest = arkret_wire::Hash::new(
             arkret_canonical::canonical_sha256(&input.binding_receipt).unwrap(),
         )

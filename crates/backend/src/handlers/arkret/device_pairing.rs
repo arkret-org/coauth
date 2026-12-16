@@ -31,7 +31,7 @@ use coauth_data::{
 use rand_core::RngCore;
 use salvo::prelude::*;
 
-use super::account_handoff::{proof_invalid, random_opaque};
+use super::account_handoff::{authenticate_account_handoff_gate, proof_invalid, random_opaque};
 use super::session_grant::{
     CurrentDeviceAdmission, acquire_private_current_device_admission, require_outer_dpop_fresh,
 };
@@ -89,22 +89,19 @@ fn valid_stage_idempotency_key(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._~:-".contains(&byte))
 }
 
-/// `ak.open.device_pairing.command.stage.v1`.
+/// `ak.gate.account.command.stage_device_pairing.v1`.
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingStageRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::DevicePairingStageResponseBody))))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn stage_device_pairing(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
+    let (_handoff, _dpop) = authenticate_account_handoff_gate(req, depot).await?;
     let body: DevicePairingStageRequestBody = req
         .parse_json()
         .await
         .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    // A direct public ingress is intentionally not retry-safe. In a combined
-    // deployment it still enters the same Authority-owned ledger, with a
-    // fresh private key that cannot accidentally deduplicate a later public
-    // invocation.
-    let internal_key = format!("direct:{}", uuid::Uuid::now_v7());
+    let internal_key = format!("gate:{}", uuid::Uuid::now_v7());
     stage_device_pairing_with_key(body, internal_key, depot).await
 }
 

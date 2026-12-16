@@ -132,11 +132,16 @@ impl AccountStatusIssuerContext {
                 )
                 .await
                 .map_err(|error| error.to_string())?;
+            let jws = receipt
+                .proof
+                .jws
+                .as_deref()
+                .ok_or_else(|| "account_status_original_receipt_missing_jws".to_owned())?;
             arkret_identity::verify_jws_with_document_relationship(
                 &receipt
                     .canonical_proof_binding_bytes()
                     .map_err(|error| error.to_string())?,
-                &receipt.proof.jws,
+                jws,
                 &receipt.proof.verification_method,
                 &original_did,
                 &original,

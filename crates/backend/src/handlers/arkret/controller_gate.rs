@@ -214,8 +214,6 @@ pub async fn issue_controller_gate_attestation(
         issued_at: now,
         expires_at,
         proof: AgentDetachedJws {
-            kind: NonEmptyString::new("detached_jws".to_owned())
-                .map_err(|error| ArkretRouteError::Internal(std::io::Error::other(error).into()))?,
             jws: NonEmptyString::new("pending".to_owned())
                 .map_err(|error| ArkretRouteError::Internal(std::io::Error::other(error).into()))?,
         },
@@ -432,8 +430,6 @@ mod tests {
             issued_at: "2026-09-16T00:00:00.000Z".parse().unwrap(),
             expires_at: "2026-09-16T00:05:00.000Z".parse().unwrap(),
             proof: AgentDetachedJws {
-                kind: NonEmptyString::new(arkret_wire::proof_kind::DETACHED_JWS.to_owned())
-                    .unwrap(),
                 jws: NonEmptyString::new("pending".to_owned()).unwrap(),
             },
         };

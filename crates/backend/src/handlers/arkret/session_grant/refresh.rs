@@ -158,13 +158,12 @@ pub async fn refresh_session_grant(
                 "Authorization: DPoP <session_grant> is required".to_owned(),
             )
         })?;
-    let session_grant =
-        arkret_identifiers::SessionGrantSecret::new(presented_grant.to_owned()).map_err(|error| {
-                ArkretRouteError::Unauthorized(format!(
-                    "Authorization: DPoP <session_grant> is invalid: {error}"
-                ))
-            },
-        )?;
+    let session_grant = arkret_identifiers::SessionGrantSecret::new(presented_grant.to_owned())
+        .map_err(|error| {
+            ArkretRouteError::Unauthorized(format!(
+                "Authorization: DPoP <session_grant> is invalid: {error}"
+            ))
+        })?;
 
     let body: SessionGrantRefreshRequestBody = req
         .parse_json()
