@@ -107,47 +107,15 @@ impl AccountStatusIssuerContext {
         )
         .await
         .map_err(|e| e.to_string())?;
-        // A prior immutable registration receipt keeps its original method.
-        // Infrastructure relocation changes the current method representation,
-        // never the AccountId, PCR binding or original receipt bytes.
-        if binding.binding_receipt.proof.verification_method != method {
-            let receipt = &binding.binding_receipt;
-            let original_did = arkret_identity::verification_method_did(
-                receipt.proof.verification_method.as_str(),
-            )
-            .map_err(|error| error.to_string())?;
-            if arkret_wire::project_did_to_core_id(&original_did)
-                .map_err(|error| error.to_string())?
-                != own
-            {
-                return Err("account_status_original_issuer_mismatch".into());
-            }
-            let original =
-                crate::services::did_resolver::resolve_verified_webvh_service_document_at_from_current(
-                    &self.http_client,
-                    self.resolver.resolver_egress_policy(),
-                    &did,
-                    &original_did,
-                    receipt.issued_at,
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-            let jws = receipt
-                .proof
-                .jws
-                .as_deref()
-                .ok_or_else(|| "account_status_original_receipt_missing_jws".to_owned())?;
-            arkret_identity::verify_jws_with_document_relationship(
-                &receipt
-                    .canonical_proof_binding_bytes()
-                    .map_err(|error| error.to_string())?,
-                jws,
-                &receipt.proof.verification_method,
-                &original_did,
-                &original,
-                arkret_identity::DidVerificationRelationship::AssertionMethod,
-            )
-            .map_err(|error| error.to_string())?;
+        // The immutable authenticated registration tuple is checked above.
+        // Recompute its stored digest before signing under the current issuer key.
+        let digest = Hash::new(
+            arkret_canonical::canonical_sha256(&binding.binding_receipt)
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        if digest != binding.binding_receipt_digest {
+            return Err("account_status_original_receipt_digest_mismatch".into());
         }
         self.ensure_current_authority(authority)?;
         PreparedAccountStatusIssuerSource::from_accepted_document(
@@ -612,7 +580,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let record = publication.body.publication.record().clone();
+        let record = publication.body.record().clone();
         let source = transaction
             .account_status_ledger()
             .issuer_source(

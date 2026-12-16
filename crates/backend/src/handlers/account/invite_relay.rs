@@ -289,15 +289,6 @@ mod tests {
         arkret_identifiers::TrustDomainId::new("ak:trust_domain:auth.example".to_owned()).unwrap()
     }
 
-    fn service_resolution() -> arkret_models_identity::identity_resolution::ServiceResolutionCarrier
-    {
-        arkret_models_identity::identity_resolution::ServiceResolutionCarrier::ResolutionUrl {
-            resolution_url:
-                "https://auth.example/_arkret/open/services/ak%3Adid_core%3Aweb%3Aauth.example/resolution"
-                    .to_owned(),
-        }
-    }
-
     fn payload() -> serde_json::Value {
         arkret_models_collaboration::governance::membership_invite::InviteCreatePayload::new(
             arkret_wire::AccountId::new(
@@ -370,6 +361,13 @@ mod tests {
         };
         let fact =
             arkret_models_collaboration::authority_commit::AccountDeviceHistoricalSignerFact {
+                endpoint_auth_bundle_id: arkret_test_kit::endpoint_auth::codec_only_anchor(
+                    actor.as_account_id().unwrap().clone(),
+                    device.clone(),
+                    device_seed,
+                )
+                .unwrap()
+                .endpoint_auth_bundle_id,
                 event_id: event.event_id.clone(),
                 actor,
                 device_id: device,
@@ -481,10 +479,8 @@ mod tests {
             arkret_models_collaboration::governance::invite_addressing::InviteAddress::station(
                 arkret_identifiers::DidCoreId::new("ak:did_core:web:holder".to_owned()).unwrap(),
                 arkret_identifiers::DidCoreId::new("ak:did_core:web:auth.example".to_owned()).unwrap(),
-                service_resolution(),
             ),
             arkret_models_collaboration::governance::invite_addressing::IntroductionEvidence::ExplicitAddress,
-            "idem-1",
         ).unwrap()
     }
 

@@ -1589,7 +1589,7 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
             serde_json::json!("ak:did_core:web:alice.example"),
         ),
         (
-            "agent_key_authorization_ref".to_owned(),
+            "agent_key_authorization_event_id".to_owned(),
             serde_json::json!(authorization_event_id),
         ),
         ("realm_ids".to_owned(), serde_json::json!([realm_id])),
@@ -1602,7 +1602,7 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
                 "allowed_endpoints":[],
             }),
         ),
-        ("capability_grant_refs".to_owned(), serde_json::json!([])),
+        ("capability_grant_ids".to_owned(), serde_json::json!([])),
         ("policy_refs".to_owned(), serde_json::json!([])),
         (
             "resources".to_owned(),
@@ -1763,7 +1763,7 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
         serde_json::json!({
             "kind": "agent_runtime",
             "agent_id": "ak:did_core:web:agent.example",
-            "agent_key_authorization_ref": authorization_event_id,
+            "agent_key_authorization_event_id": authorization_event_id,
             "verification_method": "did:web:agent.example#runtime-key",
         })
     );
@@ -1815,7 +1815,7 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
         "scope_details",
         "resources",
         "constraints",
-        "agent_key_authorization_ref",
+        "agent_key_authorization_event_id",
     ] {
         let mut invalid = body.clone();
         if missing == "scope_details" {

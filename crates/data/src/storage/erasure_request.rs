@@ -1,5 +1,5 @@
 //! Durable self-service account erasure intents
-//! (`ak.gate.account.command.request_erasure.v1`, account-lifecycle.md §8.1).
+//! (`ak.gate.account.erasure_request.command.create.v1`, account-lifecycle.md §8.1).
 
 use chrono::{DateTime, Utc};
 use ulid::Ulid;

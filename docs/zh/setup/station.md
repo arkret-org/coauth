@@ -60,6 +60,12 @@ peer discovery 暴露。客户端只从所属 Station 的
 发布，也不得用于 peer/federation 身份。恢复与轮换通过 Station 部署的私有密钥管理
 流程完成。
 
+## 设备配对
+
+将 `POST /_arkret/gate/account/device-pairings` 及其下的 `/claim-code`、`/propose`、`/confirm` 和 `/approve` 命令路由到 Coauth。批准设备通过 `/propose` 冻结候选授权。新设备签署原件，再通过 `/confirm` 提交请求 ID、配对码、候选摘要和签名，无需已有会话。两条命令都需要 `Idempotency-Key`。批准设备核验候选签名后才能调用 `/approve`。
+
+Coland 提供只读的 `/_arkret/open/device-pairings/resolve` 和 `/status` 接口。配对码只能放在 JSON 请求体内。
+
 ## 部署内服务调用
 
 Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Authorization: Bearer` 凭据。Coland 的 `COLAND_INTERNAL_AUTHORITY_SHARED_SECRET` 与对应 Station 条目的密钥相同。Coland 从 `COLAND_ACCOUNT_AUTHORITY_URL` 派生固定路径，Coauth 从已验证 Station 的 `endpoint` 发起反向调用。配置加载无需等待对端就绪。
@@ -70,7 +76,6 @@ Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Author
 | Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | 终止认证侧会话 |
 | Coland → Coauth | `/_coauth/internal/session-budgets/check` | 查询本次 Realm 操作的原会话起点 |
 | Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | 签发控制者账号状态证明 |
-| Coland → Coauth | `/_coauth/internal/device-pairing/stages` | 暂存设备配对请求 |
 | Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | 解析配对 token |
 | Coland → Coauth | `/_coauth/internal/device-pairing/status-queries` | 查询配对结果 |
 | Coauth → Coland | `/_coland/account-authority/principal-genesis/admit` | 接纳主体控制记录创世请求 |

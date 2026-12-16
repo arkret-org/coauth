@@ -1369,7 +1369,7 @@ pub async fn integration_describe() -> Result<Json<IntegrationManifest>, RouteEr
                 method: "POST".to_owned(),
                 path: "/_arkret/gate/account/session-grants".to_owned(),
                 contract:
-                    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_SESSION_GRANT_V1
+                    arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
                         .to_owned(),
             },
             IntegrationManifestSurface {

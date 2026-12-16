@@ -145,7 +145,6 @@ where
     // writing the real proof back yields a verifiable statement.
     let payload = RealmOrganizationPayload {
         statement_id: request.statement_id,
-        realm_id: request.realm_id,
         organization_id: request.organization_id,
         relationship: request.relationship,
         status: request.status,
@@ -172,13 +171,17 @@ where
     };
 
     let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&signing_seed);
-    let payload = arkret_signatures::realm_organization_statement_sign(&payload, &signing_key)
-        .map_err(|error| OrganizationStatementError::Sign(error.to_string()))?;
+    let payload = arkret_signatures::realm_organization_statement_sign(
+        &request.realm_id,
+        &payload,
+        &signing_key,
+    )
+    .map_err(|error| OrganizationStatementError::Sign(error.to_string()))?;
 
     // This is a real cryptographic self-check, not only the policy verifier
     // below: that verifier intentionally validates statement semantics while
     // leaving signature verification to the caller's crypto layer.
-    let canonical = realm_organization_statement_signing_bytes(&payload)
+    let canonical = realm_organization_statement_signing_bytes(&request.realm_id, &payload)
         .map_err(|error| OrganizationStatementError::Canonical(error.to_string()))?;
     let SignatureMaterial::NonEmptyString(signature) = &payload.authorization.proof else {
         return Err(OrganizationStatementError::SelfVerify(
@@ -200,7 +203,7 @@ where
 
     // COA-ORG-03 acceptance: the statement we sign is exactly the statement
     // coland's SDK verifier accepts. Self-verify before returning.
-    let expected_realm_id = payload.realm_id.clone();
+    let expected_realm_id = request.realm_id;
     verify_realm_organization_statement(&payload, &expected_realm_id, now, resolver)
         .map_err(|e| OrganizationStatementError::SelfVerify(e.to_string()))?;
 
@@ -376,7 +379,9 @@ mod tests {
         };
         let mut tampered = payload.clone();
         tampered.relationship = RealmOrganizationRelationship::Sponsor;
-        let tampered_bytes = realm_organization_statement_signing_bytes(&tampered).unwrap();
+        let tampered_bytes =
+            realm_organization_statement_signing_bytes(&base_request().realm_id, &tampered)
+                .unwrap();
         assert!(!arkret_signatures::verify_detached_ed25519_signature(
             &material,
             &tampered_bytes,
@@ -407,7 +412,8 @@ mod tests {
             .unwrap();
             assert_eq!(payload.statement_id, literal);
             let transcript: serde_json::Value = serde_json::from_slice(
-                &realm_organization_statement_signing_bytes(&payload).unwrap(),
+                &realm_organization_statement_signing_bytes(&base_request().realm_id, &payload)
+                    .unwrap(),
             )
             .unwrap();
             assert_eq!(transcript["statement_id"], literal);

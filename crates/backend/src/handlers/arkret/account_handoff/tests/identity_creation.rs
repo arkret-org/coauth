@@ -7,7 +7,6 @@ use arkret_models_collaboration::events_payloads::{
 };
 use arkret_models_identity::{
     AccountHandoffBinding, AccountHandoffResponseBody, CanonicalSessionPublicJwk, DidDocument,
-    IdentityBindingChallengeRequestBody, IdentityBindingChallengeResponseBody,
     IdentityBindingPurpose, IdentityCreationControlProofKind, IdentityCreationLease,
     IdentityCreationRegistration, InitialSessionGrantIntent, PCR_GENESIS_UNIT_KINDS,
     PrincipalRegistrationAnchor, ResolutionCommitment, UnsignedIdentityCreationControlProof,
@@ -20,7 +19,9 @@ use sha2::Digest as _;
 use super::*;
 
 struct LocalIdentityCreationFixture {
-    challenge_request: IdentityBindingChallengeRequestBody,
+    identity_creation_lease_id: String,
+    lease_fence: u64,
+    principal_registration_anchor: PrincipalRegistrationAnchor,
     pcr_genesis_unit: arkret_wire::PcrGenesisUnit,
     initial_session: InitialSessionGrantIntent,
     root_seed: [u8; 32],
@@ -92,13 +93,43 @@ fn build_local_identity_creation_fixture(
         &device_key.verifying_key().to_bytes(),
     );
     let device_public_key_did =
-        arkret_wire::NonEmptyString::new(format!("did:key:{device_multibase}")).unwrap();
+        arkret_wire::DidKey::new(format!("did:key:{device_multibase}")).unwrap();
     let algorithms = vec![
         arkret_wire::NonEmptyString::new("ak.hpke_x25519_aead_chacha20poly1305.v1".to_owned())
             .unwrap(),
     ];
 
+    let mut cert = arkret_test_kit::endpoint_auth::generation_cert_with_hpke(
+        arkret_wire::AccountId::new(principal_id.clone(), station_id.clone()),
+        initial_session.device_id.clone(),
+        arkret_wire::DidUrl::new(format!("did:key:{0}#{0}", draft.root_public_key_multibase))
+            .unwrap(),
+        key_material.root_seed,
+        device_key.to_bytes(),
+        created_at,
+        device_hpke.public_key().as_slice().try_into().unwrap(),
+    )
+    .unwrap();
+    cert.anchor_algorithms = algorithms.iter().map(|a| a.as_str().to_owned()).collect();
+    cert.anchor_device_pop_signature =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+            device_key
+                .sign(
+                    &arkret_signatures::endpoint_auth::generation_anchor_pop_input(&cert).unwrap(),
+                )
+                .to_bytes(),
+        ))
+        .unwrap();
+    let signature = SigningKey::from_bytes(&key_material.root_seed)
+        .sign(&arkret_signatures::endpoint_auth::generation_certificate_input(&cert).unwrap());
+    cert.authority_proof.signatures = vec![
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes()))
+            .unwrap(),
+    ];
     let mut authorize_payload = DeviceAuthorizePayload {
+        account_generation_cert: Some(cert),
+        endpoint_capability_cert: None,
+        pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         device_id: initial_session.device_id.clone(),
         device_public_key_did: device_public_key_did.clone(),
@@ -224,31 +255,10 @@ fn build_local_identity_creation_fixture(
 
     let pcr_genesis_unit =
         arkret_wire::PcrGenesisUnit::new(create.into_event(), authorize.into_event()).unwrap();
-    let challenge_request = IdentityBindingChallengeRequestBody {
-        request_id: arkret_wire::RequestId::new(arkret_identifiers::new_prefixed_uuid7(
-            "ak:request:",
-        ))
-        .unwrap(),
+    LocalIdentityCreationFixture {
         identity_creation_lease_id: lease.identity_creation_lease_id.clone(),
         lease_fence: lease.fence,
-        did: principal,
         principal_registration_anchor,
-        pcr_realm_id: pcr_genesis_unit.create().require_realm_id().unwrap(),
-        realm_create_payload_digest: arkret_wire::Hash::new(
-            arkret_canonical::canonical_sha256(&pcr_genesis_unit.create().payload).unwrap(),
-        )
-        .unwrap(),
-        founding_authorize_payload_digest: arkret_wire::Hash::new(
-            arkret_canonical::canonical_sha256(&pcr_genesis_unit.founding_authorize().payload)
-                .unwrap(),
-        )
-        .unwrap(),
-        initial_session_request_digest: initial_session.canonical_request_digest().unwrap(),
-    };
-    challenge_request.canonical_request_digest().unwrap();
-
-    LocalIdentityCreationFixture {
-        challenge_request,
         pcr_genesis_unit,
         initial_session,
         root_seed: key_material.root_seed,
@@ -257,15 +267,13 @@ fn build_local_identity_creation_fixture(
 
 fn build_identity_creation_register_request(
     fixture: &LocalIdentityCreationFixture,
-    challenge: &IdentityBindingChallengeResponseBody,
     account_subject: &arkret_wire::Hash,
     origin: &str,
     trust_domain: &str,
 ) -> Result<AccountRegisterRequestBody, String> {
-    let frozen_request = &fixture.challenge_request;
     let creation_events = fixture.pcr_genesis_unit.clone();
     let initial_session = fixture.initial_session.clone();
-    let principal_registration_anchor = &frozen_request.principal_registration_anchor;
+    let principal_registration_anchor = &fixture.principal_registration_anchor;
     let validated =
         arkret_identity::validate_principal_registration_anchor(principal_registration_anchor)
             .map_err(|error| error.to_string())?;
@@ -275,44 +283,37 @@ fn build_identity_creation_register_request(
             ..
         } => registration_did_operation.as_ref(),
     };
-    if challenge.request_id != frozen_request.request_id
-        || challenge.purpose != IdentityBindingPurpose::AccountBindingAndPcrGenesis
-        || challenge.challenge_id.is_empty()
-        || challenge.challenge.len() < 22
-        || challenge.expires_at <= challenge.issued_at
-        || challenge.expires_at - challenge.issued_at > chrono::Duration::seconds(300)
-        || Some(&frozen_request.pcr_realm_id) != creation_events.create().realm_id().as_ref()
-    {
-        return Err("identity-binding challenge does not match frozen context".to_owned());
-    }
     let registration_did_evidence_draft =
         arkret_signatures::webvh::sign_registration_did_evidence_draft(
             did_operation,
-            challenge.issued_at,
+            arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
             &fixture.root_seed,
         )
         .map_err(|error| error.to_string())?;
     let unsigned_control_proof =
         UnsignedIdentityCreationControlProof::new(UnsignedIdentityCreationControlProofBody {
             proof_kind: IdentityCreationControlProofKind::DidWebvhInceptionUpdateKey,
-            challenge_id: challenge.challenge_id.clone(),
-            challenge: challenge.challenge.clone(),
-            purpose: challenge.purpose,
+            purpose: IdentityBindingPurpose::AccountBindingAndPcrGenesis,
             account_subject: account_subject.clone(),
             principal_id: validated.principal_id.clone(),
             did: validated.did.clone(),
             registration_anchor_digest: validated.registration_anchor_digest,
             did_version_id: validated.did_version_id,
             control_key_digest: validated.control_key_digest,
-            pcr_realm_id: frozen_request.pcr_realm_id.clone(),
-            realm_create_payload_digest: frozen_request.realm_create_payload_digest.clone(),
-            founding_authorize_payload_digest: frozen_request
-                .founding_authorize_payload_digest
-                .clone(),
-            initial_session_request_digest: frozen_request.initial_session_request_digest.clone(),
+            pcr_realm_id: creation_events.create().require_realm_id().unwrap(),
+            realm_create_payload_digest: arkret_wire::Hash::new(
+                arkret_canonical::canonical_sha256(&creation_events.create().payload).unwrap(),
+            )
+            .unwrap(),
+            founding_authorize_payload_digest: arkret_wire::Hash::new(
+                arkret_canonical::canonical_sha256(&creation_events.founding_authorize().payload)
+                    .unwrap(),
+            )
+            .unwrap(),
+            initial_session_request_digest: initial_session.canonical_request_digest().unwrap(),
             genesis_unit_kinds: PCR_GENESIS_UNIT_KINDS,
-            identity_creation_lease_id: frozen_request.identity_creation_lease_id.clone(),
-            lease_fence: frozen_request.lease_fence,
+            identity_creation_lease_id: fixture.identity_creation_lease_id.clone(),
+            lease_fence: fixture.lease_fence,
             dpop_jkt: initial_session
                 .session_public_key
                 .thumbprint_sha256()
@@ -321,8 +322,6 @@ fn build_identity_creation_register_request(
             origin: arkret_wire::WebOrigin::new(origin).map_err(|error| error.to_string())?,
             trust_domain: arkret_wire::TrustDomainId::new(trust_domain.to_owned())
                 .map_err(|error| error.to_string())?,
-            issued_at: challenge.issued_at,
-            expires_at: challenge.expires_at,
             verification_key_multibase: validated.root_public_key_multibase,
             signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
         })
@@ -339,8 +338,8 @@ fn build_identity_creation_register_request(
         display_name: None,
         proof: None,
         identity_creation: Some(IdentityCreationRegistration {
-            identity_creation_lease_id: frozen_request.identity_creation_lease_id.clone(),
-            lease_fence: frozen_request.lease_fence,
+            identity_creation_lease_id: fixture.identity_creation_lease_id.clone(),
+            lease_fence: fixture.lease_fence,
             did: validated.did,
             principal_registration_anchor: principal_registration_anchor.clone(),
             registration_did_evidence_draft,
@@ -354,7 +353,6 @@ fn build_identity_creation_register_request(
     Ok(request)
 }
 
-const CHALLENGE_PATH: &str = "/_arkret/gate/account/identity-binding-challenges";
 const REGISTER_PATH: &str = "/_arkret/gate/account/register";
 const REGISTRATION_STATION_DID: &str = "did:web:example.com";
 const REGISTRATION_STATION_ID: &str = "ak:did_core:web:example.com";
@@ -625,24 +623,9 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         &public_jwk,
         &trust_domain,
     );
-    let challenge = state
-        .request(authenticated_request(
-            CHALLENGE_PATH,
-            &handoff.account_handoff_grant,
-            &signing,
-            &fixture.challenge_request,
-        ))
-        .await;
-    challenge.assert_status(StatusCode::OK);
-    let challenge: IdentityBindingChallengeResponseBody = challenge.json();
-    let wire_challenge = serde_json::to_value(&challenge).unwrap();
-    assert_eq!(wire_challenge.as_object().unwrap().len(), 6);
-    assert!(wire_challenge.get("account_subject").is_none());
-    assert!(wire_challenge.get("log_head_digest").is_none());
     let origin = state.url_builder.http_base().origin().ascii_serialization();
     let request_body = build_identity_creation_register_request(
         &fixture,
-        &challenge,
         &handoff.account_subject,
         &origin,
         &trust_domain,
@@ -658,18 +641,11 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
             .get("log_head_digest")
             .is_none()
     );
-    let mut wrong_challenge = challenge.clone();
-    wrong_challenge.request_id = arkret_wire::RequestId::new_v7_at(1_800_000_000_000);
-    assert!(
-        build_identity_creation_register_request(
-            &fixture,
-            &wrong_challenge,
-            &handoff.account_subject,
-            &origin,
-            &trust_domain,
-        )
-        .is_err()
-    );
+    for key in ["challenge_id", "challenge", "issued_at", "expires_at"] {
+        let mut invalid = body.clone();
+        invalid["identity_creation"]["control_proof"][key] = serde_json::json!("forbidden");
+        assert!(serde_json::from_value::<AccountRegisterRequestBody>(invalid).is_err());
+    }
     let fresh_authentication =
         seed_local_handoff_for_user(&state, "registeragain", Some("registerhttp")).await;
     let response = state
@@ -702,15 +678,15 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         reauthenticated.account_handoff_grant,
         handoff.account_handoff_grant
     );
-    assert_eq!(table_count(&state, "identity_binding_challenges").await, 1);
-    // Only current authentication changed. Keep the original challenge and proof bytes.
+    assert_eq!(table_count(&state, "identity_binding_challenges").await, 0);
+    // Only current authentication changed. Keep the original proof bytes.
     let registry_calls = Arc::new(AtomicUsize::new(0));
     let registry_bodies = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let accepted_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
     let registry_calls_for_mock = registry_calls.clone();
     let registry_bodies_for_mock = registry_bodies.clone();
     Mock::given(method("POST"))
-        .and(path("/_arkret/root/identity/submit-did-operation"))
+        .and(path("/_arkret/root/identity/did-operations"))
         .respond_with(move |request: &wiremock::Request| {
             registry_bodies_for_mock
                 .lock()
@@ -801,46 +777,21 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .execute(&mut conn)
         .await
         .unwrap();
-    diesel::sql_query(
-        "UPDATE identity_binding_challenges SET expires_at = issued_at + interval '1 microsecond'",
-    )
-    .execute(&mut conn)
-    .await
-    .unwrap();
     drop(conn);
-    let expired_first_attempt = state
+    let mut altered = body.clone();
+    altered["identity_creation"]["control_proof"]["lease_fence"] =
+        serde_json::json!(lease.fence + 1);
+    let refusal = state
         .request(authenticated_request(
             REGISTER_PATH,
             &reauthenticated.account_handoff_grant,
             &signing,
-            &body,
+            &altered,
         ))
         .await;
-    expired_first_attempt.assert_status(StatusCode::CONFLICT);
+    assert!(refusal.status().is_client_error());
     assert!(peer.received_requests().await.unwrap().is_empty());
-    let mut conn = state.repository_factory.pool().get().await.unwrap();
-    let recovery_expires_at = arkret_canonical::normalize_timestamp_canonical(
-        chrono::Utc::now() + chrono::Duration::seconds(3),
-    );
-    diesel::sql_query("UPDATE identity_binding_challenges SET expires_at = $1")
-        .bind::<diesel::sql_types::Timestamptz, _>(recovery_expires_at)
-        .execute(&mut conn)
-        .await
-        .unwrap();
-    drop(conn);
-    let mut recovery_challenge = challenge.clone();
-    recovery_challenge.expires_at = recovery_expires_at;
-    let body = serde_json::to_value(
-        build_identity_creation_register_request(
-            &fixture,
-            &recovery_challenge,
-            &handoff.account_subject,
-            &origin,
-            &trust_domain,
-        )
-        .unwrap(),
-    )
-    .unwrap();
+    assert_eq!(table_count(&state, "identity_binding_challenges").await, 0);
     // The first registry call accepts the exact dispatch in the remote world,
     // but its response is lost. Coauth must retain a durable request fence,
     // remain resumable, and resend byte-identical operation bytes.
@@ -853,11 +804,11 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         ))
         .await;
     uncertain.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    if let Ok(wait) =
-        (recovery_expires_at - chrono::Utc::now() + chrono::Duration::milliseconds(100)).to_std()
-    {
-        tokio::time::sleep(wait).await;
-    }
+    // An uncertain call must resume the frozen transaction even after
+    // the local reservation window ended. No fresh proof is minted.
+    let mut conn = state.repository_factory.pool().get().await.unwrap();
+    diesel::sql_query("UPDATE identity_binding_challenges SET issued_at=clock_timestamp()-interval '2 seconds',expires_at=clock_timestamp()-interval '1 second'").execute(&mut conn).await.unwrap();
+    drop(conn);
     // The exact registry replay succeeds, then the PCR receiver accepts while
     // its response is lost. The durable phase remains did_published and the
     // next attempt must replay the same PCR request without republishing DID.
@@ -1093,7 +1044,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .await
         .unwrap();
     assert_eq!(phase.state, "completed");
-    // A recorded outcome survives later expiry of the proof and live lease.
+    // A recorded outcome survives later expiry of the internal reservation and live lease.
     diesel::sql_query(
         "UPDATE identity_creation_leases SET expires_at = clock_timestamp() - interval '1 second'",
     )
@@ -1102,21 +1053,6 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     .unwrap();
     diesel::sql_query("UPDATE identity_binding_challenges SET issued_at = clock_timestamp() - interval '2 seconds', expires_at = clock_timestamp() - interval '1 second'").execute(&mut conn).await.unwrap();
     drop(conn);
-    let original_proof_expiry = register
-        .identity_creation
-        .as_ref()
-        .unwrap()
-        .control_proof
-        .expires_at;
-    let replay_after = original_proof_expiry + Duration::seconds(1);
-    let delay = (replay_after - chrono::Utc::now())
-        .to_std()
-        .unwrap_or_default();
-    eprintln!(
-        "Completed registration; waiting until original signed proof expires at {original_proof_expiry}"
-    );
-    tokio::time::sleep(delay).await;
-    assert!(chrono::Utc::now() > original_proof_expiry);
     assert!(chrono::Utc::now() < reauthenticated.expires_at);
     for _ in 0..2 {
         let replay = state

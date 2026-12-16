@@ -1,8 +1,6 @@
-use arkret_identifiers::{DeviceId, DidCoreId, SessionGrantId};
-use arkret_models_collaboration::account_lifecycle::{
-    AccountLifecycleProof, AccountLifecycleProofKind, SessionRevokeRequestBody,
-};
-use chrono::{DateTime, Duration, Utc};
+use arkret_identifiers::{DeviceId, SessionGrantId};
+use arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody;
+use chrono::Duration;
 use coauth_data::{
     NewSessionGrantOperation, RepositoryAccess, SessionGrant, SessionGrantProofAuthorization,
     SessionGrantReserveOutcome, SessionGrantRevokeOutcome, SessionGrantRevokeSelector,
@@ -12,7 +10,6 @@ use sha2::Digest as _;
 
 use super::*;
 use crate::handlers::arkret::*;
-use crate::services::did_binding_proof::verify_detached_jws_with_sdk;
 #[cfg(test)]
 use crate::services::session_grant::AgentGrantIssuance;
 #[cfg(test)]
@@ -22,15 +19,6 @@ use crate::services::session_grant::mint_agent_session_grant;
 use crate::services::station_trust::owning_station_id_for;
 
 const SESSION_REVOKE_PROOF_MAX_WINDOW_SECS: i64 = 300;
-
-fn empty_session_revoke_body() -> SessionRevokeRequestBody {
-    SessionRevokeRequestBody {
-        target_session_grant_id: None,
-        target_device_id: None,
-        all_sessions: None,
-        proof: None,
-    }
-}
 
 fn session_grant_not_found() -> ArkretRouteError {
     ArkretRouteError::coded(
@@ -77,31 +65,9 @@ fn dpop_session_grant(req: &Request) -> Result<&str, ArkretRouteError> {
 async fn parse_session_revoke_body(
     req: &mut Request,
 ) -> Result<SessionRevokeRequestBody, ArkretRouteError> {
-    let has_json_content_type = req
-        .headers()
-        .get(http::header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| {
-            value
-                .split(';')
-                .next()
-                .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"))
-        });
-    let content_length = req
-        .headers()
-        .get(http::header::CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse::<u64>().ok());
-
-    if content_length == Some(0) || (!has_json_content_type && content_length.is_none()) {
-        return Ok(empty_session_revoke_body());
-    }
-
-    let body: Option<SessionRevokeRequestBody> = req
-        .parse_json()
+    req.parse_json::<SessionRevokeRequestBody>()
         .await
-        .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    Ok(body.unwrap_or_else(empty_session_revoke_body))
+        .map_err(|_| ArkretRouteError::BadRequest("invalid session revoke body".to_owned()))
 }
 
 enum RevokeSelector {
@@ -152,41 +118,14 @@ fn canonical_revoke_intent(
     holder_binding: &str,
     selector: &coauth_data::SessionGrantRevokeTarget,
 ) -> Result<Vec<u8>, ArkretRouteError> {
-    let mut redacted_body = serde_json::to_value(body)?;
-    if let Some(proof) = redacted_body
-        .get_mut("proof")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        for field in ["challenge", "signature"] {
-            if let Some(secret) = proof.get(field) {
-                let bytes = arkret_canonical::canonical_json_bytes(secret)?;
-                proof.insert(
-                    field.to_owned(),
-                    serde_json::Value::String(format!(
-                        "sha256:{}",
-                        hex::encode(sha2::Sha256::digest(bytes))
-                    )),
-                );
-            }
-        }
-    }
     Ok(arkret_canonical::canonical_json_bytes(
         &serde_json::json!({
             "presented_grant_id": authorizing_grant_id,
             "holder_jkt": holder_binding,
             "selector": selector,
-            "request": redacted_body,
+            "request": body,
         }),
     )?)
-}
-
-fn verification_method_did(verification_method: &str) -> &str {
-    let without_fragment = verification_method
-        .split_once('#')
-        .map_or(verification_method, |(did, _)| did);
-    without_fragment
-        .split_once('?')
-        .map_or(without_fragment, |(did, _)| did)
 }
 
 fn grant_payload(grant: &SessionGrant) -> Option<SessionGrantMetadata> {
@@ -219,162 +158,6 @@ fn grant_is_owned_by_current_principal(grant: &SessionGrant, principal_id: &str)
         || grant_is_agent_delegated_to_controller(grant, principal_id)
 }
 
-fn validate_lifecycle_proof_kind(
-    proof_kind: AccountLifecycleProofKind,
-) -> Result<(), ArkretRouteError> {
-    match proof_kind {
-        AccountLifecycleProofKind::DidBoundSignature
-        | AccountLifecycleProofKind::PairedDeviceProof
-        | AccountLifecycleProofKind::AgentKeyProof => Ok(()),
-        other => Err(lifecycle_proof_invalid(format!(
-            "unsupported lifecycle proof_kind {other:?}"
-        ))),
-    }
-}
-
-fn validate_lifecycle_proof_window(
-    issued_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    now: DateTime<Utc>,
-) -> Result<(), ArkretRouteError> {
-    if expires_at <= issued_at {
-        return Err(lifecycle_proof_invalid(
-            "lifecycle proof expires_at must be after issued_at",
-        ));
-    }
-    if expires_at - issued_at > Duration::seconds(SESSION_REVOKE_PROOF_MAX_WINDOW_SECS) {
-        return Err(lifecycle_proof_invalid(
-            "lifecycle proof validity window exceeds 300 seconds",
-        ));
-    }
-    if issued_at > now + Duration::seconds(30) {
-        return Err(lifecycle_proof_invalid(
-            "lifecycle proof issued_at is in the future",
-        ));
-    }
-    if expires_at <= now {
-        return Err(lifecycle_proof_invalid("lifecycle proof has expired"));
-    }
-
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-async fn verify_cross_session_lifecycle_proof(
-    url_builder: &coauth_data::UrlBuilder,
-    arkret_config: &coauth_config::ArkretConfig,
-    repo: &mut coauth_data::BoxRepository,
-    binding_store: &crate::services::did_binding::DurableVerifiedDidBindingStore,
-    body: &SessionRevokeRequestBody,
-    proof: &AccountLifecycleProof,
-    current_grant: &SessionGrant,
-    current_device_id: &DeviceId,
-    service_id: &DidCoreId,
-    now: DateTime<Utc>,
-) -> Result<(), ArkretRouteError> {
-    validate_lifecycle_proof_kind(proof.proof_kind)?;
-    validate_lifecycle_proof_window(proof.issued_at, proof.expires_at, now)?;
-
-    if proof.audience_id != current_grant.audience_id {
-        return Err(ArkretRouteError::coded(
-            StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::AUDIENCE_MISMATCH,
-            "session revoke lifecycle proof audience_id must match the current session grant audience_id",
-        ));
-    }
-
-    let actor_id = current_grant.subject_id.clone();
-    let expected_digest = AccountLifecycleProof::session_revoke_request_digest(
-        &actor_id,
-        service_id,
-        current_device_id,
-        body.target_session_grant_id.as_ref(),
-        body.target_device_id.as_ref(),
-        body.all_sessions.unwrap_or(false),
-    )
-    .map_err(|error| {
-        ArkretRouteError::Internal(Box::<dyn std::error::Error + Send + Sync>::from(format!(
-            "session revoke request digest canonicalization failed: {error}"
-        )))
-    })?;
-    if proof.request_canonical_digest != expected_digest {
-        return Err(lifecycle_proof_invalid(
-            "request_canonical_digest does not match the presented session revoke request",
-        ));
-    }
-
-    let payload = proof.canonical_signing_bytes().map_err(|error| {
-        ArkretRouteError::Internal(Box::<dyn std::error::Error + Send + Sync>::from(format!(
-            "session revoke lifecycle proof canonicalization failed: {error}"
-        )))
-    })?;
-
-    // Historical lifecycle authorization replays the DID document frozen by
-    // the accepted registration binding. It must not turn a current resolver
-    // response into authority for an already-issued grant.
-    let principal_binding = repo
-        .principal_did()
-        .get_by_principal_id_and_audience(
-            current_grant.subject_id.as_str(),
-            current_grant.audience_id.as_str(),
-        )
-        .await?
-        .ok_or_else(|| lifecycle_proof_invalid("accepted principal binding is missing"))?;
-    let resolution = crate::services::did_binding::ordinary_read_document(
-        url_builder,
-        arkret_config,
-        repo,
-        binding_store,
-        principal_binding.verified_did.as_str(),
-        arkret_identity::DidBindingPurpose::AccountBinding,
-        now,
-    )
-    .await
-    .map_err(|error| {
-        lifecycle_proof_invalid(format!(
-            "accepted registration DID evidence is unavailable: {error}"
-        ))
-    })?;
-    let verification_methods =
-        crate::handlers::arkret::did_document_verification_methods(&resolution.document);
-    if verification_methods.is_empty() {
-        return Err(lifecycle_proof_invalid(
-            "DID document has no verificationMethod entries",
-        ));
-    }
-
-    let verification_method =
-        verify_detached_jws_with_sdk(&proof.signature, &payload, verification_methods).map_err(
-            |error| lifecycle_proof_invalid(format!("lifecycle proof JWS invalid: {error}")),
-        )?;
-    if let Some(expected_method) = proof
-        .verification_method
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        && expected_method != verification_method.as_str()
-    {
-        return Err(lifecycle_proof_invalid(
-            "lifecycle proof verification_method does not match the detached JWS kid",
-        ));
-    }
-    let verification_did =
-        arkret_identifiers::Did::new(verification_method_did(&verification_method)).map_err(
-            |error| lifecycle_proof_invalid(format!("invalid verification method DID: {error}")),
-        )?;
-    let verification_principal_id = arkret_identifiers::project_did_to_core_id(&verification_did)
-        .map_err(|error| {
-        lifecycle_proof_invalid(format!("verification method projection failed: {error}"))
-    })?;
-    if verification_principal_id != current_grant.subject_id {
-        return Err(lifecycle_proof_invalid(
-            "lifecycle proof verification_method principal does not match the current session grant subject_id",
-        ));
-    }
-
-    Ok(())
-}
-
 use crate::handlers::arkret::canonical_response::ArkretCanonicalJson;
 
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = Option<crate::salvo_utils::OpenApiObject>, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::account_lifecycle::SessionRevokeResponseBody))))]
@@ -387,7 +170,7 @@ pub async fn revoke_session_grant_endpoint(
 
     let url_builder = depot.url_builder()?;
     let arkret_config = depot.arkret_config()?;
-    let binding_store = depot.verified_did_binding_store()?;
+
     let clock = crate::handlers::make_clock();
     let mut rng = crate::handlers::make_rng();
 
@@ -459,7 +242,7 @@ pub async fn revoke_session_grant_endpoint(
             )
         })?;
 
-    let proof_required = match &selector {
+    let cross_session = match &selector {
         RevokeSelector::Current => false,
         RevokeSelector::Grant(target_session_grant_id) => {
             target_session_grant_id != &current_grant.grant_id
@@ -506,17 +289,19 @@ pub async fn revoke_session_grant_endpoint(
         &operation_selector,
     )?;
     let canonical_intent_digest: [u8; 32] = sha2::Sha256::digest(&canonical_intent).into();
-    let proof_identity = body
-        .proof
-        .as_ref()
-        .map_or(dpop_jti.as_str(), |proof| proof.challenge.as_str());
     let request_identity = format!(
         "revoke:{}",
-        hex::encode(sha2::Sha256::digest(proof_identity.as_bytes()))
+        hex::encode(sha2::Sha256::digest(
+            arkret_canonical::canonical_json_bytes(&(
+                &current_grant.metadata.account_id,
+                &holder_binding,
+                &body.request_id
+            ))?
+        ))
     );
-    let proof_expires_at = body.proof.as_ref().map_or(
+    let proof_expires_at = std::cmp::min(
+        current_grant.expires_at,
         now + Duration::seconds(SESSION_REVOKE_PROOF_MAX_WINDOW_SECS),
-        |proof| proof.expires_at,
     );
     let reserved = repo
         .oauth_session_grant()
@@ -554,7 +339,17 @@ pub async fn revoke_session_grant_endpoint(
                     "revoke replay has no canonical outcome",
                 )
             })?;
-            repo.cancel().await.ok();
+            if !repo
+                .dpop_replay()
+                .consume_jti(crate::services::dpop::dpop_replay_record(&dpop_jti, now))
+                .await?
+            {
+                repo.cancel().await?;
+                return Err(lifecycle_proof_invalid(
+                    "session revoke DPoP JTI was already consumed",
+                ));
+            }
+            repo.save().await?;
             return Ok(ArkretCanonicalJson(bytes));
         }
         SessionGrantReserveOutcome::Conflict(_) => {
@@ -562,7 +357,7 @@ pub async fn revoke_session_grant_endpoint(
             return Err(ArkretRouteError::coded(
                 StatusCode::CONFLICT,
                 arkret_wire::ErrorCode::DUPLICATE_CONFLICT,
-                "revoke proof identity conflicts with a different canonical intent",
+                "revoke request_id conflicts with a different canonical intent",
             ));
         }
         SessionGrantReserveOutcome::Indeterminate(_) => {
@@ -599,35 +394,13 @@ pub async fn revoke_session_grant_endpoint(
         ));
     }
 
-    // Exact committed replay wins over the proof's later expiry. A new
-    // request still validates the fresh principal proof before any mutation;
-    // failure rolls its reservation back with this repository transaction.
-    if proof_required {
-        let current_device_id = current_device_id.as_ref().ok_or_else(|| {
-            lifecycle_proof_required(
-                "cross-session revoke requires the current session grant to be device-bound",
-            )
-        })?;
-        let proof = body.proof.as_ref().ok_or_else(|| {
-            lifecycle_proof_required("cross-session revoke requires a fresh lifecycle proof")
-        })?;
-        if let Err(error) = verify_cross_session_lifecycle_proof(
-            &url_builder,
-            &arkret_config,
-            &mut repo,
-            binding_store.as_ref(),
-            &body,
-            proof,
-            &current_grant,
-            current_device_id,
-            &service_id,
-            now,
-        )
-        .await
-        {
-            repo.cancel().await.ok();
-            return Err(error);
-        }
+    // Cross-session withdrawal requires a device-bound grant. The current
+    // credential and holder DPoP were verified before reserving the request.
+    if cross_session && current_device_id.is_none() {
+        repo.cancel().await?;
+        return Err(lifecycle_proof_required(
+            "cross-session revoke requires a device-bound grant",
+        ));
     }
     let inserted = repo
         .dpop_replay()
@@ -644,7 +417,7 @@ pub async fn revoke_session_grant_endpoint(
         "kind": "session_revoke",
         "request_identity": request_identity,
         "dpop_jti_digest": crate::services::dpop::dpop_jti_digest(&dpop_jti),
-        "request_canonical_digest": body.proof.as_ref().map(|proof| &proof.request_canonical_digest),
+        "request_canonical_digest": arkret_canonical::sha256_digest(&canonical_intent),
     });
     let durable_selector = match &selector {
         RevokeSelector::Current | RevokeSelector::Grant(_) => SessionGrantRevokeSelector::Grant(
@@ -770,18 +543,18 @@ mod tests {
             &issuance_seed,
             &personal_did_web_config(),
             AgentGrantIssuance {
-                agent_id: &DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
+                agent_id: &arkret_identifiers::DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
                 local_account_id: coauth_data::LocalAccountId::new("test-account").unwrap(),
-                audience_id: DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+                audience_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
                 scopes: vec!["ak.self.committed_event.stream.subscribe.v1".to_owned()],
                 dpop_jkt: arkret_models_identity::CanonicalSessionPublicJwk::new(session_public_key.clone()).unwrap().thumbprint_sha256().unwrap(),
                 session_public_key,
                 scope_details: serde_json::json!({
                     "controller_principal_id": controller_principal_id,
-                    "agent_key_authorization_ref":"ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK",
+                    "agent_key_authorization_event_id":"ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK",
                     "realm_ids":[], "strand_ids":[], "resources":{"realm_ids":[],"strand_ids":[]},
                     "constraints":{"allowed_tracks":[],"allowed_data_labels":[],"allowed_endpoints":[]},
-                    "capability_grant_refs":[],"policy_refs":[],
+                    "capability_grant_ids":[],"policy_refs":[],
                 }).as_object().unwrap().clone(),
                 agent_key_authorization_ref: arkret_identifiers::EventId::new(
                     "ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK",

@@ -292,10 +292,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
 #[cfg(test)]
 mod tests {
-    use arkret_models_collaboration::account_lifecycle::{
-        AccountStatusInitialPublication, AccountStatusPublication,
-        AccountStatusPublicationRequestBody,
-    };
+    use arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody;
     use arkret_models_collaboration::account_status::{
         AccountStatusRecord, UnsignedAccountStatusRecord,
     };
@@ -602,9 +599,7 @@ mod tests {
         let record = genesis_record(clock.now());
         let local_account_id = coauth_data::LocalAccountId::new(user.id.to_string()).unwrap();
         let body = AccountStatusPublicationRequestBody {
-            publication: AccountStatusPublication::Initial(AccountStatusInitialPublication {
-                record: record.clone(),
-            }),
+            record: record.clone(),
         };
         let body_digest = Hash::new(arkret_canonical::canonical_sha256(&body).unwrap()).unwrap();
         let idempotency_key = format!(
@@ -743,9 +738,7 @@ mod tests {
         let record = genesis_record(clock.now());
         let local_account_id = coauth_data::LocalAccountId::new(account_id.to_string()).unwrap();
         let body = AccountStatusPublicationRequestBody {
-            publication: AccountStatusPublication::Initial(AccountStatusInitialPublication {
-                record: record.clone(),
-            }),
+            record: record.clone(),
         };
         let body_digest = Hash::new(arkret_canonical::canonical_sha256(&body).unwrap()).unwrap();
         let destination = format!("station-{account_id}");

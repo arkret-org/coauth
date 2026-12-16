@@ -162,7 +162,7 @@ pub struct AccountHandoffGrant {
     pub browser_session_id: Option<Ulid>,
     pub audience_id: String,
     pub cnf_jkt: String,
-    pub allowed_operations: [arkret_models_identity::AccountHandoffAllowedOperation; 7],
+    pub allowed_operations: [arkret_models_identity::AccountHandoffAllowedOperation; 6],
     pub account_handoff_grant: String,
     pub issued_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
@@ -170,11 +170,23 @@ pub struct AccountHandoffGrant {
     pub consumed_at: Option<DateTime<Utc>>,
 }
 
+/// Immutable candidate and the two authenticated request identities.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DevicePairingExchange {
+    pub proposal_key: String,
+    pub confirmation_key: Option<String>,
+    pub candidate: arkret_wire::EndpointCapabilityProposal,
+    pub candidate_digest: arkret_wire::Hash,
+    pub candidate_pop_signature: Option<arkret_wire::Base64UrlString>,
+}
+
 /// Durable, initially account-less device-pairing stage owned by the Account
 /// Authority.  The complete server challenge inputs are retained so finalize
 /// can reconstruct the protocol transcript without trusting request mirrors.
 #[derive(Clone, Debug)]
 pub struct DevicePairingPendingRecord {
+    pub exchange: Option<DevicePairingExchange>,
     pub device_pairing_request_id:
         arkret_models_collaboration::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_collaboration::device_pairing::DevicePairingCode,
@@ -185,7 +197,8 @@ pub struct DevicePairingPendingRecord {
         Option<arkret_models_collaboration::governance::agent_artifacts::DeviceMetadata>,
     pub gate_audience_uri: String,
     pub server_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce,
-    pub state: arkret_models_collaboration::device_pairing::DevicePairingState,
+    /// Only an uncommitted insert lacks a public state.
+    pub state: Option<arkret_models_collaboration::device_pairing::DevicePairingState>,
     pub account_id: Option<arkret_wire::AccountId>,
     pub target_proof: Option<arkret_models_collaboration::device_pairing::DevicePairingTargetProof>,
     pub finalize_request_digest: Option<arkret_identifiers::Hash>,
@@ -255,6 +268,8 @@ pub enum DevicePairingAdmissionCommit {
 /// Immutable values minted by the Account Authority for a new anonymous stage.
 #[derive(Clone, Debug)]
 pub struct NewDevicePairingPendingRecord {
+    /// Account to lock before allocating a pairing credential.
+    pub account_scope: Option<arkret_wire::AccountId>,
     /// Station-scoped identity for exactly one accepted public stage ingress.
     /// It is stored on the pending row itself so idempotency cannot become a
     /// second pairing ledger.
@@ -491,7 +506,7 @@ pub struct IdentityBindingChallengeInput {
     pub challenge_ttl: chrono::Duration,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IdentityBindingChallengeRecord {
     pub request_id: arkret_identifiers::RequestId,
     pub request_digest: arkret_identifiers::Hash,
@@ -520,19 +535,6 @@ pub struct IdentityBindingChallengeRecord {
     pub expires_at: DateTime<Utc>,
     pub consumed_at: Option<DateTime<Utc>>,
     pub replaced_at: Option<DateTime<Utc>>,
-}
-
-impl IdentityBindingChallengeRecord {
-    pub fn wire_outcome(&self) -> arkret_models_identity::IdentityBindingChallengeResponseBody {
-        arkret_models_identity::IdentityBindingChallengeResponseBody {
-            request_id: self.request_id.clone(),
-            challenge_id: self.challenge_id.clone(),
-            challenge: self.challenge.clone(),
-            purpose: self.purpose,
-            issued_at: self.issued_at,
-            expires_at: self.expires_at,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -580,30 +582,6 @@ pub struct DidBindingChallengeRecord {
     pub register_request_digest: Option<arkret_identifiers::Hash>,
     pub register_outcome:
         Option<Box<arkret_models_collaboration::account_operations::AccountRegisterResponseBody>>,
-}
-
-impl DidBindingChallengeRecord {
-    pub fn wire_outcome(&self) -> arkret_models_identity::DidBindingChallengeResponseBody {
-        let input = &self.input;
-        arkret_models_identity::DidBindingChallengeResponseBody {
-            request_id: input.request_id.clone(),
-            challenge_id: input.challenge_id.clone(),
-            challenge: input.challenge.clone(),
-            purpose:
-                arkret_models_identity::AccountDidBindingPurpose::AccountBindingForPublishedDid,
-            account_subject: input.account_subject.clone(),
-            principal_id: input.principal_id.clone(),
-            did: input.did.clone(),
-            did_version_id: input.did_version_id.clone(),
-            control_key_digest: input.control_key_digest.clone(),
-            dpop_jkt: input.dpop_jkt.clone(),
-            audience_id: input.audience_id.clone(),
-            origin: input.origin.clone(),
-            trust_domain: input.trust_domain.clone(),
-            issued_at: input.issued_at,
-            expires_at: input.expires_at,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]

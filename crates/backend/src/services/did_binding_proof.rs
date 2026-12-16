@@ -63,10 +63,8 @@ pub fn validate_account_registration_control_proof(
     {
         return Err(DidBindingProofError::ChallengeMismatch("account"));
     }
-    if proof.challenge_id != stored.challenge_id
-        || proof.challenge != stored.challenge
-        || proof.purpose
-            != arkret_models_identity::AccountDidBindingPurpose::AccountBindingForPublishedDid
+    if proof.purpose
+        != arkret_models_identity::AccountDidBindingPurpose::AccountBindingForPublishedDid
         || proof.request_canonical_digest != stored.request_digest
         || proof.account_subject != stored.account_subject
         || proof.principal_id != stored.principal_id
@@ -77,8 +75,6 @@ pub fn validate_account_registration_control_proof(
         || proof.audience_id != stored.audience_id
         || proof.origin != stored.origin
         || proof.trust_domain != stored.trust_domain
-        || proof.issued_at != stored.issued_at
-        || proof.expires_at != stored.expires_at
     {
         return Err(DidBindingProofError::ChallengeMismatch("transcript"));
     }
@@ -89,7 +85,7 @@ pub fn validate_account_registration_control_proof(
     {
         return Err(DidBindingProofError::ChallengeMismatch("receiver binding"));
     }
-    if now >= proof.expires_at {
+    if now < stored.issued_at || now >= stored.expires_at {
         return Err(DidBindingProofError::Expired);
     }
     let Some(arkret_models_identity::IdentityMethodEvidence::DidWebvh {
@@ -345,8 +341,6 @@ mod tests {
         let mut proof = arkret_models_identity::AccountRegistrationControlProof {
             proof_kind:
                 arkret_models_identity::AccountRegistrationControlProofKind::DidBoundSignature,
-            challenge_id: "challenge-id".to_owned(),
-            challenge: "Y2hhbGxlbmdlLXdpdGgtMTI4LWJpdHM".to_owned(),
             purpose:
                 arkret_models_identity::AccountDidBindingPurpose::AccountBindingForPublishedDid,
             request_canonical_digest: request_digest.clone(),
@@ -359,8 +353,6 @@ mod tests {
             audience_id: audience.clone(),
             origin: arkret_identifiers::WebOrigin::new("https://auth.example").unwrap(),
             trust_domain: trust_domain.clone(),
-            issued_at,
-            expires_at,
             verification_method: verification_method.clone(),
             signature: "pending".to_owned(),
             registration_anchor_digest: arkret_identifiers::Hash::new(
@@ -409,8 +401,8 @@ mod tests {
                 log_head_digest: log_head_digest.clone(),
                 control_key_digest: control_key_digest.clone(),
                 witness_evidence: None,
-                challenge_id: proof.challenge_id.clone(),
-                challenge: proof.challenge.clone(),
+                challenge_id: "challenge-id".to_owned(),
+                challenge: "Y2hhbGxlbmdlLXdpdGgtMTI4LWJpdHM".to_owned(),
                 dpop_jkt: proof.dpop_jkt.clone(),
                 audience_id: audience.clone(),
                 origin: proof.origin.clone(),
@@ -481,7 +473,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            proof.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + chrono::Duration::seconds(1),
         )
         .expect_err("valid published signing material must still be refused");
         assert!(matches!(
@@ -522,7 +514,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            proof.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + chrono::Duration::seconds(1),
         )
         .expect_err("re-encoding the same key must not evade the refusal");
         assert!(matches!(
@@ -544,7 +536,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            proof.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + chrono::Duration::seconds(1),
         )
         .unwrap();
     }
@@ -575,7 +567,7 @@ mod tests {
                     "https://auth.example",
                     &trust_domain,
                     "dpop-thumbprint",
-                    proof.issued_at + chrono::Duration::seconds(1),
+                    challenge.input.issued_at + chrono::Duration::seconds(1),
                 ),
                 Err(DidBindingProofError::ResolutionPinsMismatch)
             ));
@@ -598,7 +590,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            proof.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + chrono::Duration::seconds(1),
         )
         .unwrap_err();
         assert!(matches!(error, DidBindingProofError::ChallengeMismatch(_)));
@@ -634,7 +626,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            proof.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + chrono::Duration::seconds(1),
         )
         .unwrap_err();
         assert!(matches!(

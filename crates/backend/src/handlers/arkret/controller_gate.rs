@@ -825,10 +825,7 @@ mod controller_gate_http_regression {
                     )
                     .await
                     .unwrap();
-                let record = match &publication.body.publication {
-                    arkret_models_collaboration::account_lifecycle::AccountStatusPublication::Initial(value) => &value.record,
-                    _ => panic!("the existing publication producer must retain its signed original"),
-                };
+                let record = publication.body.record();
                 let source = transaction
                     .account_status_ledger()
                     .issuer_source(

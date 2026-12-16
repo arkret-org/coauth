@@ -1,21 +1,19 @@
-//! `ak.gate.account.command.issue_security_rotation_approval.v1`
+//! `ak.gate.account.security_rotation_approval.command.issue.v1`
 //! (`POST /_arkret/gate/account/security-rotation-approvals`).
 
-use arkret_identifiers::{DeviceId, DidCoreId, Hash, SessionGrantSecret, TransactionId};
+use arkret_identifiers::SessionGrantSecret;
 use arkret_models_crypto::security_transaction::{
-    SecurityRotationAaApproval, SecurityRotationAaApprovalPurpose,
+    SecurityRotationAaApproval, SecurityRotationApprovalRequestBody,
 };
 use arkret_models_identity::{SessionGrantCredentialClass, SessionGrantHolderBinding};
+use arkret_wire::Base64UrlString;
 use arkret_wire::recovery_policy_approval::{
     RECOVERY_POLICY_APPROVAL_MAX_AGE, RECOVERY_POLICY_AUTHENTICATION_MAX_AGE,
 };
-use arkret_wire::{AccountId, Base64UrlString};
-use chrono::{DateTime, Utc};
 use coauth_data::RepositoryAccess as _;
 use coauth_data::user::{PrincipalDidRepository as _, UserRepository as _};
 use ed25519_dalek::Signer as _;
 use salvo::prelude::*;
-use serde::{Deserialize, Serialize};
 
 use super::canonical_response::ArkretCanonicalJson;
 use super::{ArkretRouteError, owning_station_id_for};
@@ -25,228 +23,11 @@ use crate::services::dpop::{
     verified_proof_valid_through,
 };
 
-/// Author-scoped continuation basis derived by the owning Station when a
-/// `SecurityRotationTransaction` pauses at an irreversible prefix.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SecurityRotationContinuationBasis {
-    pub transaction_request_digest: Hash,
-    pub prepared_plan_digest: Hash,
-    pub accepted_steps_digest: Hash,
-    pub accepted_step_count: u8,
-    #[serde(with = "arkret_canonical::serde_helpers::canonical_timestamp")]
-    pub previous_window_expires_at: DateTime<Utc>,
-    pub remaining_work_commitment: Hash,
-}
-
-impl SecurityRotationContinuationBasis {
-    fn validate(&self, prepared_plan_digest: &Hash) -> Result<(), &'static str> {
-        if !(1..=3).contains(&self.accepted_step_count) {
-            return Err("continuation_basis.accepted_step_count must be in 1..=3");
-        }
-        if &self.prepared_plan_digest != prepared_plan_digest {
-            return Err("continuation_basis.prepared_plan_digest must match prepared_plan_digest");
-        }
-        if !self.prepared_plan_digest.as_str().starts_with("sha256:")
-            || !self.accepted_steps_digest.as_str().starts_with("sha256:")
-            || !self
-                .remaining_work_commitment
-                .as_str()
-                .starts_with("sha256:")
-        {
-            return Err("continuation_basis digests must use sha256");
-        }
-        Ok(())
-    }
-}
-
-/// Strict two-branch request body for
-/// `ak.gate.account.command.issue_security_rotation_approval.v1`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "purpose", deny_unknown_fields)]
-pub enum SecurityRotationApprovalRequestBody {
-    #[serde(rename = "security_rotation_create")]
-    Create {
-        account_id: AccountId,
-        authorizing_device_id: DeviceId,
-        #[serde(with = "arkret_canonical::serde_helpers::uint64_decimal")]
-        device_generation: u64,
-        transaction_id: TransactionId,
-        prepared_plan_digest: Hash,
-        request_intent_digest: Hash,
-    },
-    #[serde(rename = "security_rotation_continue_irreversible_prefix")]
-    ContinueIrreversiblePrefix {
-        account_id: AccountId,
-        authorizing_device_id: DeviceId,
-        #[serde(with = "arkret_canonical::serde_helpers::uint64_decimal")]
-        device_generation: u64,
-        transaction_id: TransactionId,
-        prepared_plan_digest: Hash,
-        continuation_basis: SecurityRotationContinuationBasis,
-        #[serde(with = "arkret_canonical::serde_helpers::canonical_timestamp")]
-        execution_window_expires_at: DateTime<Utc>,
-    },
-}
-
-impl SecurityRotationApprovalRequestBody {
-    fn account_id(&self) -> &AccountId {
-        match self {
-            Self::Create { account_id, .. }
-            | Self::ContinueIrreversiblePrefix { account_id, .. } => account_id,
-        }
-    }
-
-    fn authorizing_device_id(&self) -> &DeviceId {
-        match self {
-            Self::Create {
-                authorizing_device_id,
-                ..
-            }
-            | Self::ContinueIrreversiblePrefix {
-                authorizing_device_id,
-                ..
-            } => authorizing_device_id,
-        }
-    }
-
-    fn device_generation(&self) -> u64 {
-        match self {
-            Self::Create {
-                device_generation, ..
-            }
-            | Self::ContinueIrreversiblePrefix {
-                device_generation, ..
-            } => *device_generation,
-        }
-    }
-
-    fn transaction_id(&self) -> &TransactionId {
-        match self {
-            Self::Create { transaction_id, .. }
-            | Self::ContinueIrreversiblePrefix { transaction_id, .. } => transaction_id,
-        }
-    }
-
-    fn prepared_plan_digest(&self) -> &Hash {
-        match self {
-            Self::Create {
-                prepared_plan_digest,
-                ..
-            }
-            | Self::ContinueIrreversiblePrefix {
-                prepared_plan_digest,
-                ..
-            } => prepared_plan_digest,
-        }
-    }
-
-    fn purpose(&self) -> SecurityRotationAaApprovalPurpose {
-        match self {
-            Self::Create { .. } => SecurityRotationAaApprovalPurpose::SecurityRotationCreate,
-            Self::ContinueIrreversiblePrefix { .. } => {
-                SecurityRotationAaApprovalPurpose::SecurityRotationContinueIrreversiblePrefix
-            }
-        }
-    }
-
-    fn validate(&self, now: DateTime<Utc>) -> Result<(), String> {
-        self.account_id()
-            .validate()
-            .map_err(|error| error.to_string())?;
-        if !self.prepared_plan_digest().as_str().starts_with("sha256:") {
-            return Err("prepared_plan_digest must use sha256".to_owned());
-        }
-        match self {
-            Self::Create {
-                request_intent_digest,
-                ..
-            } => {
-                if !request_intent_digest.as_str().starts_with("sha256:") {
-                    return Err("request_intent_digest must use sha256".to_owned());
-                }
-            }
-            Self::ContinueIrreversiblePrefix {
-                prepared_plan_digest,
-                continuation_basis,
-                execution_window_expires_at,
-                ..
-            } => {
-                continuation_basis
-                    .validate(prepared_plan_digest)
-                    .map_err(str::to_owned)?;
-                if *execution_window_expires_at <= now
-                    || *execution_window_expires_at <= continuation_basis.previous_window_expires_at
-                {
-                    return Err(
-                        "execution_window_expires_at must be strictly after now and previous_window_expires_at"
-                            .to_owned(),
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn derive_request_intent_digest(&self, issuer_id: &DidCoreId) -> Result<Hash, String> {
-        match self {
-            Self::Create {
-                request_intent_digest,
-                ..
-            } => Ok(request_intent_digest.clone()),
-            Self::ContinueIrreversiblePrefix {
-                account_id,
-                authorizing_device_id,
-                device_generation,
-                transaction_id,
-                prepared_plan_digest,
-                continuation_basis,
-                execution_window_expires_at,
-            } => {
-                let intent = serde_json::json!({
-                    "purpose": SecurityRotationAaApprovalPurpose::SecurityRotationContinueIrreversiblePrefix,
-                    "issuer_id": issuer_id,
-                    "station_id": &account_id.station_id,
-                    "account_id": account_id,
-                    "authorizing_device_id": authorizing_device_id,
-                    "device_generation": device_generation.to_string(),
-                    "transaction_id": transaction_id,
-                    "prepared_plan_digest": prepared_plan_digest,
-                    "continuation_basis": continuation_basis,
-                    "execution_window_expires_at": arkret_canonical::format_timestamp_canonical(*execution_window_expires_at),
-                });
-                Hash::new(
-                    arkret_canonical::canonical_sha256(&intent)
-                        .map_err(|error| error.to_string())?,
-                )
-                .map_err(|error| error.to_string())
-            }
-        }
-    }
-}
-
-const SECURITY_ROTATION_AA_APPROVAL_DOMAIN: &str = "ak.security_rotation_aa_approval.v1";
-
-fn security_rotation_approval_signing_preimage(
-    approval: &SecurityRotationAaApproval,
-) -> Result<Vec<u8>, String> {
-    let unsigned = arkret_canonical::canonical::unsigned_value(approval, &["signature"])
-        .map_err(|error| error.to_string())?;
-    let jcs =
-        arkret_canonical::canonical_json_bytes(&unsigned).map_err(|error| error.to_string())?;
-    let mut preimage =
-        Vec::with_capacity(SECURITY_ROTATION_AA_APPROVAL_DOMAIN.len() + 1 + jcs.len());
-    preimage.extend_from_slice(SECURITY_ROTATION_AA_APPROVAL_DOMAIN.as_bytes());
-    preimage.push(b'\n');
-    preimage.extend_from_slice(&jcs);
-    Ok(preimage)
-}
-
 fn sign_security_rotation_approval(
     mut approval: SecurityRotationAaApproval,
     signing_key: &ed25519_dalek::SigningKey,
 ) -> Result<SecurityRotationAaApproval, String> {
-    let preimage = security_rotation_approval_signing_preimage(&approval)?;
+    let preimage = approval.signing_bytes().map_err(|e| e.to_string())?;
     let sig = signing_key.sign(&preimage);
     approval.signature = Base64UrlString::new(arkret_canonical::base64url_encode(sig.to_bytes()))
         .map_err(|error| error.to_string())?;
@@ -434,6 +215,7 @@ pub async fn issue_security_rotation_approval(
         prepared_plan_digest: body.prepared_plan_digest().clone(),
         request_intent_digest,
         purpose: body.purpose(),
+        execution_window_expires_at: body.execution_window_expires_at(),
         issued_at: now,
         expires_at,
         verification_method,
@@ -455,7 +237,12 @@ pub async fn issue_security_rotation_approval(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
+    use arkret_identifiers::{DeviceId, DidCoreId, Hash, TransactionId};
+    use arkret_models_crypto::{
+        SecurityRotationAaApprovalPurpose, SecurityRotationContinuationBasis,
+    };
+    use arkret_wire::AccountId;
+    use chrono::{Duration, Utc};
     use ed25519_dalek::Verifier as _;
 
     use super::*;
@@ -528,6 +315,7 @@ mod tests {
                 transaction_id: sample_tx_id(),
                 prepared_plan_digest: sample_hash('a'),
                 request_intent_digest: continue_digest,
+                execution_window_expires_at: continue_req.execution_window_expires_at(),
                 purpose:
                     SecurityRotationAaApprovalPurpose::SecurityRotationContinueIrreversiblePrefix,
                 issued_at: now,
@@ -542,7 +330,17 @@ mod tests {
         )
         .unwrap();
 
-        let preimage = security_rotation_approval_signing_preimage(&approval).unwrap();
+        continue_req.validate_response(&approval).unwrap();
+        let mut changed = approval.clone();
+        changed.execution_window_expires_at = Some(now + Duration::minutes(9));
+        assert!(continue_req.validate_response(&changed).is_err());
+        let encoded = serde_json::to_value(&approval).unwrap();
+        assert_eq!(
+            encoded["rotation_kind"],
+            "security_rotation_continue_irreversible_prefix"
+        );
+        assert!(encoded.get("purpose").is_none());
+        let preimage = approval.signing_bytes().unwrap();
         assert!(preimage.starts_with(b"ak.security_rotation_aa_approval.v1\n"));
         let raw_sig = arkret_canonical::base64url_decode(approval.signature.as_str()).unwrap();
         let sig = ed25519_dalek::Signature::from_slice(&raw_sig).unwrap();

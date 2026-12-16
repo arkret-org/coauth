@@ -1,13 +1,12 @@
-//! Account Authority-owned device-pairing stage, finalize and code-claim boundary.
+//! Account Authority-owned device-pairing atomic creation and code-claim boundary.
 
 use arkret_identity::DidBindingPurpose;
 use arkret_models_collaboration::device_pairing::{
     AccountDevicePairRequestBody, AccountDevicePairResponseBody, DevicePairingBootstrap,
     DevicePairingCode, DevicePairingCodeClaimRequestBody, DevicePairingCodeClaimResponseBody,
-    DevicePairingFinalizeRequestBody, DevicePairingFinalizeResponseBody, DevicePairingNonce,
-    DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingStageRequestBody,
-    DevicePairingStageResponseBody, DevicePairingState, DevicePairingStatusRequestBody,
-    DevicePairingStatusResponseBody, DevicePairingTargetKeyAlgorithm, DevicePairingTargetProof,
+    DevicePairingCreateRequestBody, DevicePairingCreateResponseBody, DevicePairingNonce,
+    DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
+    DevicePairingStatusRequestBody, DevicePairingStatusResponseBody, DevicePairingTargetProof,
 };
 use arkret_models_collaboration::events_payloads::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
@@ -31,7 +30,7 @@ use coauth_data::{
 use rand_core::RngCore;
 use salvo::prelude::*;
 
-use super::account_handoff::{authenticate_account_handoff_gate, proof_invalid, random_opaque};
+use super::account_handoff::{proof_invalid, random_opaque};
 use super::session_grant::{
     CurrentDeviceAdmission, acquire_private_current_device_admission, require_outer_dpop_fresh,
 };
@@ -81,6 +80,14 @@ fn parse_device_pairing_token(
     Ok((value.r, value.c))
 }
 
+#[derive(serde::Serialize)]
+struct PairingAdmissionIntent<'a, T> {
+    operation_id: &'static str,
+    account_id: &'a arkret_wire::AccountId,
+    device_id: &'a arkret_wire::DeviceId,
+    request: &'a T,
+}
+
 fn valid_stage_idempotency_key(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 128
@@ -89,40 +96,74 @@ fn valid_stage_idempotency_key(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._~:-".contains(&byte))
 }
 
-/// `ak.gate.account.command.stage_device_pairing.v1`.
-#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingStageRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::DevicePairingStageResponseBody))))]
+/// `ak.gate.account.device_pairing.command.create.v1`.
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingCreateRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::DevicePairingCreateResponseBody))))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
-pub async fn stage_device_pairing(
+pub async fn create_device_pairing(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
-    let (_handoff, _dpop) = authenticate_account_handoff_gate(req, depot).await?;
-    let body: DevicePairingStageRequestBody = req
+    let (handoff, dpop) = authenticate_account_handoff(
+        req,
+        depot,
+        AccountHandoffAllowedOperation::CreateDevicePairing,
+    )
+    .await?;
+    let requester = extract_bound_activity_tracker(req, depot).requester_fingerprint();
+    depot
+        .limiter()?
+        .check_device_pairing(requester, handoff.local_account_id, &dpop.jkt)
+        .await
+        .map_err(|_| ArkretRouteError::rate_limited("device pairing is rate limited", 60_000))?;
+
+    let body: DevicePairingCreateRequestBody = req
         .parse_json()
         .await
         .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    let internal_key = format!("gate:{}", uuid::Uuid::now_v7());
-    stage_device_pairing_with_key(body, internal_key, depot).await
-}
-
-async fn stage_device_pairing_with_key(
-    body: DevicePairingStageRequestBody,
-    stage_idempotency_key: String,
-    depot: &Depot,
-) -> Result<ArkretCanonicalJson, ArkretRouteError> {
-    let canonical_request = arkret_canonical::canonical_json_bytes(&body)?;
-    let stage_request_digest = Hash::new(arkret_canonical::sha256_digest(&canonical_request))?;
+    let key = super::required_header(req, "idempotency-key")?;
+    if !valid_stage_idempotency_key(&key)
+        || req.headers().get_all("idempotency-key").iter().count() != 1
+    {
+        return Err(ArkretRouteError::BadRequest(
+            "invalid Idempotency-Key".to_owned(),
+        ));
+    }
+    let stage_idempotency_key =
+        arkret_canonical::canonical_sha256(&(&body.target_proof.account_id, &dpop.jkt, &key))?;
+    let stage_request_digest = Hash::new(arkret_canonical::canonical_sha256(&(&dpop.jkt, &body))?)?;
     let clock = crate::handlers::make_clock();
     let now = arkret_canonical::normalize_timestamp_canonical(clock.now());
     let expires_at = now + PAIRING_TTL;
     let gate_audience_uri = depot
         .url_builder()?
         .http_base()
-        .origin()
-        .ascii_serialization();
+        .as_str()
+        .trim_end_matches('/')
+        .to_owned();
     let mut rng = crate::handlers::make_rng();
     let mut repo = depot.repo().await?;
 
+    let user = repo
+        .user()
+        .lookup(handoff.local_account_id)
+        .await?
+        .ok_or(ArkretRouteError::NotFound)?;
+    let binding = repo
+        .principal_did()
+        .get_for_user_and_audience(&user, &handoff.audience_id)
+        .await?
+        .ok_or(ArkretRouteError::NotFound)?;
+    if body.target_proof.account_id != binding.account_id
+        || body.target_proof.device_id != body.device_id
+        || body.target_proof.hpke_key != body.hpke_key
+        || body.target_proof.algorithms != body.algorithms
+        || body.target_proof.client_nonce != body.client_nonce
+        || body.target_proof.gate_audience_uri != gate_audience_uri
+    {
+        return Err(proof_invalid(
+            "pairing proof differs from the authenticated creation request",
+        ));
+    }
     for _ in 0..8 {
         let device_pairing_request_id = DevicePairingRequestId::new(format!(
             "device_pairing_request:{}",
@@ -130,7 +171,8 @@ async fn stage_device_pairing_with_key(
         ))?;
         let pairing_code = mint_pairing_code(&mut *rng);
         let server_nonce = mint_nonce(&mut *rng);
-        let outcome = DevicePairingStageResponseBody {
+        let outcome = DevicePairingCreateResponseBody {
+            state: DevicePairingState::ReadyForClaim,
             device_pairing_request_id: device_pairing_request_id.clone(),
             pairing_code: pairing_code.clone(),
             gate_audience_uri: gate_audience_uri.clone(),
@@ -141,6 +183,7 @@ async fn stage_device_pairing_with_key(
         let inserted = repo
             .account_handoff()
             .insert_device_pairing_stage(NewDevicePairingPendingRecord {
+                account_scope: Some(binding.account_id.clone()),
                 stage_idempotency_key: stage_idempotency_key.clone(),
                 stage_request_digest: stage_request_digest.clone(),
                 stage_outcome: bytes.clone(),
@@ -159,6 +202,39 @@ async fn stage_device_pairing_with_key(
             .await?;
         match inserted {
             DevicePairingStageInsert::Inserted => {
+                let now = crate::handlers::make_clock().now();
+                if let Err(error) = arkret_signatures::device_pairing::verify_device_pairing_create(
+                    &body,
+                    &binding.account_id,
+                    &gate_audience_uri,
+                    now,
+                ) {
+                    repo.cancel().await?;
+                    return Err(proof_invalid(format!(
+                        "device pairing proof is invalid: {error}"
+                    )));
+                }
+
+                // No provisional row is committed. Bind the proof and supersede
+                // prior unclaimed records in the same account-locked transaction.
+                let committed = repo
+                    .account_handoff()
+                    .finalize_device_pairing(
+                        coauth_data::storage::account_handoff::DevicePairingFinalizeInput {
+                            request_id: &outcome.device_pairing_request_id,
+                            pairing_code: &outcome.pairing_code,
+                            account_id: &binding.account_id,
+                            target_proof: &body.target_proof,
+                            request_digest: &stage_request_digest,
+                            canonical_outcome: &bytes,
+                            now,
+                        },
+                    )
+                    .await?;
+                if !matches!(committed, DevicePairingFinalizeCommit::Committed(_)) {
+                    repo.cancel().await?;
+                    return Err(duplicate_conflict());
+                }
                 repo.save().await?;
                 return Ok(ArkretCanonicalJson(bytes));
             }
@@ -182,23 +258,6 @@ async fn stage_device_pairing_with_key(
     ))
 }
 
-/// Implementation-private owning-Station adapter for the public stage
-/// operation. This is not an Arkret operation and carries no protocol selector.
-#[handler]
-pub async fn private_stage_device_pairing_adapter(
-    req: &mut Request,
-    depot: &Depot,
-) -> Result<ArkretCanonicalJson, ArkretRouteError> {
-    authenticated_pairing_station(req, &depot.arkret_config()?)?;
-    let body: DevicePairingStageRequestBody =
-        req.parse_json().await.map_err(|_| internal_not_found())?;
-    let idempotency_key = super::required_header(req, "idempotency-key")?;
-    if !valid_stage_idempotency_key(&idempotency_key) {
-        return Err(internal_not_found());
-    }
-    stage_device_pairing_with_key(body, idempotency_key, depot).await
-}
-
 /// Implementation-private owning-Station adapter for the public resolve
 /// operation. It reads the Account Authority's sole pairing ledger.
 #[handler]
@@ -219,13 +278,13 @@ pub async fn private_resolve_device_pairing_adapter(
         .await?
         .filter(|record| {
             record.pairing_code == pairing_code
-                && record.state == DevicePairingState::ReadyForClaim
+                && record.state == Some(DevicePairingState::ReadyForClaim)
                 && record.admission.is_none()
                 && record.expires_at > now
         })
         .ok_or_else(internal_not_found)?;
     let outcome = DevicePairingBootstrap {
-        arkret_base_url: station.endpoint.as_str().trim_end_matches('/').to_owned(),
+        station_base_url: station.endpoint.as_str().trim_end_matches('/').to_owned(),
         device_pairing_request_id: record.device_pairing_request_id,
         pairing_code: record.pairing_code,
         new_device_public_key: record.new_device_public_key,
@@ -267,14 +326,24 @@ pub async fn private_device_pairing_status_adapter(
         repo.cancel().await.ok();
         return Err(internal_not_found());
     }
-    let public_state = if record.state != DevicePairingState::Authorized && record.expires_at <= now
+    let public_state =
+        if record.state != Some(DevicePairingState::Authorized) && record.expires_at <= now {
+            DevicePairingState::Expired
+        } else {
+            record.state.ok_or_else(internal_not_found)?
+        };
+    if public_state == DevicePairingState::ReadyForClaim
+        && let Some(exchange) = record.exchange.as_ref()
     {
-        DevicePairingState::Expired
-    } else {
-        record.state
-    };
+        let outcome = exchange_status(exchange)?;
+        repo.cancel().await?;
+        return Ok(outcome);
+    }
     let authorized = public_state == DevicePairingState::Authorized;
     let outcome = DevicePairingStatusResponseBody {
+        candidate: None,
+        candidate_digest: None,
+        candidate_pop_signature: None,
         state: public_state,
         device_id: authorized.then_some(record.authorized_device_id).flatten(),
         authorized_event_ref: authorized.then_some(record.authorized_event_ref).flatten(),
@@ -283,6 +352,263 @@ pub async fn private_device_pairing_status_adapter(
     let bytes = arkret_canonical::canonical_json_bytes(&outcome)?;
     repo.cancel().await.ok();
     Ok(ArkretCanonicalJson(bytes))
+}
+
+use arkret_models_collaboration::device_pairing::{
+    DevicePairingConfirmRequestBody, DevicePairingProposeRequestBody,
+};
+use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
+use coauth_data::account_handoff::DevicePairingExchange;
+
+fn exchange_status(
+    exchange: &DevicePairingExchange,
+) -> Result<ArkretCanonicalJson, ArkretRouteError> {
+    let proposal = EndpointCapabilityProposal::from(exchange.candidate.clone());
+    if proposal.digest()? != exchange.candidate_digest
+        || exchange.confirmation_key.is_some() != exchange.candidate_pop_signature.is_some()
+    {
+        return Err(proof_invalid(
+            "pairing candidate commitment differs from the frozen proposal",
+        ));
+    }
+    if let Some(signature) = &exchange.candidate_pop_signature {
+        proposal.with_candidate_pop(signature.clone())?.verify()?;
+    }
+    let candidate_pop_signature = exchange.candidate_pop_signature.clone();
+    let state = if candidate_pop_signature.is_some() {
+        DevicePairingState::CandidateSigned
+    } else {
+        DevicePairingState::CandidatePending
+    };
+    let body = DevicePairingStatusResponseBody {
+        state,
+        candidate_pop_signature,
+        candidate: Some(exchange.candidate.clone()),
+        candidate_digest: Some(exchange.candidate_digest.clone()),
+        device_id: None,
+        authorized_event_ref: None,
+    };
+    body.validate().map_err(|e| proof_invalid(e.to_string()))?;
+    Ok(ArkretCanonicalJson(arkret_canonical::canonical_json_bytes(
+        &body,
+    )?))
+}
+
+fn exchange_key(req: &Request) -> Result<String, ArkretRouteError> {
+    let key = super::required_header(req, "idempotency-key")?;
+    if !valid_stage_idempotency_key(&key)
+        || req.headers().get_all("idempotency-key").iter().count() != 1
+    {
+        return Err(ArkretRouteError::BadRequest(
+            "invalid Idempotency-Key".to_owned(),
+        ));
+    }
+    Ok(key)
+}
+
+/// `ak.gate.account.device_pairing.command.propose.v1`.
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingProposeRequestBody, responses((status_code = 200, description = "Frozen candidate", body = DevicePairingStatusResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
+pub async fn propose_device_pairing(
+    req: &mut Request,
+    depot: &Depot,
+) -> Result<ArkretCanonicalJson, ArkretRouteError> {
+    let authenticated = authenticate_current_device(req, depot, "device pairing proposal").await?;
+    let requester = extract_bound_activity_tracker(req, depot).requester_fingerprint();
+    depot
+        .limiter()?
+        .check_device_pairing(
+            requester,
+            authenticated.local_account_id,
+            authenticated.device_id.as_str(),
+        )
+        .await
+        .map_err(|_| ArkretRouteError::rate_limited("device pairing is rate limited", 60_000))?;
+    let body: DevicePairingProposeRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| ArkretRouteError::BadRequest("invalid proposal".into()))?;
+    let key = exchange_key(req)?;
+    let now = arkret_canonical::normalize_timestamp_canonical(crate::handlers::make_clock().now());
+    let intent_digest = Hash::new(arkret_canonical::canonical_sha256(&(
+        &authenticated.account_id,
+        &authenticated.device_id,
+        &key,
+        &body,
+    ))?)?;
+    let current = acquire_private_current_device_admission(
+        depot,
+        &authenticated.account_id,
+        authenticated.device_id.clone(),
+        arkret_wire::DeviceRevocationDeniedAction::EventWrite,
+        Some(&authenticated.device_binding),
+        None,
+        intent_digest,
+        now,
+    )
+    .await?;
+    let mut repo = depot.repo().await?;
+    let record = repo
+        .account_handoff()
+        .get_device_pairing_by_code(&body.pairing_code, now)
+        .await?
+        .filter(|r| {
+            r.state == Some(DevicePairingState::ReadyForClaim)
+                && r.account_id.as_ref() == Some(&authenticated.account_id)
+                && r.pairing_code == body.pairing_code
+                && r.device_pairing_request_id == body.device_pairing_request_id
+                && r.admission.is_none()
+                && r.expires_at > crate::handlers::make_clock().now()
+        })
+        .ok_or_else(internal_not_found)?;
+    let target = record
+        .target_proof
+        .as_ref()
+        .ok_or_else(internal_not_found)?;
+    let proposal = EndpointCapabilityProposal::from(body.candidate.clone());
+    let hpke = arkret_canonical::decode_multibase_base58btc(target.hpke_key.as_str())
+        .map_err(|_| proof_invalid("invalid HPKE key"))?;
+    if proposal.account_id != authenticated.account_id
+        || proposal.issuer_device_id != authenticated.device_id
+        || current.binding != authenticated.device_binding
+        || proposal.device_generation != current.binding.model_generation_ref
+        || !matches!(&proposal.endpoint_subject,arkret_wire::EndpointSubject::HumanDevice{device_id,signing_key,hpke_key,algorithms} if device_id==&target.device_id && signing_key==&record.new_device_public_key.key && hpke.strip_prefix(&[0xec,1]).is_some_and(|bytes|arkret_canonical::base64url_encode(bytes)==hpke_key.as_str()) && algorithms.iter().map(String::as_str).eq(target.algorithms.iter().map(|a|a.as_str())))
+    {
+        return Err(proof_invalid("candidate differs from pairing commitment"));
+    }
+    let next = DevicePairingExchange {
+        proposal_key: arkret_canonical::canonical_sha256(&(
+            &authenticated.account_id,
+            &authenticated.device_id,
+            key,
+        ))?,
+        confirmation_key: None,
+        candidate: body.candidate,
+        candidate_digest: proposal
+            .digest()
+            .map_err(|e| proof_invalid(e.to_string()))?,
+        candidate_pop_signature: None,
+    };
+    let now = crate::handlers::make_clock().now();
+    require_pairing_credentials_current(&authenticated, now)?;
+    require_pairing_current_device_window(&current, now)?;
+    if let Some(existing) = record.exchange {
+        repo.cancel().await?;
+        if existing.proposal_key != next.proposal_key || existing.candidate != next.candidate {
+            return Err(pairing_duplicate_conflict());
+        }
+        return exchange_status(&next);
+    }
+    proposal
+        .validate_exchange(now, current.binding.model_generation_ref)
+        .map_err(|e| proof_invalid(e.to_string()))?;
+    if !repo
+        .account_handoff()
+        .store_pairing_exchange(&body.device_pairing_request_id, None, &next, now)
+        .await
+        .map_err(|error| {
+            if error.is_unique_violation() {
+                pairing_duplicate_conflict()
+            } else {
+                error.into()
+            }
+        })?
+    {
+        return Err(pairing_duplicate_conflict());
+    }
+    let result = exchange_status(&next)?;
+    repo.save().await?;
+    Ok(result)
+}
+
+/// Confirm a candidate key without establishing an Account session.
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingConfirmRequestBody, responses((status_code = 200, description = "Signed candidate", body = DevicePairingStatusResponseBody))))]
+#[cfg_attr(not(feature = "openapi"), salvo::handler)]
+pub async fn confirm_device_pairing(
+    req: &mut Request,
+    depot: &Depot,
+) -> Result<ArkretCanonicalJson, ArkretRouteError> {
+    if req.uri().query().is_some() {
+        return Err(ArkretRouteError::BadRequest(
+            "pairing credentials must be in the JSON body".into(),
+        ));
+    }
+    let requester = extract_bound_activity_tracker(req, depot).requester_fingerprint();
+    depot
+        .limiter()?
+        .check_pairing_candidate(requester)
+        .await
+        .map_err(|_| ArkretRouteError::rate_limited("device pairing is rate limited", 60_000))?;
+    let body: DevicePairingConfirmRequestBody =
+        req.parse_json().await.map_err(|_| internal_not_found())?;
+    let key = exchange_key(req)?;
+    let mut repo = depot.repo().await?;
+    let now = crate::handlers::make_clock().now();
+    let record = repo
+        .account_handoff()
+        .get_device_pairing_by_code(&body.pairing_code, now)
+        .await?
+        .filter(|r| {
+            r.state == Some(DevicePairingState::ReadyForClaim)
+                && r.pairing_code == body.pairing_code
+                && r.device_pairing_request_id == body.device_pairing_request_id
+                && r.admission.is_none()
+                && r.expires_at > crate::handlers::make_clock().now()
+        })
+        .ok_or_else(internal_not_found)?;
+    let now = crate::handlers::make_clock().now();
+    let previous = record.exchange.ok_or_else(internal_not_found)?;
+    if previous.candidate_digest != body.candidate_digest {
+        return Err(pairing_duplicate_conflict());
+    }
+    let confirmation = arkret_canonical::canonical_sha256(&(
+        &previous.candidate.account_id,
+        &previous.candidate.endpoint_subject,
+        key,
+    ))?;
+    if let Some(identity) = previous.confirmation_key.as_ref() {
+        repo.cancel().await?;
+        if identity != &confirmation
+            || previous.candidate_pop_signature.as_ref() != Some(&body.candidate_pop_signature)
+        {
+            return Err(pairing_duplicate_conflict());
+        }
+        return exchange_status(&previous);
+    }
+    let proposal = EndpointCapabilityProposal::from(previous.candidate.clone());
+    proposal
+        .validate_exchange(now, previous.candidate.device_generation)
+        .map_err(|_| internal_not_found())?;
+    proposal
+        .with_candidate_pop(body.candidate_pop_signature.clone())
+        .map_err(|_| internal_not_found())?;
+    let next = DevicePairingExchange {
+        confirmation_key: Some(confirmation),
+        candidate_pop_signature: Some(body.candidate_pop_signature),
+        ..previous.clone()
+    };
+    if !repo
+        .account_handoff()
+        .store_pairing_exchange(
+            &body.device_pairing_request_id,
+            Some(&previous),
+            &next,
+            crate::handlers::make_clock().now(),
+        )
+        .await
+        .map_err(|error| {
+            if error.is_unique_violation() {
+                pairing_duplicate_conflict()
+            } else {
+                error.into()
+            }
+        })?
+    {
+        return Err(pairing_duplicate_conflict());
+    }
+    let result = exchange_status(&next)?;
+    repo.save().await?;
+    Ok(result)
 }
 
 fn authenticated_pairing_station<'a>(
@@ -308,144 +634,7 @@ fn internal_not_found() -> ArkretRouteError {
     ArkretRouteError::NotFound
 }
 
-/// `ak.gate.account.command.finalize_device_pairing.v1`.
-#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject))]
-#[cfg_attr(not(feature = "openapi"), salvo::handler)]
-pub async fn finalize_device_pairing(
-    req: &mut Request,
-    depot: &Depot,
-) -> Result<ArkretCanonicalJson, ArkretRouteError> {
-    let (handoff, dpop) = authenticate_account_handoff(
-        req,
-        depot,
-        AccountHandoffAllowedOperation::FinalizeDevicePairing,
-    )
-    .await?;
-    let requester = extract_bound_activity_tracker(req, depot).requester_fingerprint();
-    depot
-        .limiter()?
-        .check_device_pairing(requester, handoff.local_account_id, &dpop.jkt)
-        .await
-        .map_err(|_| ArkretRouteError::rate_limited("device pairing is rate limited", 60_000))?;
-    let body: DevicePairingFinalizeRequestBody = req
-        .parse_json()
-        .await
-        .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    let request_digest = Hash::new(arkret_canonical::canonical_sha256(&body)?)?;
-    let clock = crate::handlers::make_clock();
-    let now = arkret_canonical::normalize_timestamp_canonical(clock.now());
-
-    let mut repo = depot.repo().await?;
-    let user = repo
-        .user()
-        .lookup(handoff.local_account_id)
-        .await?
-        .ok_or(ArkretRouteError::NotFound)?;
-    let binding = repo
-        .principal_did()
-        .get_for_user_and_audience(&user, &handoff.audience_id)
-        .await?
-        .ok_or(ArkretRouteError::NotFound)?;
-    let record = repo
-        .account_handoff()
-        .get_device_pairing_stage(&body.device_pairing_request_id)
-        .await?;
-    let Some(record) = record else {
-        repo.cancel().await.ok();
-        return Err(ArkretRouteError::NotFound);
-    };
-    if body.target_proof.account_id != binding.account_id {
-        repo.account_handoff()
-            .record_device_pairing_failure(&body.device_pairing_request_id, now)
-            .await?;
-        repo.save().await?;
-        return Err(proof_invalid(
-            "device pairing target proof account_id does not match the authenticated handoff",
-        ));
-    }
-    if record.pairing_code != body.pairing_code
-        || (record.state == DevicePairingState::Staged && record.expires_at <= now)
-    {
-        repo.account_handoff()
-            .record_device_pairing_failure(&body.device_pairing_request_id, now)
-            .await?;
-        repo.save().await?;
-        return Err(ArkretRouteError::NotFound);
-    }
-
-    if record.state == DevicePairingState::Staged {
-        let challenge = ServerDevicePairingChallenge {
-            client_nonce: record.client_nonce.clone(),
-            device_pairing_request_id: record.device_pairing_request_id.clone(),
-            expires_at: record.expires_at,
-            gate_audience_uri: record.gate_audience_uri.clone(),
-            pairing_code: record.pairing_code.clone(),
-            server_nonce: record.server_nonce.clone(),
-            display_name: record.display_name.clone(),
-            device_metadata: record.device_metadata.clone(),
-        };
-        if let Err(error) = verify_server_device_pairing_target_proof(
-            &record.new_device_public_key,
-            &challenge,
-            &binding.account_id,
-            &body.target_proof,
-            now,
-        ) {
-            repo.account_handoff()
-                .record_device_pairing_failure(&body.device_pairing_request_id, now)
-                .await?;
-            repo.save().await?;
-            return Err(proof_invalid(format!(
-                "device pairing target proof is invalid: {error}"
-            )));
-        }
-    }
-
-    let outcome = DevicePairingFinalizeResponseBody {
-        device_pairing_request_id: body.device_pairing_request_id.clone(),
-        state: DevicePairingState::ReadyForClaim,
-        expires_at: record.expires_at,
-    };
-    let canonical_outcome = arkret_canonical::canonical_json_bytes(&outcome)?;
-    let result = repo
-        .account_handoff()
-        .finalize_device_pairing(
-            coauth_data::storage::account_handoff::DevicePairingFinalizeInput {
-                request_id: &body.device_pairing_request_id,
-                pairing_code: &body.pairing_code,
-                account_id: &binding.account_id,
-                target_proof: &body.target_proof,
-                request_digest: &request_digest,
-                canonical_outcome: &canonical_outcome,
-                now,
-            },
-        )
-        .await?;
-    match result {
-        DevicePairingFinalizeCommit::Committed(bytes) => {
-            repo.save().await?;
-            Ok(ArkretCanonicalJson(bytes))
-        }
-        DevicePairingFinalizeCommit::Replay(bytes) => {
-            repo.cancel().await.ok();
-            Ok(ArkretCanonicalJson(bytes))
-        }
-        DevicePairingFinalizeCommit::DuplicateConflict => {
-            repo.save().await?;
-            Err(ArkretRouteError::coded(
-                StatusCode::CONFLICT,
-                arkret_wire::ErrorCode::DUPLICATE_CONFLICT,
-                "device pairing request was already finalized with different canonical content",
-            ))
-        }
-        DevicePairingFinalizeCommit::NotFound => {
-            repo.save().await?;
-            Err(ArkretRouteError::NotFound)
-        }
-    }
-}
-
-/// `ak.gate.account.command.pair_device.v1`.
+/// `ak.gate.account.device_pairing.command.approve.v1`.
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountDevicePairRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::AccountDevicePairResponseBody))))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn pair_device(
@@ -518,12 +707,15 @@ pub async fn pair_device(
         }
     };
 
-    let intent_digest = Hash::new(arkret_canonical::canonical_sha256(&serde_json::json!({
-        "operation_id": arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_PAIR_DEVICE_V1,
-        "account_id": &authenticated.account_id,
-        "device_id": &authenticated.device_id,
-        "request": &body,
-    }))?)?;
+    let intent_digest = Hash::new(arkret_canonical::canonical_sha256(
+        &PairingAdmissionIntent {
+            operation_id:
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_APPROVE_V1,
+            account_id: &authenticated.account_id,
+            device_id: &authenticated.device_id,
+            request: &body,
+        },
+    )?)?;
     let current_device = acquire_private_current_device_admission(
         depot,
         &authenticated.account_id,
@@ -655,7 +847,7 @@ fn validate_pairing_intent<'a>(
     authenticated: &AuthenticatedCurrentDevice,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Result<ValidatedPairingIntent<'a>, ArkretRouteError> {
-    if record.state != DevicePairingState::ReadyForClaim
+    if record.state != Some(DevicePairingState::ReadyForClaim)
         || record.expires_at <= now
         || record.pairing_code != body.pairing_code
         || record.account_id.as_ref() != Some(&authenticated.account_id)
@@ -708,6 +900,33 @@ fn validate_pairing_intent<'a>(
             "authorize Event is not bound to the approving accepted device",
         ));
     }
+    let exchange = record
+        .exchange
+        .as_ref()
+        .ok_or_else(pairing_failed_precondition)?;
+    let signed = payload
+        .endpoint_capability_cert
+        .as_ref()
+        .ok_or_else(pairing_failed_precondition)?;
+    let candidate = &exchange.candidate;
+    if exchange.candidate_pop_signature.as_ref() != Some(&signed.candidate_pop_signature)
+        || signed.account_id != candidate.account_id
+        || signed.issuer_device_id != candidate.issuer_device_id
+        || signed.device_generation != candidate.device_generation
+        || signed.delegation_depth != candidate.delegation_depth
+        || signed.endpoint_subject != candidate.endpoint_subject
+        || signed.not_before != candidate.not_before
+        || signed.expires_at != candidate.expires_at
+        || signed.device_generation != authenticated.device_binding.model_generation_ref
+    {
+        return Err(proof_invalid(
+            "device certificate differs from the approved candidate",
+        ));
+    }
+    let context = payload
+        .pairing_proof_context
+        .as_ref()
+        .ok_or_else(|| proof_invalid("authorize Event omits pairing proof context"))?;
     let target_proof = DevicePairingTargetProof {
         account_id: authenticated.account_id.clone(),
         device_id: payload.device_id.clone(),
@@ -717,12 +936,9 @@ fn validate_pairing_intent<'a>(
         .map_err(|error| proof_invalid(error.to_owned()))?,
         hpke_key: payload.hpke_key.clone(),
         algorithms: payload.algorithms.clone(),
-        device_key_algorithm: DevicePairingTargetKeyAlgorithm::Ed25519,
-        authorization_binding_kind: payload.authorization_binding_kind,
-        pairing_challenge_transcript_digest: payload
-            .pairing_challenge_transcript_digest
-            .clone()
-            .ok_or_else(|| proof_invalid("authorize Event omits the pairing transcript digest"))?,
+        gate_audience_uri: context.gate_audience_uri.clone(),
+        client_nonce: context.client_nonce.clone(),
+        issued_at: context.issued_at,
         device_signature: payload.device_signature.clone(),
     };
     let stored_proof = record
@@ -1074,7 +1290,7 @@ fn require_pairing_credentials_current(
     Ok(())
 }
 
-/// `ak.gate.account.read.claim_device_pairing_code.v1`.
+/// `ak.gate.account.device_pairing.command.claim_code.v1`.
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn claim_device_pairing_code(
@@ -1098,12 +1314,15 @@ pub async fn claim_device_pairing_code(
         .await
         .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
 
-    let intent_digest = Hash::new(arkret_canonical::canonical_sha256(&serde_json::json!({
-        "operation_id": arkret_wire::ServiceOperationId::GATE_ACCOUNT_READ_CLAIM_DEVICE_PAIRING_CODE_V1,
-        "account_id": &authenticated.account_id,
-        "device_id": &authenticated.device_id,
-        "request": &body,
-    }))?)?;
+    let intent_digest = Hash::new(arkret_canonical::canonical_sha256(
+        &PairingAdmissionIntent {
+            operation_id:
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CLAIM_CODE_V1,
+            account_id: &authenticated.account_id,
+            device_id: &authenticated.device_id,
+            request: &body,
+        },
+    )?)?;
     let now = arkret_canonical::normalize_timestamp_canonical(crate::handlers::make_clock().now());
     let current_device = acquire_private_current_device_admission(
         depot,
@@ -1139,7 +1358,7 @@ pub async fn claim_device_pairing_code(
         return Err(error);
     }
 
-    let usable = record.state == DevicePairingState::ReadyForClaim
+    let usable = record.state == Some(DevicePairingState::ReadyForClaim)
         && record.expires_at > now
         && record.admission.is_none()
         && record.account_id.as_ref() == Some(&authenticated.account_id)
@@ -1202,7 +1421,7 @@ pub async fn claim_device_pairing_code(
         .ok_or_else(pairing_temporarily_unavailable)?;
     let outcome = DevicePairingCodeClaimResponseBody {
         bootstrap: DevicePairingBootstrap {
-            arkret_base_url: station.endpoint.as_str().trim_end_matches('/').to_owned(),
+            station_base_url: station.endpoint.as_str().trim_end_matches('/').to_owned(),
             device_pairing_request_id: record.device_pairing_request_id,
             pairing_code: record.pairing_code,
             new_device_public_key: record.new_device_public_key,
@@ -1216,13 +1435,28 @@ pub async fn claim_device_pairing_code(
         target_proof,
     };
     let bytes = arkret_canonical::canonical_json_bytes(&outcome)?;
-    repo.cancel().await.ok();
+    let now = crate::handlers::make_clock().now();
+    if !repo
+        .account_handoff()
+        .claim_device_pairing(
+            &outcome.bootstrap.device_pairing_request_id,
+            &authenticated.account_id,
+            &authenticated.device_id,
+            now,
+        )
+        .await?
+    {
+        repo.cancel().await?;
+        return Err(ArkretRouteError::NotFound);
+    }
     let now = crate::handlers::make_clock().now();
     require_pairing_credentials_current(&authenticated, now)?;
     require_pairing_current_device_window(&current_device, now)?;
     if now >= outcome.bootstrap.expires_at {
+        repo.cancel().await?;
         return Err(ArkretRouteError::NotFound);
     }
+    repo.save().await?;
     Ok(ArkretCanonicalJson(bytes))
 }
 
@@ -1473,7 +1707,7 @@ mod tests {
             assert!(!routers.contains(removed));
         }
         let private_adapters = production
-            .split_once("pub async fn private_stage_device_pairing_adapter")
+            .split_once("pub async fn private_resolve_device_pairing_adapter")
             .unwrap()
             .1
             .split_once("fn duplicate_conflict")

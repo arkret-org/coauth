@@ -237,6 +237,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "arkret-bootstrap"
+version = "0.3.0"
+dependencies = [
+ "arkret-canonical",
+ "arkret-event-draft",
+ "arkret-models-collaboration",
+ "arkret-models-crypto",
+ "arkret-models-identity",
+ "arkret-wire",
+ "chrono",
+ "serde_json",
+]
+
+[[package]]
 name = "arkret-canonical"
 version = "0.3.0"
 dependencies = [
@@ -597,6 +611,31 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "arkret-test-kit"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "arkret-bootstrap",
+ "arkret-canonical",
+ "arkret-crypto",
+ "arkret-event-draft",
+ "arkret-identifiers",
+ "arkret-identity",
+ "arkret-models-collaboration",
+ "arkret-models-identity",
+ "arkret-signatures",
+ "arkret-wire",
+ "chrono",
+ "ed25519-dalek 3.0.0",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "url",
 ]
 
 [[package]]
@@ -1453,6 +1492,7 @@ dependencies = [
  "arkret-retry",
  "arkret-schema",
  "arkret-signatures",
+ "arkret-test-kit",
  "arkret-wire",
  "async-trait",
  "base64ct",

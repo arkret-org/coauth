@@ -845,6 +845,26 @@ impl Limiter {
         Ok(())
     }
 
+    /// A candidate authenticates with its frozen proposal and key, before it
+    /// can hold an account session. Bound anonymous traffic before row lookup.
+    pub async fn check_pairing_candidate(
+        &self,
+        requester: RequesterFingerprint,
+    ) -> Result<(), DevicePairingLimitedError> {
+        if !self
+            .inner
+            .device_pairing_per_requester
+            .check(&requester)
+            .await
+        {
+            return Err(DevicePairingLimitedError::Requester(requester));
+        }
+        if !self.inner.device_pairing_per_service.check(&()).await {
+            return Err(DevicePairingLimitedError::Service);
+        }
+        Ok(())
+    }
+
     /// Apply the four independent transport buckets for authenticated
     /// device-pairing traffic. These checks do not read or reset the durable
     /// ten-failure budget keyed by pairing request id.

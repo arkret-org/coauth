@@ -240,7 +240,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
         let outcome = client
             .post_account_status_publication(request.body(), request.idempotency_key())
             .await?;
-        let record = request.body().publication.record();
+        let record = request.body().record();
         anyhow::ensure!(
             outcome.account_status_record_id == record.account_status_record_id,
             "response record_id mismatch"
@@ -331,13 +331,8 @@ impl ConnectorAdmin for DbConnectorAdmin {
             "receipt service scope mismatch"
         );
         anyhow::ensure!(
-            package
-                .receipt
-                .scope
-                .target_refs
-                .iter()
-                .any(|target| target == request.principal_id().as_str()),
-            "receipt target refs do not cover the principal"
+            package.receipt.scope.target_refs.is_none(),
+            "principal erasure requires an unqualified target scope"
         );
         anyhow::ensure!(
             !request.account_id().trim().is_empty(),

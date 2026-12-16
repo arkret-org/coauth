@@ -27,7 +27,7 @@ pub async fn submit_did_operation(
     body: &DidOperationSubmitRequestBody,
 ) -> Result<DidOperationSubmitResponseBody, ColandWebvhError> {
     let endpoint = principal_endpoint
-        .join("/_arkret/root/identity/submit-did-operation")
+        .join("/_arkret/root/identity/did-operations")
         .map_err(ColandWebvhError::InvalidEndpoint)?;
     let body_bytes = arkret_canonical::canonical_json_bytes(body)
         .map_err(|error| ColandWebvhError::Canonical(error.to_string()))?;
@@ -77,7 +77,7 @@ mod tests {
         let server = MockServer::start().await;
         let did = arkret_wire::Did::new("did:webvh:z6mkfixture:local.host").unwrap();
         Mock::given(method("POST"))
-            .and(path("/_arkret/root/identity/submit-did-operation"))
+            .and(path("/_arkret/root/identity/did-operations"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "status": "accepted",
                 "did": did,

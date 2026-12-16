@@ -227,7 +227,6 @@ pub async fn add_account_did(
             .consume_did_binding_challenge(
                 account.id,
                 &account_subject,
-                &body.control_proof.challenge_id,
                 &body.control_proof.request_canonical_digest,
                 now,
             )

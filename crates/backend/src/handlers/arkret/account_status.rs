@@ -254,7 +254,6 @@ mod tests {
     use arkret_signatures::http_signature::{
         ContentDigest, ContentDigestAlgorithm, SignedRequestParts, sign_http_message_for_scenario,
     };
-    use arkret_wire::ServiceOperationId;
     use coauth_data::UrlBuilder;
     use http::header::HeaderName;
     use salvo::http::Method;
@@ -271,7 +270,6 @@ mod tests {
         let origin = format!("https://{authority}");
         let body = b"{}";
         let digest = ContentDigest::compute(body, ContentDigestAlgorithm::Sha256).wire_value;
-        let operation = ServiceOperationId::PeerAccountStatusReadResolveV1;
 
         for prefix in ["", "/auth"] {
             let mut depot = Depot::new();

@@ -132,6 +132,14 @@ mod agent_auth_error_matrix_tests {
         let multibase = multicodec_ed25519_public_key(&signing_key.verifying_key());
         let expires_at = Utc::now() + chrono::Duration::minutes(5);
         let fields = AgentSessionGrantProof {
+            holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
+            issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+            operation_id:
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
+            http_method: "POST".into(),
+            canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
+                .into(),
+
             audience_id: arkret_wire::DidCoreId::new("ak:did_core:web:arkret.example").unwrap(),
             challenge: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
@@ -162,6 +170,14 @@ mod agent_auth_error_matrix_tests {
         let multibase = multicodec_ed25519_public_key(&signing_key.verifying_key());
         let expires_at = Utc::now() + chrono::Duration::minutes(5);
         let signed = AgentSessionGrantProof {
+            holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
+            issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+            operation_id:
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
+            http_method: "POST".into(),
+            canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
+                .into(),
+
             audience_id: arkret_wire::DidCoreId::new("ak:did_core:web:arkret.example").unwrap(),
             challenge: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
@@ -199,6 +215,14 @@ mod agent_auth_error_matrix_tests {
         let multibase = multicodec_ed25519_public_key(&signing_key.verifying_key());
         let expires_at = Utc::now() + chrono::Duration::minutes(5);
         let signed = AgentSessionGrantProof {
+            holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
+            issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+            operation_id:
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
+            http_method: "POST".into(),
+            canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
+                .into(),
+
             audience_id: arkret_wire::DidCoreId::new("ak:did_core:web:arkret.example").unwrap(),
             challenge: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,

@@ -2,7 +2,7 @@
 //!
 //! The wire-level rejection codes and the fail-closed enforcement guards for
 //! the `ak.gate.account.command.pair_agent_key.v1` operation and the agent branch
-//! of `ak.gate.account.command.issue_session_grant.v1`.
+//! of `ak.gate.account.session_grant.command.issue.v1`.
 use chrono::{DateTime, Utc};
 
 use crate::AppError;
@@ -14,7 +14,7 @@ use crate::AppError;
 // proof         validator, fail-closed DID match →
 // `verification_method_principal_mismatch`.         Distinct codes for
 // `pairing_request_expired`, `proof_invalid`,         `agent_deactivated`.
-// AUTH-2: `ak.gate.account.command.issue_session_grant.v1` agent branch errors. Emit
+// AUTH-2: `ak.gate.account.session_grant.command.issue.v1` agent branch errors. Emit
 //         `agent_paused`, `agent_deactivated`, `proof_invalid`,
 //         `verification_method_principal_mismatch`,
 // `accountability_grant_missing`. AUTH-3: Revocation freshness window for
@@ -33,7 +33,7 @@ use crate::AppError;
 // ─────────────────────────────────────────────────────────────────────────
 
 /// Wire-level rejection reasons for the `ak.gate.account.command.pair_agent_key.v1`
-/// operation and the agent branch of `ak.gate.account.command.issue_session_grant.v1`.
+/// operation and the agent branch of `ak.gate.account.session_grant.command.issue.v1`.
 /// Each variant renders to a canonical error code from
 /// `arkret/v1/artifacts/error-code-registry.json` v2026-05-27.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,7 +70,7 @@ pub enum AgentAuthRejection {
     AgentPaused,
     /// `accountability_grant_missing` — the controller's accountability
     /// relation for this Agent is absent, revoked, or expired.
-    /// Used on `ak.gate.account.command.issue_session_grant.v1` (agent branch) and
+    /// Used on `ak.gate.account.session_grant.command.issue.v1` (agent branch) and
     /// `ak.self.agent.command.provision.v1` / `ak.self.agent.resume` per
     /// `operations↔error mapping` §0.8. It is deliberately not a
     /// `ak.gate.account.command.pair_agent_key.v1` rejection: provisioning already

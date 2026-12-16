@@ -899,30 +899,10 @@ impl TestState {
         use coauth_data::user::PrincipalDidRepository as _;
         let principal_id = input.principal_id.to_string();
         let audience = input.audience_id.clone();
-        let account_authority_did =
-            crate::services::station_trust::owning_station_did_for(&self.arkret_config).to_string();
-        // This fixture's own designated AA key, method and original receipt
-        // must all agree with its accepted issuer document.
         input.binding_receipt.account_subject =
             crate::handlers::arkret::account_subject(&audience, user.id).unwrap();
         input.binding_receipt.issued_at = self.clock.now();
-        input.binding_receipt.proof.created_at = self.clock.now();
-        input.binding_receipt.proof.verification_method =
-            arkret_wire::DidUrl::new(format!("{account_authority_did}#account-authority")).unwrap();
-        input.binding_receipt.proof.payload_digest =
-            Some(input.binding_receipt.canonical_payload_digest().unwrap());
-        input.binding_receipt.proof.jws = Some(
-            arkret_signatures::sign_ed25519_detached_jws(
-                &crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
-                    &self.keyring.account_authority_seed().unwrap(),
-                ),
-                &input
-                    .binding_receipt
-                    .canonical_proof_binding_bytes()
-                    .unwrap(),
-            )
-            .unwrap(),
-        );
+        input.binding_receipt.validate_shape().unwrap();
         input.binding_receipt_digest = arkret_wire::Hash::new(
             arkret_canonical::canonical_sha256(&input.binding_receipt).unwrap(),
         )

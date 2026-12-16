@@ -444,9 +444,9 @@ mod tests {
     fn gate_dpop_uses_exact_external_mount_once() {
         let base = url::Url::parse("https://issuer.example:8443/auth/").unwrap();
         for suffix in [
-            "device-pair",
-            "device-pairing/finalizations",
-            "device-pairing/code-claims",
+            "device-pairings",
+            "device-pairings/approve",
+            "device-pairings/claim-code",
             "session-grants/refresh",
         ] {
             let path = format!("/_arkret/gate/account/{suffix}");

@@ -71,6 +71,12 @@ must not be entered into public service registration, advertised as a service
 DID, or used as a peer/federation identity. Restore and rotate this key through
 the Station deployment's private key-management procedure.
 
+## Device pairing
+
+Route `POST /_arkret/gate/account/device-pairings` and its `/claim-code`, `/propose`, `/confirm` and `/approve` commands to Coauth. The approving device freezes a proposal with `/propose`. The candidate signs that proposal and sends its request ID, pairing code, proposal digest and signature to `/confirm` without an existing session. Both commands require an `Idempotency-Key`. The approving device verifies the signed proposal before calling `/approve`.
+
+Coland serves the read-only `/_arkret/open/device-pairings/resolve` and `/status` endpoints. Keep pairing codes in JSON request bodies.
+
 ## Private service calls
 
 Both directions use the same `Authorization: Bearer` credential for this Station. Set Coland's `COLAND_INTERNAL_AUTHORITY_SHARED_SECRET` to the secret on the corresponding Station entry. Coland derives the fixed paths from `COLAND_ACCOUNT_AUTHORITY_URL`. Coauth uses the verified Station endpoint. Loading the configuration does not wait for the other process.
@@ -81,7 +87,6 @@ Both directions use the same `Authorization: Bearer` credential for this Station
 | Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | Terminate the authentication session |
 | Coland → Coauth | `/_coauth/internal/session-budgets/check` | Read the original session start for one Realm operation |
 | Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | Issue a controller account attestation |
-| Coland → Coauth | `/_coauth/internal/device-pairing/stages` | Stage a pairing request |
 | Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | Resolve a pairing token |
 | Coland → Coauth | `/_coauth/internal/device-pairing/status-queries` | Read pairing status |
 | Coauth → Coland | `/_coland/account-authority/principal-genesis/admit` | Admit principal genesis |

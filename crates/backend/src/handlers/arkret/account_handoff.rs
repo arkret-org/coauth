@@ -466,7 +466,7 @@ pub async fn account_onboarding_state(
     Ok(Json(snapshot))
 }
 
-/// `POST /_arkret/gate/account/identity-abandonments`.
+/// `POST /_arkret/gate/account/identity-creations/abandon`.
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = IdentityAbandonmentRequestBody))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn abandon_identity_creation(
@@ -559,21 +559,6 @@ pub async fn abandon_identity_creation(
     }
 }
 
-pub(crate) async fn authenticate_account_handoff(
-    req: &Request,
-    depot: &Depot,
-    operation: AccountHandoffAllowedOperation,
-) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {
-    authenticate_account_handoff_inner(req, depot, Some(operation)).await
-}
-
-pub(crate) async fn authenticate_account_handoff_gate(
-    req: &Request,
-    depot: &Depot,
-) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {
-    authenticate_account_handoff_inner(req, depot, None).await
-}
-
 /// Re-authenticate possession of a presented handoff token without requiring
 /// its mutable active/consumed row. Exact replay uses this before consulting
 /// the issuer ledger; only a fresh Reserved operation subsequently loads and
@@ -595,10 +580,10 @@ pub(crate) fn verify_account_handoff_holder_without_lookup(
     Ok((token, verification))
 }
 
-async fn authenticate_account_handoff_inner(
+pub(crate) async fn authenticate_account_handoff(
     req: &Request,
     depot: &Depot,
-    operation: Option<AccountHandoffAllowedOperation>,
+    operation: AccountHandoffAllowedOperation,
 ) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {
     let token = account_handoff_authorization(req)?;
     let now = chrono::Utc::now();
@@ -614,15 +599,7 @@ async fn authenticate_account_handoff_inner(
                 "account handoff is expired, revoked, consumed, or unknown",
             )
         })?;
-    match operation {
-        Some(operation) => enforce_handoff_operation(&grant, operation)?,
-        None if grant.allowed_operations != ACCOUNT_HANDOFF_ALLOWED_OPERATIONS => {
-            return Err(ArkretRouteError::Forbidden(
-                "account handoff has a non-canonical operation set".to_owned(),
-            ));
-        }
-        None => {}
-    }
+    enforce_handoff_operation(&grant, operation)?;
     repo.cancel().await.ok();
 
     let dpop = dpop_header_from_request(req)

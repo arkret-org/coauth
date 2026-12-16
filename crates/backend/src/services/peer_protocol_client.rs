@@ -252,7 +252,7 @@ impl<'a> PeerProtocolClient<'a> {
             )
             .await?;
         match body {
-            AgentGetResponseBody::Issuer(view) => Ok(view),
+            AgentGetResponseBody::Issuer(view) => Ok(*view),
             _ => Err(PeerProtocolClientError::Response(
                 "owning Station returned non-issuer Agent projection".to_owned(),
             )),

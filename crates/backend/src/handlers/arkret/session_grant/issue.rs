@@ -257,6 +257,16 @@ pub async fn issue_session_grant_endpoint(
         SessionGrantRequestBody::Agent(agent) => {
             let dpop_binding = extract_kickoff_dpop(req, depot).await?;
             let binding = require_agent_key_proof_dpop_binding(dpop_binding)?;
+            let expected_target =
+                crate::services::dpop::dpop_htu(&depot.url_builder()?.http_base(), req);
+            require_agent_request_binding(
+                &agent.proof.holder_jkt,
+                &agent.proof.issuer_id,
+                &agent.proof.canonical_target_uri,
+                &binding.jkt,
+                &owning_station_id_for(&depot.arkret_config()?),
+                &expected_target,
+            )?;
             let request = SessionGrantRequestBody::Agent(agent.clone());
             let operation = match reserve_issue_operation(depot, &request, &binding.jkt, None)
                 .await?
@@ -270,7 +280,7 @@ pub async fn issue_session_grant_endpoint(
                 }
             };
             Box::pin(issue_agent_key_proof_session_grant(
-                req, depot, binding, &agent, operation,
+                depot, binding, &agent, operation,
             ))
             .await
         }
@@ -1164,27 +1174,20 @@ fn agent_session_rejection(
     }
 }
 
-fn verify_agent_body_dpop(
-    holder_jkt: &str,
-    body: &arkret_models_collaboration::session_grants::SessionGrantDpopBindingProof,
-    method: &str,
+fn require_agent_request_binding(
+    signed_holder: &str,
+    signed_issuer: &arkret_wire::DidCoreId,
+    signed_target: &str,
+    holder: &str,
+    issuer: &arkret_wire::DidCoreId,
     target: &str,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Result<arkret_signatures::dpop::VerifiedDpopProof, ArkretRouteError> {
-    let verified = crate::services::dpop::DpopVerifier::verify_without_replay(
-        &body.proof_jwt,
-        method,
-        target,
-        now,
-        None,
-    )
-    .map_err(|error| grant_proof_invalid(format!("invalid initial holder proof: {error}")))?;
-    if verified.jkt != holder_jkt {
+) -> Result<(), ArkretRouteError> {
+    if signed_holder != holder || signed_issuer != issuer || signed_target != target {
         return Err(grant_proof_invalid(
-            "initial and current holder keys differ",
+            "Agent proof does not bind the verified DPoP holder, issuer and target",
         ));
     }
-    Ok(verified)
+    Ok(())
 }
 
 async fn consume_agent_replay_dpop(
@@ -1233,17 +1236,9 @@ async fn validate_agent_before_reservation(
     let keyring = depot.keyring()?;
     let urls = depot.url_builder()?;
     let clock = crate::handlers::make_clock();
-    let target = urls
-        .http_base()
-        .join("_arkret/gate/account/session-grants")
-        .map_err(|error| ArkretRouteError::BadRequest(error.to_string()))?;
-    verify_agent_body_dpop(
-        holder_jkt,
-        &body.dpop_binding_proof,
-        "POST",
-        target.as_str(),
-        clock.now(),
-    )?;
+    if body.proof.holder_jkt != holder_jkt {
+        return Err(grant_proof_invalid("Agent proof holder differs from DPoP"));
+    }
     let reject = agent_session_rejection;
     let view = enforce_authoritative_agent_lifecycle(
         &depot.http_client()?,
@@ -1273,7 +1268,6 @@ async fn validate_agent_before_reservation(
 /// `scope_details` overlay. Human-approval and fail-closed rejections surface
 /// as structured errors.
 async fn issue_agent_key_proof_session_grant(
-    req: &mut Request,
     depot: &Depot,
     dpop_binding: crate::handlers::account::auth::DpopSessionBinding,
     body: &AgentSessionGrantRequestBody,
@@ -1312,31 +1306,6 @@ async fn issue_agent_key_proof_session_grant(
             "agent operation is no longer available for issuance",
         ));
     }
-
-    let header_dpop_raw = crate::services::dpop::dpop_header_from_request(req)
-        .ok_or_else(|| grant_proof_invalid("agent DPoP header missing"))?;
-    let reuse_header_dpop =
-        header_dpop_raw.as_bytes() == body.dpop_binding_proof.proof_jwt.as_bytes();
-    let (body_dpop_jti, body_dpop_valid_through) = if reuse_header_dpop {
-        (dpop_binding.jti.clone(), dpop_binding.valid_through)
-    } else {
-        let body_dpop = verify_agent_body_dpop(
-            &dpop_binding.jkt,
-            &body.dpop_binding_proof,
-            req.method().as_str(),
-            &crate::services::dpop::dpop_htu(&url_builder.http_base(), req),
-            clock.now(),
-        )?;
-        if body_dpop.claims.jti == dpop_binding.jti {
-            repo.cancel().await.ok();
-            return Err(grant_proof_invalid(
-                "distinct Agent DPoP proofs share a JTI",
-            ));
-        }
-        let valid_through = crate::services::dpop::verified_proof_valid_through(&body_dpop)
-            .map_err(|error| grant_proof_invalid(error.to_string()))?;
-        (body_dpop.claims.jti, valid_through)
-    };
 
     let agent_id = body.principal_id.as_str();
     let authoritative_agent = match enforce_authoritative_agent_lifecycle(
@@ -1521,25 +1490,11 @@ async fn issue_agent_key_proof_session_grant(
                 repo.cancel().await.ok();
                 return Err(grant_proof_invalid("agent DPoP JTI was already consumed"));
             }
-            if !reuse_header_dpop
-                && !repo
-                    .dpop_replay()
-                    .consume_jti(crate::services::dpop::dpop_replay_record(
-                        &body_dpop_jti,
-                        clock.now(),
-                    ))
-                    .await?
-            {
-                repo.cancel().await.ok();
-                return Err(grant_proof_invalid(
-                    "initial holder DPoP was already consumed",
-                ));
-            }
             let checked_at = clock.now();
             let final_window = (|| {
                 require_current_authority_fresh(admission_deadline, checked_at)?;
                 require_outer_dpop_fresh(dpop_binding.valid_through, checked_at)?;
-                require_outer_dpop_fresh(body_dpop_valid_through, checked_at)?;
+
                 Ok::<(), ArkretRouteError>(())
             })();
             if let Err(error) = final_window {
@@ -1706,7 +1661,6 @@ fn bounded_issue_expiry(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes;
     use crate::handlers::account::auth::DpopSessionBinding;
     use crate::handlers::account::auth::oidc_bridge::OidcExchangeError;
 
@@ -1861,78 +1815,28 @@ mod tests {
     }
 
     #[test]
-    fn agent_key_proof_session_grant_rejects_mismatched_body_dpop_binding() {
-        let err = match verify_agent_body_dpop(
-            "test-jkt",
-            &arkret_models_collaboration::session_grants::SessionGrantDpopBindingProof {
-                proof_jwt: "body.proof.jwt".to_owned(),
-            },
-            "POST",
-            "https://auth.example/_arkret/gate/account/session-grants",
-            chrono::Utc::now(),
-        ) {
-            Err(error) => error,
-            Ok(_) => panic!("invalid body proof accepted"),
+    fn agent_runtime_proof_binds_the_verified_header_issuer_and_mount() {
+        let issuer = arkret_wire::DidCoreId::new("ak:did_core:web:issuer.example").unwrap();
+        let foreign = arkret_wire::DidCoreId::new("ak:did_core:web:foreign.example").unwrap();
+        let target = "https://gate.example/a/_arkret/gate/account/session-grants";
+        let check = |holder, authority, uri| {
+            require_agent_request_binding("holder", &issuer, target, holder, authority, uri)
         };
-
-        assert_coded(
-            err,
-            StatusCode::UNAUTHORIZED,
-            arkret_wire::ErrorCode::SIGNATURE_INVALID,
-        );
-    }
-    #[test]
-    fn agent_body_dpop_accepts_fresh_header_from_same_holder_and_rejects_other_holder() {
-        use arkret_models_collaboration::session_grants::SessionGrantDpopBindingProof;
-        use arkret_signatures::dpop::{DpopProofRequest, build_dpop_proof};
-        let key = sdk_signing_key_from_seed_bytes(&[0x73; 32]);
-        let other_key = sdk_signing_key_from_seed_bytes(&[0x74; 32]);
-        let now = chrono::Utc::now();
-        let target = "https://auth.example/_arkret/gate/account/session-grants";
-        let original = build_dpop_proof(
-            &DpopProofRequest::new("POST", target)
-                .issued_at(now)
-                .jti("original"),
-            &key,
-        )
-        .unwrap();
-        let fresh = build_dpop_proof(
-            &DpopProofRequest::new("POST", target)
-                .issued_at(now)
-                .jti("fresh"),
-            &key,
-        )
-        .unwrap();
-        assert_ne!(original.proof_jwt, fresh.proof_jwt);
-        let header = crate::services::dpop::DpopVerifier::verify_without_replay(
-            &fresh.proof_jwt,
-            "POST",
-            target,
-            now,
-            None,
-        )
-        .unwrap();
-        let body = SessionGrantDpopBindingProof {
-            proof_jwt: original.proof_jwt,
-        };
-        let verified = verify_agent_body_dpop(&header.jkt, &body, "POST", target, now).unwrap();
-        assert_eq!(verified.claims.jti, "original");
-        assert_eq!(header.claims.jti, "fresh");
-        let other = build_dpop_proof(
-            &DpopProofRequest::new("POST", target)
-                .issued_at(now)
-                .jti("other"),
-            &other_key,
-        )
-        .unwrap();
-        let error = match verify_agent_body_dpop(&other.jkt, &body, "POST", target, now) {
-            Err(error) => error,
-            Ok(_) => panic!("different holder accepted"),
-        };
-        assert_coded(
-            error,
-            StatusCode::UNAUTHORIZED,
-            arkret_wire::ErrorCode::SIGNATURE_INVALID,
-        );
+        assert!(check("holder", &issuer, target).is_ok());
+        for result in [
+            check("other", &issuer, target),
+            check("holder", &foreign, target),
+            check(
+                "holder",
+                &issuer,
+                "https://gate.example/b/_arkret/gate/account/session-grants",
+            ),
+        ] {
+            assert_coded(
+                result.unwrap_err(),
+                StatusCode::UNAUTHORIZED,
+                arkret_wire::ErrorCode::SIGNATURE_INVALID,
+            );
+        }
     }
 }

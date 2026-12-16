@@ -53,9 +53,13 @@ pub fn principal_registration_anchor_fixture(
 /// when the owning session closes, so the guard needs no async drop.
 const TEST_DATABASE_ADVISORY_LOCK_KEY: i64 = 0x0063_6f61_7574_68db;
 
-/// The migration this repository rewrites in place, embedded so its bytes
-/// can be fingerprinted.
-const INITIAL_MIGRATION_SQL: &str = include_str!("../migrations/00000000000000_initial/up.sql");
+/// Fingerprint every migration in application order, including upgrades from older schemas.
+const MIGRATION_SQL: &str = concat!(
+    include_str!("../migrations/00000000000000_initial/up.sql"),
+    include_str!("../migrations/20261216000001_pairing_claimant/up.sql"),
+    include_str!("../migrations/20261216000002_handoff_operations/up.sql"),
+    include_str!("../migrations/20261216000003_pairing_candidate/up.sql"),
+);
 
 /// Exclusive handle on the shared test database.
 ///
@@ -204,38 +208,37 @@ struct FingerprintRow {
     fingerprint: String,
 }
 
-/// Refuse a test database whose schema predates the current migration.
-///
-/// coauth does **not** apply migrations from the test harness ([`setup_test_pool`]
-/// documents that they "are expected to already have been applied"), and this
-/// repository rewrites its single migration in place rather than adding a new
-/// one -- so a database prepared before an edit keeps its old schema silently.
-/// Measured on 2026-09-05, that produced 73 failures reading `column X does not exist` /
-/// `relation Y does not exist` spread across unrelated modules: a shape that reads like a
-/// broad functional regression and costs a full debugging cycle before anyone
-/// suspects the database.
-///
-/// The first connection to a database records the fingerprint; every later one
-/// compares. That misses only the first transition on a database created before
-/// this fence existed -- from then on an edit is caught on the next run.
-///
-/// coland solves the same problem differently because its harness *does* create
-/// databases: there the fingerprint is part of the leased slot name, so a stale
-/// slot is never a candidate. Here nothing can create the database for you, so
-/// the honest move is to fail with the commands that fix it.
+/// Tests require an already migrated scratch database. Check for the required
+/// schema before the first reset and detect in-place migration edits thereafter.
 async fn verify_schema_fingerprint(connection: &mut AsyncPgConnection, database_url: &str) {
     #[derive(diesel::QueryableByName)]
     struct SchemaPresence {
         #[diesel(sql_type = diesel::sql_types::Bool)]
         present: bool,
     }
-    let schema = diesel::sql_query("SELECT to_regclass('public.users') IS NOT NULL AND to_regclass('public.queue_workers') IS NOT NULL AND to_regclass('public.queue_jobs') IS NOT NULL AS present")
-        .get_result::<SchemaPresence>(&mut *connection).await.expect("could not inspect scratch database schema");
+    let schema = diesel::sql_query(
+        "SELECT to_regclass('public.users') IS NOT NULL
+           AND to_regclass('public.queue_workers') IS NOT NULL
+           AND to_regclass('public.queue_jobs') IS NOT NULL
+           AND to_regclass('public.device_pairing_proposal_key') IS NOT NULL
+           AND to_regclass('public.device_pairing_confirmation_key') IS NOT NULL
+           AND EXISTS (SELECT FROM information_schema.columns
+                        WHERE table_schema='public' AND table_name='device_pairing_pending'
+                          AND column_name='claimed_by_device_id' AND data_type='text')
+           AND EXISTS (SELECT FROM pg_constraint
+                        WHERE conrelid=to_regclass('public.account_handoff_grants')
+                          AND conname='account_handoff_grants_allowed_operations_closed'
+                          AND pg_get_constraintdef(oid) LIKE '%ak.gate.account.device_pairing.command.create.v1%')
+           AS present",
+    )
+    .get_result::<SchemaPresence>(&mut *connection)
+    .await
+    .expect("could not inspect scratch database schema");
     assert!(
         schema.present,
         "scratch database has not received the actual Coauth migration; refusing reset"
     );
-    let current: String = arkret_canonical::sha256_hex(INITIAL_MIGRATION_SQL.as_bytes())
+    let current: String = arkret_canonical::sha256_hex(MIGRATION_SQL.as_bytes())
         .chars()
         .take(8)
         .collect();
@@ -269,13 +272,8 @@ async fn verify_schema_fingerprint(connection: &mut AsyncPgConnection, database_
         Some(row) if row.fingerprint == current => {}
         Some(row) => panic!(
             "the test database at {database_url} was migrated under schema {}, but \
-             migrations/00000000000000_initial/up.sql now fingerprints as {current}. coauth \
-             rewrites that migration in place and never re-applies it, so this database keeps \
-             its old columns; the failures you would otherwise see read `... does not exist` and are \
-             not regressions. Recreate the database from the current up.sql, apply the diesel \
-             ledger row for 00000000000000, and point DATABASE_URL at it -- \
-             arkret-work/memory/coauth-postgres-face-only-runs-with-database-url.md has the \
-             exact commands.",
+             the current migration chain fingerprints as {current}. Prepare a fresh scratch \
+             database with all Coauth migrations and point DATABASE_URL at it.",
             row.fingerprint
         ),
     }
@@ -393,40 +391,7 @@ pub fn principal_control_realm_id() -> arkret_identifiers::RealmId {
     ))
 }
 
-/// Seed of the deterministic Account Authority key that signs fixture receipts.
-///
-/// Public by construction: nothing may trust a receipt carrying this
-/// signature outside a test, which is why `test_utils` is feature-gated.
-const FIXTURE_ACCOUNT_AUTHORITY_SEED: [u8; 32] = [0x9a; 32];
-
-/// The public half of [`FIXTURE_ACCOUNT_AUTHORITY_SEED`], for tests that
-/// verify a fixture receipt rather than merely persist one.
-#[must_use]
-pub fn fixture_account_authority_verifying_key() -> [u8; 32] {
-    fixture_account_authority_signer("did:web:fixture.example#service-key")
-        .verifying_key()
-        .to_bytes()
-}
-
-fn fixture_account_authority_signer(
-    verification_method: &str,
-) -> arkret_signatures::Ed25519DetachedJwsSigner {
-    arkret_signatures::Ed25519DetachedJwsSigner::from_seed(
-        FIXTURE_ACCOUNT_AUTHORITY_SEED,
-        verification_method.to_owned(),
-    )
-}
-
-/// Account binding receipt carrying a real Account Authority signature.
-///
-/// The proof is a genuine detached JWS over `canonical_proof_binding_bytes`,
-/// the same transcript `sign_account_binding_receipt` produces in the
-/// register handler. It used to be the literal `"test-detached-jws"`, which is
-/// not even a compact JWS: `event-envelope.schema.json#/$defs/proof` pins
-/// `jws` to `^[A-Za-z0-9_-]+\.(?:[A-Za-z0-9_-]+)?\.[A-Za-z0-9_-]+$`, and
-/// `PayloadProof::validate` -- unlike `ProducerEventProof::validate` -- does
-/// not enforce that grammar, so the wire-invalid value survived every check
-/// this fixture passes through.
+/// Closed metadata received over the authenticated registration channel.
 ///
 /// # Panics
 ///
@@ -449,7 +414,7 @@ pub fn account_binding_receipt(
     let issued_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
         .expect("fixture timestamp")
         .with_timezone(&chrono::Utc);
-    let mut receipt = arkret_models_identity::AccountBindingReceipt {
+    let receipt = arkret_models_identity::AccountBindingReceipt {
         binding_state: arkret_models_identity::AccountBindingState::Bound,
         binding_kind: arkret_models_identity::AccountBindingKind::IdentityCreation,
         account_authority_id: account_authority_core_id(account_authority_did),
@@ -469,32 +434,7 @@ pub fn account_binding_receipt(
         ))
         .unwrap(),
         issued_at,
-        proof: arkret_wire::PayloadProof {
-            // The receipt proof controller MUST be the account authority.
-            verification_method: arkret_wire::DidUrl::new(format!(
-                "{account_authority_did}#service-key"
-            ))
-            .unwrap(),
-            payload_digest: Some(
-                arkret_identifiers::Hash::new(format!("sha256:{}", "0".repeat(64))).unwrap(),
-            ),
-            created_at: issued_at,
-            domain: None,
-            audience: None,
-            proof_purpose: None,
-            signature: None,
-            jws: Some(String::new()),
-        },
     };
-    receipt.proof.payload_digest = Some(receipt.canonical_payload_digest().unwrap());
-    let signer = fixture_account_authority_signer(receipt.proof.verification_method.as_str());
-    receipt.proof.jws = Some(
-        signer.sign_detached_jws(
-            &receipt
-                .canonical_proof_binding_bytes()
-                .expect("a self-consistent fixture receipt has a proof binding"),
-        ),
-    );
     receipt.validate_shape().unwrap();
     receipt
 }
@@ -548,41 +488,22 @@ pub fn verified_principal_binding_input(
 mod tests {
     use super::*;
 
-    /// The receipt fixture carries a real Account Authority signature, not a
-    /// placeholder: it verifies, and it stops verifying when one byte of the
-    /// transcript it covers changes.
     #[test]
-    fn the_fixture_receipt_proof_verifies_and_one_changed_byte_breaks_it() {
+    fn binding_receipt_rejects_retired_proof_and_invalid_fence() {
         let receipt = account_binding_receipt(
             "did:webvh:zaccountauthority:account.example",
             arkret_identifiers::Did::new("did:webvh:zfixturereceipt:principal.example").unwrap(),
             "1-fixture",
             arkret_identifiers::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
         );
-        let material = arkret_signatures::proof::PublicKeyMaterial::Ed25519Raw {
-            bytes: fixture_account_authority_verifying_key().to_vec(),
-        };
-        let transcript = receipt
-            .canonical_proof_binding_bytes()
-            .expect("the fixture receipt has a proof binding");
-
-        arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(
-                receipt.proof.jws.as_deref().expect("fixture jws"),
-                &transcript,
-                &material,
-            )
-            .expect("the fixture receipt proof must really verify");
-
-        let mut tampered = transcript.clone();
-        let last = tampered.len() - 2;
-        tampered[last] ^= 0x01;
-        arkret_signatures::Ed25519DetachedJwsVerifier::new()
-            .verify_detached_jws(
-                receipt.proof.jws.as_deref().expect("fixture jws"),
-                &tampered,
-                &material,
-            )
-            .expect_err("one changed transcript byte must invalidate the receipt proof");
+        let mut wire = serde_json::to_value(&receipt).unwrap();
+        assert!(wire.get("proof").is_none());
+        wire["proof"] = serde_json::json!({});
+        assert!(
+            serde_json::from_value::<arkret_models_identity::AccountBindingReceipt>(wire).is_err()
+        );
+        let mut invalid = receipt;
+        invalid.lease_fence = 0;
+        assert!(invalid.validate_shape().is_err());
     }
 }

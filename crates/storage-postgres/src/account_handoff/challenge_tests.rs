@@ -152,15 +152,11 @@ fn pairing_fixture(
     arkret_models_collaboration::device_pairing::DevicePairingTargetProof,
 ) {
     use arkret_models_collaboration::device_pairing::{
-        DevicePairingCode, DevicePairingNonce, DevicePairingRequestId,
-        DevicePairingStageRequestBody, DevicePairingStageResponseBody,
-        UnsignedDevicePairingTargetProof,
+        DevicePairingCode, DevicePairingCreateRequestBody, DevicePairingCreateResponseBody,
+        DevicePairingNonce, DevicePairingRequestId, UnsignedDevicePairingTargetProof,
     };
     use arkret_models_collaboration::governance::agent_artifacts::PublicKey;
-    use arkret_signatures::device_pairing::{
-        ServerDevicePairingChallenge, server_device_pairing_transcript,
-        sign_device_pairing_target_proof,
-    };
+    use arkret_signatures::device_pairing::sign_device_pairing_target_proof;
     use arkret_wire::{Base64UrlString, DeviceId, DidKey, NonEmptyString};
 
     let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
@@ -169,7 +165,7 @@ fn pairing_fixture(
     let kid = format!("ak:device:00000000-0000-7000-8000-{tag:012x}");
     let public_key = PublicKey {
         kty: NonEmptyString::new("OKP").unwrap(),
-        kid: NonEmptyString::new(kid.clone()).unwrap(),
+        device_id: DeviceId::new(kid.clone()).unwrap(),
         algorithm: NonEmptyString::new("Ed25519").unwrap(),
         key: Base64UrlString::new(arkret_canonical::base64url_encode(
             signing_key.verifying_key().as_bytes(),
@@ -185,23 +181,16 @@ fn pairing_fixture(
     let client_nonce = DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap();
     let server_nonce = DevicePairingNonce::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap();
     let expires_at = now + Duration::minutes(10);
-    let stage_request = DevicePairingStageRequestBody {
-        new_device_public_key: public_key.clone(),
-        client_nonce: client_nonce.clone(),
-        display_name: None,
-        device_metadata: None,
-    };
-    let stage_outcome = DevicePairingStageResponseBody {
+    let stage_outcome = DevicePairingCreateResponseBody {
+        state: arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim,
         device_pairing_request_id: request_id.clone(),
         pairing_code: pairing_code.clone(),
         gate_audience_uri: "https://account.example".to_owned(),
         server_nonce: server_nonce.clone(),
         expires_at,
     };
-    let stage_request_bytes = arkret_canonical::canonical_json_bytes(&stage_request).unwrap();
     let stage_outcome_bytes = arkret_canonical::canonical_json_bytes(&stage_outcome).unwrap();
-    let challenge = ServerDevicePairingChallenge::from_stage(&stage_request, &stage_outcome);
-    let (_, digest) = server_device_pairing_transcript(&public_key, &challenge).unwrap();
+
     let did_key = DidKey::new(format!(
         "did:key:{}",
         arkret_canonical::ed25519_pubkey_to_did_key_multibase(
@@ -216,14 +205,30 @@ fn pairing_fixture(
             did_key,
             NonEmptyString::new("hpke-public-key-fixture").unwrap(),
             vec![NonEmptyString::new("Ed25519").unwrap()],
-            digest,
+            arkret_models_collaboration::device_pairing::PairingProofContext {
+                gate_audience_uri: stage_outcome.gate_audience_uri.clone(),
+                client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+                issued_at: now,
+            },
         )
         .unwrap(),
         &signing_key,
     )
     .unwrap();
+    let stage_request = DevicePairingCreateRequestBody {
+        device_id: proof.device_id.clone(),
+        hpke_key: proof.hpke_key.clone(),
+        algorithms: proof.algorithms.clone(),
+        target_proof: proof.clone(),
+        new_device_public_key: public_key.clone(),
+        client_nonce: client_nonce.clone(),
+        display_name: None,
+        device_metadata: None,
+    };
+    let stage_request_bytes = arkret_canonical::canonical_json_bytes(&stage_request).unwrap();
     (
         NewDevicePairingPendingRecord {
+            account_scope: None,
             stage_idempotency_key: format!("pairing-fixture:{tag}"),
             stage_request_digest: arkret_identifiers::Hash::new(arkret_canonical::sha256_digest(
                 &stage_request_bytes,
@@ -357,10 +362,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
         .unwrap()
         .unwrap();
     repo.cancel().await.unwrap();
-    assert_eq!(
-        still_staged.state,
-        arkret_models_collaboration::device_pairing::DevicePairingState::Staged
-    );
+    assert_eq!(still_staged.state, None);
     assert!(still_staged.finalize_request_digest.is_none());
     assert!(still_staged.finalize_outcome.is_none());
 
@@ -432,7 +434,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
     repo.cancel().await.unwrap();
     assert_eq!(
         unchanged.state,
-        arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim
+        Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
     );
     assert_eq!(
         unchanged.finalize_request_digest,
@@ -480,11 +482,11 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
     repo.cancel().await.unwrap();
     assert_eq!(
         first_after.state,
-        arkret_models_collaboration::device_pairing::DevicePairingState::Expired
+        Some(arkret_models_collaboration::device_pairing::DevicePairingState::Expired)
     );
     assert_eq!(
         second_after.state,
-        arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim
+        Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
     );
 
     let mut repo = factory.create().await.unwrap();
@@ -506,6 +508,69 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
     repo.cancel().await.unwrap();
 }
 
+#[tokio::test]
+async fn claimant_is_frozen_and_survives_a_later_creation() {
+    let Some(pool) = crate::test_utils::setup_test_pool().await else {
+        return;
+    };
+    let now = arkret_canonical::normalize_timestamp_canonical(coauth_data::Clock::now(
+        &coauth_data::SystemClock::default(),
+    ));
+    let account = arkret_wire::AccountId::new(
+        arkret_identifiers::DidCoreId::new("ak:did_core:webvh:zpairingPrincipal").unwrap(),
+        arkret_identifiers::DidCoreId::new("ak:did_core:webvh:zpairingStation").unwrap(),
+    );
+    let factory = crate::PgRepositoryFactory::new((*pool).clone());
+    let approver =
+        arkret_wire::DeviceId::new("ak:device:00000000-0000-7000-8000-000000000009").unwrap();
+    let other =
+        arkret_wire::DeviceId::new("ak:device:00000000-0000-7000-8000-000000000008").unwrap();
+    let (first, proof) = pairing_fixture(1, now, &account);
+    let (second, proof2) = pairing_fixture(2, now, &account);
+    for (row, target_proof) in [(&first, &proof), (&second, &proof2)] {
+        let mut repo = factory.create().await.unwrap();
+        assert_eq!(
+            repo.account_handoff()
+                .insert_device_pairing_stage(row.clone())
+                .await
+                .unwrap(),
+            DevicePairingStageInsert::Inserted
+        );
+        assert!(matches!(
+            repo.account_handoff()
+                .finalize_device_pairing(
+                    coauth_data::storage::account_handoff::DevicePairingFinalizeInput {
+                        request_id: &row.device_pairing_request_id,
+                        pairing_code: &row.pairing_code,
+                        account_id: &account,
+                        target_proof,
+                        request_digest: &row.stage_request_digest,
+                        canonical_outcome: &row.stage_outcome,
+                        now
+                    }
+                )
+                .await
+                .unwrap(),
+            DevicePairingFinalizeCommit::Committed(_)
+        ));
+        repo.save().await.unwrap();
+        let mut repo = factory.create().await.unwrap();
+        assert!(
+            repo.account_handoff()
+                .claim_device_pairing(&first.device_pairing_request_id, &account, &approver, now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !repo
+                .account_handoff()
+                .claim_device_pairing(&first.device_pairing_request_id, &account, &other, now)
+                .await
+                .unwrap()
+        );
+        repo.save().await.unwrap();
+    }
+}
 #[derive(diesel::QueryableByName)]
 struct PairingAbuseStateRow {
     #[diesel(sql_type = Text)]
@@ -880,10 +945,7 @@ async fn challenge_issuance_is_independent_and_same_binding_reauthentication_reu
         IdentityBindingChallengeIssue::Replay(record) => record,
         other => panic!("{other:?}"),
     };
-    assert_eq!(
-        serde_json::to_value(first.wire_outcome()).unwrap(),
-        serde_json::to_value(replayed.wire_outcome()).unwrap()
-    );
+    assert_eq!(first, replayed);
     let mut new = replay.clone();
     new.request_id = request(4);
     new.request_digest = hash('a');

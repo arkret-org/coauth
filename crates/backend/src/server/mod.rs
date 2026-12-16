@@ -627,7 +627,7 @@ mod tests {
     async fn session_grants_preflight_allows_dpop_header() {
         let service = salvo::Service::new(build_account_api_router(Router::new()));
         for path in [
-            "/_arkret/gate/account/device-pairing/requests",
+            "/_arkret/gate/account/device-pairings",
             "/_arkret/gate/account/erasure-requests",
             "/_arkret/gate/account/register",
             "/_arkret/gate/account/recovery-policy-approvals",

@@ -43,7 +43,7 @@ use crate::services::session_grant::{
     HumanGrantIssuance, IssuanceCommit, SessionGrantIssuanceSeed, commit_session_grant_issuance,
     issue_session_grant_for_audience,
 };
-use crate::services::station_trust::{owning_station_did_for, owning_station_id_for};
+use crate::services::station_trust::owning_station_id_for;
 
 const PRIVATE_PRINCIPAL_GENESIS_PATH: &str = "/_coland/account-authority/principal-genesis/admit";
 
@@ -91,6 +91,12 @@ pub async fn account_register_endpoint(
         .as_ref()
         .ok_or_else(|| schema_violation("account handoff register requires identity_creation"))?;
     let request_digest = canonical_register_request_digest(&body)?;
+    // The former challenge table is an internal reservation ledger. Its key
+    // now derives from the complete canonical request, never from client input.
+    let registration_key = request_digest
+        .as_str()
+        .strip_prefix("sha256:")
+        .ok_or_else(|| schema_violation("registration digest suite"))?;
 
     let mut repo = depot.repo().await?;
     let replay = repo
@@ -99,7 +105,7 @@ pub async fn account_register_endpoint(
             &grant,
             &identity_creation.identity_creation_lease_id,
             identity_creation.lease_fence,
-            &identity_creation.control_proof.challenge_id,
+            registration_key,
             &request_digest,
         )
         .await?;
@@ -145,9 +151,117 @@ pub async fn account_register_endpoint(
             &grant,
             &identity_creation.identity_creation_lease_id,
             identity_creation.lease_fence,
-            &identity_creation.control_proof.challenge_id,
+            registration_key,
         )
         .await?;
+    let context = if matches!(
+        context,
+        coauth_data::IdentityCreationRegistrationAdmission::ChallengeMismatch
+    ) {
+        // Reserve in the established quota -> grant -> lease order. The
+        // reservation transaction independently rechecks every authority.
+        repo.cancel().await.ok();
+        repo = depot.repo().await?;
+        use coauth_data::{IdentityBindingChallengeInput, IdentityBindingChallengeIssue};
+        let proof = &identity_creation.control_proof;
+        let config = depot.arkret_config()?;
+        let urls = depot.url_builder()?;
+        let subject = super::account_handoff::account_subject(
+            &crate::services::station_trust::owning_station_id_for(&config),
+            grant.local_account_id,
+        )?;
+        let origin = urls.http_base().origin().ascii_serialization();
+        let trust_domain = super::trust_domain_for(&urls, &config);
+        if proof.account_subject != subject
+            || proof.dpop_jkt != grant.cnf_jkt
+            || proof.audience_id.as_str() != grant.audience_id
+            || proof.origin.as_str() != origin
+            || proof.trust_domain.as_str() != trust_domain
+        {
+            return Err(proof_invalid(
+                "registration proof differs from the authenticated Account handoff",
+            ));
+        }
+        let anchor = &identity_creation.principal_registration_anchor;
+        let validated = arkret_identity::validate_principal_registration_anchor(anchor)
+            .map_err(|e| proof_invalid(e.to_string()))?;
+        arkret_signatures::webvh::verify_identity_creation_control_proof(&validated, proof)
+            .map_err(|e| proof_invalid(e.to_string()))?;
+        let input = IdentityBindingChallengeInput {
+            request_id: grant.request_id.clone(),
+            request_digest: request_digest.clone(),
+            local_account_id: grant.local_account_id,
+            audience_id: proof.audience_id.clone(),
+            lease_id: identity_creation.identity_creation_lease_id.clone(),
+            lease_fence: identity_creation.lease_fence,
+            holder_jkt: grant.cnf_jkt.clone(),
+            principal_registration_anchor: anchor.clone(),
+            principal_id: proof.principal_id.clone(),
+            did: proof.did.clone(),
+            registration_anchor_digest: proof.registration_anchor_digest.clone(),
+            account_subject: subject,
+            did_version_id: proof.did_version_id.clone(),
+            method_history_head: anchor
+                .declared_method_history_head()
+                .map_err(|e| proof_invalid(e.to_string()))?,
+            control_key_digest: proof.control_key_digest.clone(),
+            pcr_realm_id: proof.pcr_realm_id.clone(),
+            realm_create_payload_digest: proof.realm_create_payload_digest.clone(),
+            founding_authorize_payload_digest: proof.founding_authorize_payload_digest.clone(),
+            initial_session_request_digest: proof.initial_session_request_digest.clone(),
+            challenge_id: registration_key.to_owned(),
+            challenge: super::account_handoff::random_opaque(&mut make_rng(), 32),
+            origin: proof.origin.clone(),
+            trust_domain: proof.trust_domain.clone(),
+            handoff_grant_id: grant.id,
+            challenge_ttl: chrono::Duration::seconds(300),
+        };
+        // This row and the first dispatch fence commit in a single transaction.
+        // Replays use the frozen row and never extend an expired lease.
+        match repo
+            .account_handoff()
+            .reserve_and_issue_challenge(input)
+            .await?
+        {
+            IdentityBindingChallengeIssue::Issued(_) | IdentityBindingChallengeIssue::Replay(_) => {
+            }
+            IdentityBindingChallengeIssue::DuplicateConflict
+            | IdentityBindingChallengeIssue::ReservationConflict => {
+                return Err(duplicate_conflict(
+                    "identity reservation conflicts with the frozen registration",
+                ));
+            }
+            IdentityBindingChallengeIssue::RiskRejected => {
+                return Err(ArkretRouteError::coded(
+                    StatusCode::FORBIDDEN,
+                    arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
+                    "account is not active",
+                ));
+            }
+            IdentityBindingChallengeIssue::RateLimited { .. } => {
+                return Err(ArkretRouteError::coded(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    arkret_wire::ErrorCode::RATE_LIMITED,
+                    "registration quota exceeded",
+                ));
+            }
+            _ => {
+                return Err(failed_precondition(
+                    "identity registration lease or fence is stale",
+                ));
+            }
+        }
+        repo.account_handoff()
+            .registration_context(
+                &grant,
+                &identity_creation.identity_creation_lease_id,
+                identity_creation.lease_fence,
+                registration_key,
+            )
+            .await?
+    } else {
+        context
+    };
     let context = match context {
         coauth_data::IdentityCreationRegistrationAdmission::Ready(context) => *context,
         coauth_data::IdentityCreationRegistrationAdmission::AccountInactive => {
@@ -179,7 +293,7 @@ pub async fn account_register_endpoint(
     };
     if let Some(reservation) = context.lease.register_reservation.as_ref() {
         if reservation.handoff_grant_id != grant.id
-            || reservation.challenge_id != identity_creation.control_proof.challenge_id
+            || reservation.challenge_id != registration_key
             || reservation.request_digest != request_digest
         {
             repo.cancel().await.ok();
@@ -213,6 +327,13 @@ pub async fn account_register_endpoint(
     // the PCR submission target, and the server pinned by the resulting
     // AccountId.
     let station = station_target(depot, &grant.audience_id)?;
+    verify_founding_generation(
+        &identity_creation.pcr_genesis_unit.events[1],
+        &identity_creation.principal_registration_anchor,
+        &arkret_wire::AccountId::new(body.principal_id.clone(), station.service_id.clone()),
+        now,
+    )
+    .map_err(|e| proof_invalid(e.to_string()))?;
     let browser_session_id = grant.browser_session_id.ok_or_else(|| {
         failed_precondition("identity creation requires its originating browser session")
     })?;
@@ -487,7 +608,7 @@ pub async fn account_register_endpoint(
         _ => unreachable!("registry outcome validated above"),
     };
     let log_head_digest = validated.method_history_head.clone();
-    let mut receipt = AccountBindingReceipt {
+    let receipt = AccountBindingReceipt {
         binding_state: AccountBindingState::Bound,
         binding_kind: AccountBindingKind::IdentityCreation,
         account_authority_id: owning_station_id_for(&depot.arkret_config()?),
@@ -501,30 +622,8 @@ pub async fn account_register_endpoint(
         operation_status,
         registration_anchor_digest: validated.registration_anchor_digest,
         issued_at: now,
-        proof: arkret_wire::PayloadProof {
-            verification_method: arkret_wire::DidUrl::new(format!(
-                "{}#{}",
-                owning_station_did_for(&depot.arkret_config()?),
-                crate::services::peer_protocol_client::ACCOUNT_AUTHORITY_VERIFICATION_METHOD_FRAGMENT
-            ))
-            .map_err(|error| {
-                ArkretRouteError::Internal(Box::<dyn std::error::Error + Send + Sync>::from(
-                    error.to_owned(),
-                ))
-            })?,
-            payload_digest: Some(arkret_identifiers::Hash::new(format!(
-                "sha256:{}",
-                "0".repeat(64)
-            ))?),
-            created_at: now,
-            domain: None,
-            audience: None,
-            proof_purpose: None,
-            signature: None,
-            jws: Some(String::new()),
-        },
     };
-    sign_account_binding_receipt(&mut receipt, &keyring)?;
+    receipt.validate_shape()?;
     let mut rng = make_rng();
     let mut repo = depot.repo().await?;
     if context.lease.state != IdentityCreationLeaseState::AccountBound {
@@ -894,8 +993,6 @@ fn validate_registration_transcript(
             != proof.principal_id
         || registration.did != proof.did
         || reserved.registration_anchor_digest != proof.registration_anchor_digest
-        || challenge.challenge_id != proof.challenge_id
-        || challenge.challenge != proof.challenge
         || challenge.purpose != proof.purpose
         || challenge.principal_id != proof.principal_id
         || challenge.did != proof.did
@@ -917,39 +1014,14 @@ fn validate_registration_transcript(
         || challenge.audience_id != proof.audience_id
         || challenge.origin != proof.origin
         || challenge.trust_domain != proof.trust_domain
-        || challenge.issued_at != proof.issued_at
-        || challenge.expires_at != proof.expires_at
         || registration.identity_creation_lease_id != proof.identity_creation_lease_id
         || registration.lease_fence != proof.lease_fence
     {
         return Err(proof_invalid(
-            "identity-creation control proof does not exactly replay the durable challenge transcript",
-        ));
-    }
-    if proof.expires_at - proof.issued_at > chrono::Duration::minutes(5) {
-        return Err(proof_invalid(
-            "identity-creation challenge exceeds the 300 second freshness ceiling",
+            "identity-creation control proof does not exactly replay the durable registration transcript",
         ));
     }
     Ok(())
-}
-
-fn sign_account_binding_receipt(
-    receipt: &mut AccountBindingReceipt,
-    keyring: &coauth_keyring::Keyring,
-) -> Result<(), ArkretRouteError> {
-    let payload_digest = receipt.canonical_payload_digest()?;
-    receipt.proof.payload_digest = Some(payload_digest);
-    let payload = receipt.canonical_proof_binding_bytes()?;
-    let signing_seed = keyring
-        .account_authority_seed()
-        .map_err(|error| ArkretRouteError::Internal(Box::new(error)))?;
-    let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&signing_seed);
-    receipt.proof.jws = Some(
-        arkret_signatures::sign_ed25519_detached_jws(&signing_key, &payload)
-            .map_err(|error| ArkretRouteError::Internal(Box::new(error)))?,
-    );
-    Ok(receipt.validate_shape()?)
 }
 
 fn canonical_register_request_digest(
@@ -1063,62 +1135,116 @@ fn duplicate_conflict(message: impl Into<String>) -> ArkretRouteError {
 
 #[cfg(test)]
 mod tests {
-    use coauth_keyring::{JsonWebKey, JsonWebKeySet, Keyring, PrivateKey};
-    use rand_chacha::ChaChaRng;
-    use rand_core::SeedableRng as _;
-
-    use super::*;
-
-    fn account_authority_keyring() -> Keyring {
-        let mut rng = ChaChaRng::seed_from_u64(43);
-        let key = JsonWebKey::new(PrivateKey::generate_ed25519(&mut rng))
-            .with_kid(coauth_keyring::ACCOUNT_AUTHORITY_KEY_ID);
-        Keyring::new(JsonWebKeySet::new(vec![key]))
-    }
-
     #[test]
-    fn account_binding_receipt_uses_the_sdk_canonical_detached_jws_carrier() {
+    fn binding_metadata_must_match_authenticated_principal() {
         let mut receipt = coauth_storage_postgres::test_utils::account_binding_receipt(
             "did:webvh:zaccountauthority:account.example",
             arkret_identifiers::Did::new("did:webvh:zfixturereceipt:principal.example").unwrap(),
             "1-fixture",
             arkret_identifiers::Hash::new(format!("sha256:{}", "a".repeat(64))).unwrap(),
         );
-        let keyring = account_authority_keyring();
-        sign_account_binding_receipt(&mut receipt, &keyring).unwrap();
-
-        let jws = receipt.proof.jws.as_deref().expect("signed detached jws");
-        let parts = jws.split('.').collect::<Vec<_>>();
-        assert_eq!(parts.len(), 3);
-        assert_eq!(parts[1].len(), 0);
-        assert_eq!(
-            arkret_canonical::base64url_decode(parts[0]).unwrap(),
-            br#"{"alg":"Ed25519"}"#
-        );
-
-        let signing_seed = keyring.account_authority_seed().unwrap();
-        let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&signing_seed);
-        let material = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-            bytes: signing_key.verifying_key().to_bytes().to_vec(),
-        };
-        let transcript = receipt.canonical_proof_binding_bytes().unwrap();
-        let verifier = arkret_signatures::Ed25519DetachedJwsVerifier::new();
-        verifier
-            .verify_detached_jws(jws, &transcript, &material)
-            .unwrap();
-
-        let attached = jws.replacen("..", ".YXR0YWNoZWQ.", 1);
-        assert!(
-            verifier
-                .verify_detached_jws(&attached, &transcript, &material)
-                .is_err()
-        );
-        let mut tampered = transcript;
-        tampered[0] ^= 1;
-        assert!(
-            verifier
-                .verify_detached_jws(jws, &tampered, &material)
-                .is_err()
-        );
+        receipt.validate_shape().unwrap();
+        receipt.principal_id =
+            arkret_wire::DidCoreId::new("ak:did_core:web:unrelated.example").unwrap();
+        assert!(receipt.validate_shape().is_err());
     }
+}
+
+/// The AA verifies both holder signatures before dispatching any DID operation.
+/// Station admission still verifies the same originals in its PCR transaction.
+fn verify_founding_generation(
+    event: &arkret_wire::Event,
+    anchor: &arkret_models_identity::PrincipalRegistrationAnchor,
+    account: &arkret_wire::AccountId,
+    at: chrono::DateTime<chrono::Utc>,
+) -> arkret_wire::Result<()> {
+    use arkret_wire::{
+        EndpointAuthBundle, EndpointAuthorityMethod, EndpointGenerationEntry, WireError,
+    };
+    let invalid = || WireError::Protocol("invalid founding endpoint certificate".into());
+    let p: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
+        serde_json::from_value(serde_json::to_value(&event.payload).map_err(|_| invalid())?)
+            .map_err(|_| invalid())?;
+    let cert = p.account_generation_cert.ok_or_else(invalid)?;
+    let proof = &cert.authority_proof;
+    let arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
+        normalized_did_document,
+        log_entries,
+        witness_records,
+        ..
+    } = anchor;
+    let history = arkret_identity::build_webvh_method_history_evidence(
+        normalized_did_document,
+        log_entries
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()
+            .map_err(|_| invalid())?,
+        witness_records
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<_, _>>()
+            .map_err(|_| invalid())?,
+    )
+    .map_err(|_| invalid())?;
+    let bundle = EndpointAuthBundle {
+        service_resolutions: Vec::new(),
+        account_id: account.clone(),
+        did_webvh_control_proof: history,
+        generation_entries: vec![EndpointGenerationEntry {
+            certificate: cert.clone(),
+            policy_updates: vec![],
+        }],
+        capability_certificates: vec![],
+    };
+    bundle.validate_shape()?;
+    let device = arkret_canonical::decode_ed25519_multibase(
+        p.device_public_key_did
+            .as_str()
+            .strip_prefix("did:key:")
+            .ok_or_else(invalid)?,
+    )
+    .map_err(|_| invalid())?;
+    let hpke =
+        arkret_canonical::decode_multibase_base58btc(p.hpke_key.as_str()).map_err(|_| invalid())?;
+    if p.endpoint_capability_cert.is_some()
+        || cert.account_id != *account
+        || cert.device_generation != 1
+        || p.authorized_generation_ref != 1
+        || cert.anchor_device_id != p.device_id
+        || cert.anchor_signing_key.as_str() != arkret_canonical::base64url_encode(device)
+        || cert.anchor_hpke_key.as_str()
+            != arkret_canonical::base64url_encode(
+                hpke.strip_prefix(&[0xec, 1]).ok_or_else(invalid)?,
+            )
+        || !cert
+            .anchor_algorithms
+            .iter()
+            .map(String::as_str)
+            .eq(p.algorithms.iter().map(|v| v.as_str()))
+        || cert.issued_at != p.not_before
+        || cert.issued_at > at
+        || proof.method != EndpointAuthorityMethod::DidRoot
+        || proof.signer_kids.len() != 1
+        || proof.signatures.len() != 1
+    {
+        return Err(invalid());
+    }
+    let subject = arkret_wire::EndpointSubject::HumanDevice {
+        device_id: p.device_id,
+        signing_key: cert.anchor_signing_key,
+        hpke_key: cert.anchor_hpke_key,
+        algorithms: cert.anchor_algorithms,
+    };
+    let entry = arkret_wire::EndpointAuthBundleEntry {
+        endpoint_auth_bundle_id: bundle.content_id()?,
+        bundle,
+    };
+    let pins = arkret_wire::EndpointAuthPins::default();
+    let verifier = arkret_identity::WebvhEndpointVerifier::new(&entry, account, at, &pins)
+        .map_err(|_| invalid())?;
+    arkret_signatures::endpoint_auth::verify_endpoint_auth_bundle(
+        &entry, account, &subject, at, &verifier,
+    )?;
+    Ok(())
 }

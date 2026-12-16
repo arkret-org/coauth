@@ -249,8 +249,6 @@ async fn exercise_handler(
 
     let mut proof = AccountRegistrationControlProof {
         proof_kind: AccountRegistrationControlProofKind::DidBoundSignature,
-        challenge_id: challenge_id.to_owned(),
-        challenge: input.challenge,
         purpose: AccountDidBindingPurpose::AccountBindingForPublishedDid,
         request_canonical_digest: request_digest,
         account_subject: subject,
@@ -262,8 +260,6 @@ async fn exercise_handler(
         audience_id: audience,
         origin,
         trust_domain,
-        issued_at: now,
-        expires_at: expires,
         verification_method: method.clone(),
         signature: "pending".to_owned(),
         registration_anchor_digest: arkret_identifiers::Hash::new(

@@ -159,7 +159,7 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
         // process does not publish a role-local Describe or service-resolution
         // endpoint; the owning Station advertises the Account Authority URL.
         .push(Router::with_path("root/identity/resolve").post(arkret::identity_resolve))
-        .push(Router::with_path("root/identity/document").get(arkret::identity_document))
+        .push(Router::with_path("root/identity/documents/resolve").get(arkret::identity_document))
         // Protocol surface for DPoP-bound session-grant rotation. The grant is
         // the (minutes-to-hours) refresh credential; an authorized device
         // proves possession of the key bound into the grant's `cnf.jkt` and
@@ -174,22 +174,27 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .post(arkret::create_account_handoff),
         )
         .push(
-            Router::with_path("gate/account/device-pairing/requests")
+            Router::with_path("gate/account/device-pairings")
                 .options(oidc_preflight_handler)
-                .post(arkret::stage_device_pairing),
+                .post(arkret::create_device_pairing),
         )
         .push(
-            Router::with_path("gate/account/device-pairing/finalizations")
+            Router::with_path("gate/account/device-pairings/propose")
                 .options(oidc_preflight_handler)
-                .post(arkret::finalize_device_pairing),
+                .post(arkret::propose_device_pairing),
         )
         .push(
-            Router::with_path("gate/account/device-pair")
+            Router::with_path("gate/account/device-pairings/confirm")
+                .options(oidc_preflight_handler)
+                .post(arkret::confirm_device_pairing),
+        )
+        .push(
+            Router::with_path("gate/account/device-pairings/approve")
                 .options(oidc_preflight_handler)
                 .post(arkret::pair_device),
         )
         .push(
-            Router::with_path("gate/account/device-pairing/code-claims")
+            Router::with_path("gate/account/device-pairings/claim-code")
                 .options(oidc_preflight_handler)
                 .post(arkret::claim_device_pairing_code),
         )
@@ -199,7 +204,7 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .get(arkret::account_onboarding_state),
         )
         .push(
-            Router::with_path("gate/account/identity-abandonments")
+            Router::with_path("gate/account/identity-creations/abandon")
                 .options(oidc_preflight_handler)
                 .post(arkret::abandon_identity_creation),
         )
@@ -243,12 +248,12 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .post(arkret::issue_session_grant_endpoint),
         )
         .push(
-            Router::with_path("gate/account/recovery-session-grants/issue")
+            Router::with_path("gate/account/recovery-completion-grants/issue")
                 .options(oidc_preflight_handler)
                 .post(arkret::issue_recovery_completion_grant_endpoint),
         )
         // Self-service account erasure entry point
-        // (`ak.gate.account.command.request_erasure.v1`, account-lifecycle.md
+        // (`ak.gate.account.erasure_request.command.create.v1`, account-lifecycle.md
         // §8.1). Accepted directly by the Account Authority on the gate
         // surface: high-risk fresh-authentication gate, durable intent
         // record, and the existing `erasure_pending` issuance flow all live
@@ -275,10 +280,6 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
             // OpenAPI/Describe.
             Router::with_path("internal/controller-gate-attestations")
                 .post(arkret::issue_controller_gate_attestation),
-        )
-        .push(
-            Router::with_path("internal/device-pairing/stages")
-                .post(arkret::private_stage_device_pairing_adapter),
         )
         .push(
             Router::with_path("internal/device-pairing/resolutions")
@@ -599,6 +600,9 @@ mod private_tcb_surface_tests {
             .0;
         for removed in [
             "gate/account/device-pairing/stages",
+            "internal/device-pairing/stages",
+            "internal/device-pairing/confirmations",
+            "gate/account/device-pairing/finalizations",
             "gate/account/device-pairing/resolutions",
             "gate/account/device-pairing/status-queries",
             "gate/account/controller-gate-attestations",
@@ -615,7 +619,6 @@ mod private_tcb_surface_tests {
             "internal/controller-gate-attestations",
             "internal/auth-sessions/logout",
             "internal/session-grants/introspect",
-            "internal/device-pairing/stages",
             "internal/device-pairing/resolutions",
             "internal/device-pairing/status-queries",
         ] {

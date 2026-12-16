@@ -30,15 +30,15 @@ pub(super) fn verify_proof_signature_bytes(
 /// Convert the spec `PublicKey` object accepted at pairing into the Ed25519
 /// material the detached-signature verifier consumes. This is intentionally
 /// not a permissive wire parser: only `{kty:"OKP", algorithm:"Ed25519",
-/// kid:<verification_method>, key:<base64url raw Ed25519>}` is accepted.
+/// verification_method:<verification_method>, key:<base64url raw Ed25519>}` is accepted.
 pub(super) fn runtime_public_key_material_from_spec(
     public_key: &Value,
     verification_method: &str,
 ) -> Result<String, AgentAuthRejection> {
-    let key: arkret_models_collaboration::governance::agent_artifacts::PublicKey =
+    let key: arkret_models_identity::AgentRuntimePublicKey =
         serde_json::from_value(public_key.clone()).map_err(|_| AgentAuthRejection::ProofInvalid)?;
     if key.kty.as_str() != "OKP"
-        || key.kid.as_str() != verification_method
+        || key.verification_method.as_str() != verification_method
         || key.algorithm.as_str() != "Ed25519"
     {
         return Err(AgentAuthRejection::ProofInvalid);

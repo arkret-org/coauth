@@ -1,5 +1,5 @@
 //! `POST /_arkret/gate/account/erasure-requests` —
-//! `ak.gate.account.command.request_erasure.v1` (account-lifecycle.md §8.1).
+//! `ak.gate.account.erasure_request.command.create.v1` (account-lifecycle.md §8.1).
 //!
 //! The only client entry point for self-initiated account erasure. The
 //! Account Authority (coauth) accepts it directly on the gate surface and
@@ -335,12 +335,7 @@ pub(crate) async fn accept_erasure_request(
             )
         },
     )?;
-    let record_id = plan
-        .body
-        .publication
-        .record()
-        .account_status_record_id
-        .to_string();
+    let record_id = plan.body.record().account_status_record_id.to_string();
 
     let updated_user = repo
         .user()

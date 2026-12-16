@@ -136,6 +136,11 @@ repository_impl! {
             now: DateTime<Utc>,
         ) -> Result<Option<DevicePairingPendingRecord>, Self::Error>;
 
+        /// Compare the frozen proposal and save the next signed pairing state atomically.
+        async fn store_pairing_exchange(&mut self,request_id:&arkret_models_collaboration::device_pairing::DevicePairingRequestId,previous:Option<&crate::account_handoff::DevicePairingExchange>,next:&crate::account_handoff::DevicePairingExchange,now:DateTime<Utc>)->Result<bool,Self::Error>;
+        /// Freeze the first authenticated claimant under the pending row lock.
+        async fn claim_device_pairing(&mut self,request_id:&arkret_models_collaboration::device_pairing::DevicePairingRequestId,account:&arkret_wire::AccountId,device:&arkret_wire::DeviceId,now:DateTime<Utc>)->Result<bool,Self::Error>;
+
         /// Spend one private failure-budget unit for an exact retained request.
         /// Unknown requests and records with an accepted terminal outcome are
         /// deliberately side-effect free.  The tenth unit atomically expires
@@ -237,7 +242,6 @@ repository_impl! {
             &mut self,
             local_account_id: Ulid,
             account_subject: &arkret_identifiers::Hash,
-            challenge_id: &str,
             request_digest: &arkret_identifiers::Hash,
             now: DateTime<Utc>,
         ) -> Result<DidBindingChallengeConsume, Self::Error>;

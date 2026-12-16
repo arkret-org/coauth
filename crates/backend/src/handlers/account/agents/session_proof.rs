@@ -1,5 +1,5 @@
 //! AKP-0008 §4.6 agent runtime authentication (`agent_key_proof` branch of
-//! `ak.gate.account.command.issue_session_grant.v1`).
+//! `ak.gate.account.session_grant.command.issue.v1`).
 //!
 //! This is the independent validator the session-grant endpoint calls; it MUST
 //! NOT fall back to the password / OIDC / passkey validators.
@@ -1065,7 +1065,7 @@ fn materialize_agent_scope_details(
         // deactivate / superseded_by_repairing) instead of letting the token
         // live out its natural TTL (key-management §3.6.1).
         (
-            "agent_key_authorization_ref".to_owned(),
+            "agent_key_authorization_event_id".to_owned(),
             serde_json::json!(authorization_ref),
         ),
         (
@@ -1085,7 +1085,7 @@ fn materialize_agent_scope_details(
         ),
         ("constraints".to_owned(), constraints),
         (
-            "capability_grant_refs".to_owned(),
+            "capability_grant_ids".to_owned(),
             serde_json::json!(&effective_scope.capability_grant_refs),
         ),
         (
@@ -1986,7 +1986,7 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
         },
     };
     let lifecycle: AgentLifecycleState = serde_json::from_value(serde_json::json!(status)).unwrap();
-    serde_json::to_value(AgentGetResponseBody::Issuer(AgentIssuerView {
+    serde_json::to_value(AgentGetResponseBody::Issuer(Box::new(AgentIssuerView {
         projection_kind: AgentIssuerProjectionKind::Issuer,
         agent_account_id: arkret_wire::AccountId::new(agent_id, station_id.clone()),
         controller_account_id: arkret_wire::AccountId::new(controller_id, station_id),
@@ -2013,7 +2013,7 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
             ),
             requested_scope_digest: sample_hash(13),
         },
-    }))
+    })))
     .unwrap()
 }
 
@@ -2133,7 +2133,7 @@ mod tests {
             "session_public_key":r#"{"crv":"Ed25519","kty":"OKP","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#,
             "cnf_jkt":arkret_models_identity::CanonicalSessionPublicJwk::new(r#"{"crv":"Ed25519","kty":"OKP","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#).unwrap().thumbprint_sha256().unwrap(),
             "credential_class":"standard",
-            "holder_binding":{"kind":"agent_runtime","agent_id":"ak:did_core:web:agent.example", "agent_key_authorization_ref":authorization_ref,"verification_method":"did:web:agent.example#runtime"},
+            "holder_binding":{"kind":"agent_runtime","agent_id":"ak:did_core:web:agent.example", "agent_key_authorization_event_id":authorization_ref,"verification_method":"did:web:agent.example#runtime"},
             "scope_details":details,
         });
         let consumed: SessionGrantValidationMetadata =
@@ -2244,9 +2244,9 @@ mod tests {
             "ak.self.committed_event.resource.get.v1",
             "ak.self.committed_event.stream.subscribe.v1",
             "ak.self.keys.keypackages.command.consume.v1",
-            "ak.self.keys.keypackages.read.claim.v1",
-            "ak.self.keys.keypackages.read.disposal.v1",
-            "ak.self.keys.keypackages.upload.create.v1",
+            "ak.self.keys.keypackage_claim.read.resolve.v1",
+            "ak.self.keys.keypackage_disposal.read.resolve.v1",
+            "ak.self.keys.keypackages.command.upload.v1",
             "ak.self.signal.command.send.v1",
         ]
         .into_iter()
@@ -2555,10 +2555,10 @@ mod tests {
                 "ak.self.events.command.submit.v1".to_owned(),
                 "ak.self.signal.command.send.v1".to_owned(),
                 "ak.reaction.add".to_owned(),
-                "ak.self.keys.keypackages.upload.create.v1".to_owned(),
+                "ak.self.keys.keypackages.command.upload.v1".to_owned(),
                 "ak.self.keys.keypackages.command.consume.v1".to_owned(),
-                "ak.self.keys.keypackages.read.claim.v1".to_owned(),
-                "ak.self.keys.keypackages.read.disposal.v1".to_owned(),
+                "ak.self.keys.keypackage_claim.read.resolve.v1".to_owned(),
+                "ak.self.keys.keypackage_disposal.read.resolve.v1".to_owned(),
                 "ak.self.device_messages.read.list.v1".to_owned(),
                 "ak.self.device_messages.command.ack.v1".to_owned(),
             ],
@@ -2574,9 +2574,9 @@ mod tests {
                 "ak.self.device_messages.read.list.v1".to_owned(),
                 "ak.self.events.command.submit.v1".to_owned(),
                 "ak.self.keys.keypackages.command.consume.v1".to_owned(),
-                "ak.self.keys.keypackages.read.claim.v1".to_owned(),
-                "ak.self.keys.keypackages.read.disposal.v1".to_owned(),
-                "ak.self.keys.keypackages.upload.create.v1".to_owned(),
+                "ak.self.keys.keypackage_claim.read.resolve.v1".to_owned(),
+                "ak.self.keys.keypackage_disposal.read.resolve.v1".to_owned(),
+                "ak.self.keys.keypackages.command.upload.v1".to_owned(),
                 "ak.self.signal.command.send.v1".to_owned(),
             ]
         );
@@ -2588,9 +2588,9 @@ mod tests {
             "ak.self.device_messages.command.ack.v1",
             "ak.self.device_messages.read.list.v1",
             "ak.self.keys.keypackages.command.consume.v1",
-            "ak.self.keys.keypackages.read.claim.v1",
-            "ak.self.keys.keypackages.read.disposal.v1",
-            "ak.self.keys.keypackages.upload.create.v1",
+            "ak.self.keys.keypackage_claim.read.resolve.v1",
+            "ak.self.keys.keypackage_disposal.read.resolve.v1",
+            "ak.self.keys.keypackages.command.upload.v1",
         ]
         .map(str::to_owned);
 
@@ -3059,11 +3059,11 @@ mod tests {
                     strand_ids: Vec::new(),
                     track_names: Vec::new(),
                 },
-            dpop_binding_proof:
-                arkret_models_collaboration::session_grants::SessionGrantDpopBindingProof {
-                    proof_jwt: "dpop.jwt".to_owned(),
-                },
             proof: arkret_models_collaboration::session_grants::AgentSessionGrantProof {
+              holder_jkt:arkret_canonical::base64url_encode([2u8;32]),
+              issuer_id:arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+              operation_id:arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
+              http_method:"POST".into(),canonical_target_uri:"https://coland.example/_arkret/gate/account/session-grants".into(),
                 proof_kind: arkret_models_collaboration::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
                 challenge: "AAECAwQFBgcICQoLDA0ODw".to_owned(),
                 request_canonical_digest: arkret_identifiers::Hash::new(format!(

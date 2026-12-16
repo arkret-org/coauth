@@ -96,7 +96,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     ) -> Result<(), Self::Error> {
         let identity = arkret_canonical::canonical_json_bytes(&serde_json::json!({
             "issuer_id": issuer_id,
-            "operation": arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_RECOVERY_COMPLETION_GRANT_V1,
+            "operation": arkret_wire::ServiceOperationId::GATE_ACCOUNT_RECOVERY_COMPLETION_GRANT_COMMAND_ISSUE_V1,
             "account_id": account_id, "transaction_id": transaction_id,
         }))?;
         let key = crate::advisory_lock::advisory_lock_key(&format!(

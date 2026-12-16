@@ -125,16 +125,14 @@ fn pending_fixture(
 ) -> (NewDevicePairingPendingRecord, DevicePairingTargetProof) {
     use arkret_models_collaboration::device_pairing::UnsignedDevicePairingTargetProof;
     use arkret_models_collaboration::governance::agent_artifacts::PublicKey;
-    use arkret_signatures::device_pairing::{
-        server_device_pairing_transcript, sign_device_pairing_target_proof,
-    };
+    use arkret_signatures::device_pairing::sign_device_pairing_target_proof;
     use arkret_wire::{Base64UrlString, DeviceId, DidKey, NonEmptyString};
 
     let key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&[47; 32]);
     let device = DeviceId::new("ak:device:01999999-0000-7000-8000-000000000047").unwrap();
     let public_key = PublicKey {
         kty: NonEmptyString::new("OKP").unwrap(),
-        kid: NonEmptyString::new(device.as_str()).unwrap(),
+        device_id: device.clone(),
         algorithm: NonEmptyString::new("Ed25519").unwrap(),
         key: Base64UrlString::new(arkret_canonical::base64url_encode(
             key.verifying_key().as_bytes(),
@@ -146,21 +144,15 @@ fn pending_fixture(
         "device_pairing_request:01999999-0000-7000-8000-000000000047".into(),
     )
     .unwrap();
-    let stage_request = DevicePairingStageRequestBody {
-        new_device_public_key: public_key.clone(),
-        client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
-        display_name: None,
-        device_metadata: None,
-    };
-    let stage_outcome = DevicePairingStageResponseBody {
+    let stage_outcome = DevicePairingCreateResponseBody {
+        state: arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim,
         device_pairing_request_id: request_id.clone(),
         pairing_code: DevicePairingCode::new("AAAAAA47".into()).unwrap(),
         gate_audience_uri: "https://account.example".into(),
         server_nonce: DevicePairingNonce::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap(),
         expires_at: now + ttl,
     };
-    let challenge = ServerDevicePairingChallenge::from_stage(&stage_request, &stage_outcome);
-    let (_, digest) = server_device_pairing_transcript(&public_key, &challenge).unwrap();
+
     let proof = sign_device_pairing_target_proof(
         UnsignedDevicePairingTargetProof::new(
             account.clone(),
@@ -172,16 +164,34 @@ fn pending_fixture(
                 )
             ))
             .unwrap(),
-            NonEmptyString::new("hpke-public-key-fixture").unwrap(),
+            NonEmptyString::new(arkret_canonical::encode_multibase_base58btc(
+                [&[0xec, 1][..], &[46; 32][..]].concat(),
+            ))
+            .unwrap(),
             vec![NonEmptyString::new("Ed25519").unwrap()],
-            digest,
+            arkret_models_collaboration::device_pairing::PairingProofContext {
+                gate_audience_uri: stage_outcome.gate_audience_uri.clone(),
+                client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+                issued_at: now,
+            },
         )
         .unwrap(),
         &key,
     )
     .unwrap();
+    let stage_request = DevicePairingCreateRequestBody {
+        device_id: proof.device_id.clone(),
+        hpke_key: proof.hpke_key.clone(),
+        algorithms: proof.algorithms.clone(),
+        target_proof: proof.clone(),
+        new_device_public_key: public_key.clone(),
+        client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
+        display_name: None,
+        device_metadata: None,
+    };
     (
         NewDevicePairingPendingRecord {
+            account_scope: None,
             stage_idempotency_key: "pairing-window:47".into(),
             stage_request_digest: Hash::new(
                 arkret_canonical::canonical_sha256(&stage_request).unwrap(),
@@ -357,6 +367,84 @@ async fn code_claim_row_wait_cannot_extend_current_device_observation() {
     assert_eq!(peer.received_requests().await.unwrap().len(), 1);
 }
 
+async fn seed_exchange(
+    factory: &coauth_storage_postgres::PgRepositoryFactory,
+    pending: &NewDevicePairingPendingRecord,
+    proof: &DevicePairingTargetProof,
+    binding: &arkret_models_identity::SessionGrantDeviceBinding,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let proposal = EndpointCapabilityProposal {
+        account_id: proof.account_id.clone(),
+        device_generation: binding.model_generation_ref,
+        delegation_depth: 1,
+        issuer_device_id: binding.device_id.clone(),
+        endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
+            device_id: proof.device_id.clone(),
+            signing_key: pending.new_device_public_key.key.clone(),
+            hpke_key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
+                [46; 32],
+            ))
+            .unwrap(),
+            algorithms: vec!["Ed25519".into()],
+        },
+        not_before: now,
+        expires_at: now + Duration::days(10),
+    };
+    let mut repo = factory.create().await.unwrap();
+    let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
+        &proposal.signing_input().unwrap(),
+        &[47; 32],
+    )
+    .unwrap();
+    proposal
+        .clone()
+        .with_candidate_pop(signature.clone())
+        .unwrap()
+        .verify()
+        .unwrap();
+    let proposed = DevicePairingExchange {
+        proposal_key: "proposal".into(),
+        confirmation_key: None,
+        candidate_digest: proposal.digest().unwrap(),
+        candidate: proposal.into(),
+        candidate_pop_signature: None,
+    };
+    let signed = DevicePairingExchange {
+        confirmation_key: Some("confirmation".into()),
+        candidate_pop_signature: Some(signature),
+        ..proposed.clone()
+    };
+    let id = &pending.device_pairing_request_id;
+    assert!(
+        repo.account_handoff()
+            .store_pairing_exchange(id, None, &proposed, now)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !repo
+            .account_handoff()
+            .store_pairing_exchange(id, None, &proposed, now)
+            .await
+            .unwrap()
+    );
+    assert!(
+        repo.account_handoff()
+            .store_pairing_exchange(id, Some(&proposed), &signed, now)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !repo
+            .account_handoff()
+            .store_pairing_exchange(id, Some(&proposed), &signed, now)
+            .await
+            .unwrap()
+    );
+    repo.save().await.unwrap();
+}
+
 async fn first_fence_wait(delta: Duration, ttl: Duration) {
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
@@ -368,6 +456,7 @@ async fn first_fence_wait(delta: Duration, ttl: Duration) {
     let (account, binding, commit) = authority_fixture();
     let (pending, proof) = pending_fixture(clock.now(), ttl, &account);
     seed_pending(&factory, &pending, &proof, clock.now()).await;
+    seed_exchange(&factory, &pending, &proof, &binding, clock.now()).await;
     let peer = MockServer::start().await;
     let observation = current_observation(
         &peer,
@@ -517,7 +606,7 @@ fn verified_outer(
     let claims = VerifiedDpopClaims {
         jti: "pairing-last-authentication-window".into(),
         htm: "POST".into(),
-        htu: "https://station.example/_arkret/gate/account/device-pairing/code-claims".into(),
+        htu: "https://station.example/_arkret/gate/account/device-pairings/claim-code".into(),
         iat: now.timestamp() - if near_bound { 29 } else { 0 },
         ath: Some(dpop_access_token_hash(secret.as_str())),
         nonce: None,
@@ -552,6 +641,9 @@ async fn credentials_cannot_outlive_pending_wait(outer_near_bound: bool, first_f
     let (account, binding, commit) = authority_fixture();
     let (pending, proof) = pending_fixture(now, Duration::minutes(10), &account);
     seed_pending(&factory, &pending, &proof, now).await;
+    if first_fence {
+        seed_exchange(&factory, &pending, &proof, &binding, now).await;
+    }
     let verified = verified_outer(now, outer_near_bound);
     let authenticated = AuthenticatedCurrentDevice {
         account_id: account.clone(),

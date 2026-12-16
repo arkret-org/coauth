@@ -1,9 +1,7 @@
 //! Atomic Account Authority issuer-ledger and durable publication boundary.
 
 pub(crate) mod issuer_source;
-use arkret_models_collaboration::account_lifecycle::{
-    AccountStatusInitialPublication, AccountStatusPublication, AccountStatusPublicationRequestBody,
-};
+use arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody;
 use arkret_models_collaboration::account_status::{
     AccountStatusRecord, UnsignedAccountStatusRecord,
 };
@@ -219,9 +217,7 @@ pub(crate) async fn author_and_enqueue_prepared_transition(
         .ensure_current_authority(&account_authority_id)
         .map_err(AccountStatusPublicationError::InvalidBody)?;
     let idempotency_key = format!("account-status:{}", record.account_status_record_id);
-    let body = AccountStatusPublicationRequestBody {
-        publication: AccountStatusPublication::Initial(AccountStatusInitialPublication { record }),
-    };
+    let body = AccountStatusPublicationRequestBody { record };
     body.validate_shape()
         .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
     let plan = AccountStatusPublicationPlan {
@@ -256,7 +252,7 @@ pub fn validate_transition_plan(
     plan.body
         .validate_shape()
         .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
-    let record: &AccountStatusRecord = plan.body.publication.record();
+    let record: &AccountStatusRecord = plan.body.record();
     if binding.user_id != user.id
         || binding.audience_id != plan.audience_id
         || binding.principal_id != record.account_id.principal_id

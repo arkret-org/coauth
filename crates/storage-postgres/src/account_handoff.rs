@@ -32,12 +32,13 @@ use uuid::Uuid;
 
 use crate::DatabaseError;
 
-const ALLOWED_OPERATIONS: [&str; 5] = [
-    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ABANDON_IDENTITY_CREATION_V1,
+const ALLOWED_OPERATIONS: [&str; 6] = [
+    arkret_wire::ServiceOperationId::GATE_ACCOUNT_READ_ONBOARDING_V1,
+    arkret_wire::ServiceOperationId::GATE_ACCOUNT_IDENTITY_CREATION_COMMAND_ABANDON_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_REGISTER_V1,
-    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_FINALIZE_DEVICE_PAIRING_V1,
-    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_SESSION_GRANT_V1,
-    arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_ISSUE_RECOVERY_COMPLETION_GRANT_V1,
+    arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CREATE_V1,
+    arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1,
+    arkret_wire::ServiceOperationId::GATE_ACCOUNT_RECOVERY_COMPLETION_GRANT_COMMAND_ISSUE_V1,
 ];
 
 fn canonical_json_digest_matches(bytes: &[u8], expected: &arkret_identifiers::Hash) -> bool {
@@ -626,6 +627,8 @@ struct HandoffRow {
 
 #[derive(QueryableByName)]
 struct DevicePairingPendingRow {
+    #[diesel(sql_type=Nullable<Jsonb>)]
+    candidate_exchange: Option<serde_json::Value>,
     #[diesel(sql_type = Text)]
     device_pairing_request_id: String,
     #[diesel(sql_type = Text)]
@@ -724,12 +727,14 @@ fn device_pairing_pending_from_row(
     row: DevicePairingPendingRow,
 ) -> Result<DevicePairingPendingRecord, DatabaseError> {
     let state = match row.state.as_str() {
-        "staged" => arkret_models_collaboration::device_pairing::DevicePairingState::Staged,
+        "staged" => None,
         "ready_for_claim" => {
-            arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim
+            Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
         }
-        "authorized" => arkret_models_collaboration::device_pairing::DevicePairingState::Authorized,
-        "expired" => arkret_models_collaboration::device_pairing::DevicePairingState::Expired,
+        "authorized" => {
+            Some(arkret_models_collaboration::device_pairing::DevicePairingState::Authorized)
+        }
+        "expired" => Some(arkret_models_collaboration::device_pairing::DevicePairingState::Expired),
         _ => return Err(DatabaseError::invalid_operation()),
     };
     let admission = match row.admission_state.as_deref() {
@@ -775,6 +780,10 @@ fn device_pairing_pending_from_row(
         }
     };
     Ok(DevicePairingPendingRecord {
+        exchange: row
+            .candidate_exchange
+            .map(serde_json::from_value)
+            .transpose()?,
         device_pairing_request_id:
             arkret_models_collaboration::device_pairing::DevicePairingRequestId::new(
                 row.device_pairing_request_id,
@@ -1687,6 +1696,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         {
             return Err(DatabaseError::invalid_operation());
         }
+        if let Some(account_id) = &input.account_scope {
+            self.lock_device_pairing_account(account_id).await?;
+        }
         let existing = diesel::sql_query(
             "SELECT stage_request_digest, stage_outcome FROM device_pairing_pending \
              WHERE stage_idempotency_key = $1 FOR UPDATE",
@@ -1701,6 +1713,26 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 &existing.stage_outcome,
                 &input.stage_request_digest,
             ));
+        }
+        if let Some(account_id) = &input.account_scope {
+            // A new idempotency key must not allocate another credential
+            // for a previously signed nonce, even after it was consumed.
+            let replay = diesel::sql_query(
+                "SELECT stage_request_digest, stage_outcome FROM device_pairing_pending \
+                 WHERE account_id=$1 AND client_nonce=$2 FOR UPDATE",
+            )
+            .bind::<Jsonb, _>(serde_json::to_value(account_id)?)
+            .bind::<Text, _>(input.client_nonce.as_str())
+            .get_result::<DevicePairingStageReplayRow>(self.conn)
+            .await
+            .optional()?;
+            if let Some(replay) = replay {
+                return Ok(classify_device_pairing_stage_replay(
+                    &replay.stage_request_digest,
+                    &replay.stage_outcome,
+                    &input.stage_request_digest,
+                ));
+            }
         }
         let inserted = diesel::sql_query(
             "INSERT INTO device_pairing_pending \
@@ -1783,7 +1815,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_exchange, expires_at \
              FROM device_pairing_pending WHERE device_pairing_request_id = $1",
         )
         .bind::<Text, _>(request_id.as_str())
@@ -1805,7 +1837,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_exchange, expires_at \
              FROM device_pairing_pending WHERE pairing_code = $1 AND retained_until > $2 FOR UPDATE",
         )
         .bind::<Text, _>(pairing_code.as_str())
@@ -1814,6 +1846,49 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .await
         .optional()?;
         row.map(device_pairing_pending_from_row).transpose()
+    }
+
+    async fn store_pairing_exchange(
+        &mut self,
+        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        previous: Option<&coauth_data::account_handoff::DevicePairingExchange>,
+        next: &coauth_data::account_handoff::DevicePairingExchange,
+        now: DateTime<Utc>,
+    ) -> Result<bool, Self::Error> {
+        let count=diesel::sql_query(
+            "UPDATE device_pairing_pending SET candidate_exchange=$3, claimed_by_device_id=$5
+              WHERE device_pairing_request_id=$1 AND candidate_exchange IS NOT DISTINCT FROM $2
+                AND admission_state IS NULL AND expires_at>$4 AND state='ready_for_claim'
+                AND (claimed_by_device_id=$5 OR (claimed_by_device_id IS NULL AND candidate_exchange IS NULL)) AND account_id=$6"
+        ).bind::<Text,_>(request_id.as_str())
+        .bind::<Nullable<Jsonb>,_>(previous.map(serde_json::to_value).transpose()?)
+        .bind::<Jsonb,_>(serde_json::to_value(next)?)
+        .bind::<Timestamptz,_>(now)
+        .bind::<Text,_>(next.candidate.issuer_device_id.as_str())
+        .bind::<Jsonb,_>(serde_json::to_value(&next.candidate.account_id)?)
+        .execute(self.conn).await?;
+        Ok(count == 1)
+    }
+
+    async fn claim_device_pairing(
+        &mut self,
+        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        account: &arkret_wire::AccountId,
+        device: &arkret_wire::DeviceId,
+        now: DateTime<Utc>,
+    ) -> Result<bool, Self::Error> {
+        Ok(diesel::sql_query(
+            "UPDATE device_pairing_pending SET claimed_by_device_id=$3
+ WHERE device_pairing_request_id=$1 AND account_id=$2 AND state='ready_for_claim' AND expires_at>$4
+ AND admission_state IS NULL AND (claimed_by_device_id IS NULL OR claimed_by_device_id=$3)",
+        )
+        .bind::<Text, _>(request_id.as_str())
+        .bind::<Jsonb, _>(serde_json::to_value(account)?)
+        .bind::<Text, _>(device.as_str())
+        .bind::<Timestamptz, _>(now)
+        .execute(self.conn)
+        .await?
+            == 1)
     }
 
     async fn record_device_pairing_failure(
@@ -1913,7 +1988,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_exchange, expires_at \
              FROM device_pairing_pending WHERE device_pairing_request_id = $1 FOR UPDATE",
         )
         .bind::<Text, _>(request_id.as_str())
@@ -1932,7 +2007,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .ok_or_else(DatabaseError::invalid_operation);
         }
         if record.state
-            == arkret_models_collaboration::device_pairing::DevicePairingState::Authorized
+            == Some(arkret_models_collaboration::device_pairing::DevicePairingState::Authorized)
             || record.admission.is_some()
         {
             return Ok(DevicePairingFinalizeCommit::NotFound);
@@ -1941,7 +2016,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             self.record_device_pairing_failure(request_id, now).await?;
             return Ok(DevicePairingFinalizeCommit::NotFound);
         }
-        if record.state != arkret_models_collaboration::device_pairing::DevicePairingState::Staged {
+        if record.state.is_some() {
             self.record_device_pairing_failure(request_id, now).await?;
             return Ok(if record.finalize_request_digest.is_some() {
                 DevicePairingFinalizeCommit::DuplicateConflict
@@ -1962,7 +2037,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         diesel::sql_query(
             "UPDATE device_pairing_pending SET state='expired', superseded_at=$1, \
              code_consumed_at=COALESCE(code_consumed_at,$1) \
-             WHERE state='ready_for_claim' AND account_id=$2 AND admission_state IS NULL \
+             WHERE state='ready_for_claim' AND account_id=$2 AND admission_state IS NULL AND claimed_by_device_id IS NULL \
              AND device_pairing_request_id<>$3",
         )
         .bind::<Timestamptz, _>(now)
@@ -2032,7 +2107,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             });
         }
         if existing.state
-            != arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim
+            != Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
             || existing.expires_at <= now
             || existing.pairing_code != input.pairing_code
             || existing.account_id.as_ref() != Some(&input.approving_account_id)
@@ -2044,12 +2119,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
         let updated = diesel::sql_query(
             "UPDATE device_pairing_pending SET \
-             admission_state='submission_pending', admission_approving_account_id=$1, \
+             claimed_by_device_id=$2, admission_state='submission_pending', admission_approving_account_id=$1, \
              admission_approving_device_id=$2, admission_request_digest=$3, \
              admission_request_bytes=$4, admission_authorize_event_bytes=$5, \
              admission_authorize_event_id=$6, admission_submission_started_at=$7 \
              WHERE device_pairing_request_id=$8 AND pairing_code=$9 \
-             AND state='ready_for_claim' AND account_id=$1 AND expires_at>$7 \
+             AND state='ready_for_claim' AND account_id=$1 AND expires_at>$7 AND claimed_by_device_id=$2 AND candidate_exchange->>'candidate_pop_signature' IS NOT NULL \
              AND admission_state IS NULL",
         )
         .bind::<Jsonb, _>(serde_json::to_value(&input.approving_account_id)?)
@@ -2794,10 +2869,23 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         local_account_id: Ulid,
         account_subject: &arkret_identifiers::Hash,
-        challenge_id: &str,
         request_digest: &arkret_identifiers::Hash,
         now: DateTime<Utc>,
     ) -> Result<DidBindingChallengeConsume, Self::Error> {
+        // The admin adapter binds its local one-use authorization through
+        // the signed digest. A second row for that intent is ambiguous even
+        // if one of the rows expired or was already consumed.
+        #[derive(QueryableByName)]
+        struct Selector {
+            #[diesel(sql_type=Text)]
+            challenge_id: String,
+        }
+        let rows=diesel::sql_query("SELECT challenge_id FROM did_binding_challenges WHERE local_account_id=$1 AND account_subject=$2 AND request_digest=$3 ORDER BY challenge_id LIMIT 2 FOR UPDATE")
+        .bind::<SqlUuid,_>(Uuid::from(local_account_id)).bind::<Text,_>(account_subject.as_str()).bind::<Text,_>(request_digest.as_str()).load::<Selector>(self.conn).await?;
+        let [row] = rows.as_slice() else {
+            return Ok(DidBindingChallengeConsume::Mismatch);
+        };
+        let challenge_id = &row.challenge_id;
         let Some(record) = self.did_binding_challenge_by_id(challenge_id, true).await? else {
             return Ok(DidBindingChallengeConsume::Stale);
         };

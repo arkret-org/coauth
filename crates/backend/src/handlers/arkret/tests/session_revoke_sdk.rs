@@ -3,9 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use arkret_http_client::{Auth, Client, DpopAuth, Error as ClientError};
-use arkret_models_collaboration::account_lifecycle::{
-    AccountLifecycleProof, AccountLifecycleProofKind, SessionRevokeRequestBody,
-};
+use arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody;
 use arkret_wire::{DeviceId, SessionGrantId};
 use salvo::conn::Listener as _;
 
@@ -57,7 +55,7 @@ fn empty() -> SessionRevokeRequestBody {
         target_session_grant_id: None,
         target_device_id: None,
         all_sessions: None,
-        proof: None,
+        request_id: arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64),
     }
 }
 
@@ -126,46 +124,6 @@ async fn mint(
     .unwrap();
     repo.save().await.unwrap();
     (grant, key)
-}
-
-fn sign_request(
-    grant: &SessionGrant,
-    did: &str,
-    method: &str,
-    request: &mut SessionRevokeRequestBody,
-    salt: &str,
-) {
-    let now = Utc::now();
-    let mut proof = AccountLifecycleProof {
-        proof_kind: AccountLifecycleProofKind::DidBoundSignature,
-        challenge: format!("session-revoke-sdk-{salt}"),
-        request_canonical_digest: AccountLifecycleProof::session_revoke_request_digest(
-            &grant.subject_id,
-            &grant.issuer_id,
-            &DeviceId::new(DEVICE).unwrap(),
-            request.target_session_grant_id.as_ref(),
-            request.target_device_id.as_ref(),
-            request.all_sessions.unwrap_or(false),
-        )
-        .unwrap(),
-        audience_id: grant.audience_id.clone(),
-        issued_at: now,
-        expires_at: now + Duration::minutes(4),
-        verification_method: Some(arkret_wire::DidUrl::new(method).unwrap()),
-        signature: String::new(),
-    };
-    assert!(method.starts_with(did));
-    let proof_seed = if salt == "wrong-signature" {
-        [84; 32]
-    } else {
-        [81; 32]
-    };
-    proof.signature = crate::arkret_key_bridge::sdk_detached_jws_for_test(
-        &proof_seed,
-        method,
-        &proof.canonical_signing_bytes().unwrap(),
-    );
-    request.proof = Some(proof);
 }
 
 fn refusal(
@@ -259,11 +217,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
             .unwrap();
     let accepted_document: crate::handlers::arkret::DidDocument =
         serde_json::from_value(inception.log_entry["state"].clone()).unwrap();
-    let method = crate::handlers::arkret::verification_method_id(
-        &crate::handlers::arkret::did_document_verification_methods(&accepted_document)[0],
-    )
-    .unwrap()
-    .to_owned();
+
     let mut input = coauth_storage_postgres::test_utils::verified_principal_binding_input(
         "did:web:example.com",
         required_audience_for(&state.url_builder, &state.arkret_config),
@@ -303,7 +257,8 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
 
     let (grant, key) = mint(&state, &user, principal.as_str(), DEVICE).await;
     let (target, _) = mint(&state, &user, principal.as_str(), DEVICE).await;
-    let (foreign, _) = mint(&state, &other, "ak:did_core:web:other.example", DEVICE).await;
+    let (foreign, foreign_key) =
+        mint(&state, &other, "ak:did_core:web:other.example", DEVICE).await;
     let sdk = client(&base, grant.session_grant.as_str(), &key);
     let loss = LoseResponse {
         armed: Arc::new(AtomicBool::new(false)),
@@ -316,7 +271,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
 
     let mut request = empty();
     request.target_session_grant_id = Some(foreign.grant_id.clone());
-    sign_request(&grant, &did, &method, &mut request, "foreign-selector");
+    request.request_id = arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64);
     let before = footprint(&pool).await;
     refusal(
         sdk.session_grant_revoke(&grant.grant_id, &request)
@@ -331,10 +286,11 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     assert!(active(&state, &grant.grant_id).await);
 
     request.target_session_grant_id = Some(target.grant_id.clone());
-    sign_request(&grant, &did, &method, &mut request, "wrong-signature");
     let before = footprint(&pool).await;
+    let impostor = client(&base, grant.session_grant.as_str(), &foreign_key);
     refusal(
-        sdk.session_grant_revoke(&grant.grant_id, &request)
+        impostor
+            .session_grant_revoke(&grant.grant_id, &request)
             .await
             .unwrap_err(),
         401,
@@ -344,7 +300,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     assert_eq!(footprint(&pool).await, before);
     assert!(active(&state, &target.grant_id).await);
 
-    sign_request(&grant, &did, &method, &mut request, "exact-target");
+    request.request_id = arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64);
     let attempt = sdk
         .prepare_session_grant_revoke(&grant.grant_id, &request)
         .unwrap();
@@ -399,13 +355,6 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     let device_sdk = client(&base, device_grant.session_grant.as_str(), &device_key);
     let mut device_request = empty();
     device_request.target_device_id = Some(DeviceId::new(DEVICE).unwrap());
-    sign_request(
-        &device_grant,
-        &did,
-        &method,
-        &mut device_request,
-        "device-selector",
-    );
     let result = device_sdk
         .session_grant_revoke(&device_grant.grant_id, &device_request)
         .await
@@ -418,7 +367,6 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     let all_sdk = client(&base, all_grant.session_grant.as_str(), &all_key);
     let mut all_request = empty();
     all_request.all_sessions = Some(true);
-    sign_request(&all_grant, &did, &method, &mut all_request, "all-selector");
     let result = all_sdk
         .session_grant_revoke(&all_grant.grant_id, &all_request)
         .await

@@ -21,7 +21,7 @@ impl RunnableJob for AccountStatusPublicationJob {
     )]
     async fn run(&self, state: &State, _ctx: JobContext) -> Result<(), JobError> {
         self.body().validate_shape().map_err(JobError::fail)?;
-        if self.record_id() != &self.body().publication.record().account_status_record_id {
+        if self.record_id() != &self.body().record().account_status_record_id {
             return Err(JobError::fail(anyhow::anyhow!(
                 "account-status publication record id does not match immutable job index"
             )));
@@ -53,7 +53,7 @@ impl RunnableJob for AccountStatusPublicationJob {
                     "dependency_missing outcome omits required_status_sequence"
                 ))
             })?;
-            let record = self.body().publication.record();
+            let record = self.body().record();
             if required >= record.status_sequence {
                 return Err(JobError::fail(anyhow::anyhow!(
                     "dependency_missing required_status_sequence does not precede submitted record"
@@ -78,11 +78,7 @@ impl RunnableJob for AccountStatusPublicationJob {
             }
             for predecessor in missing {
                 let body = arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody {
-                    publication: arkret_models_collaboration::account_lifecycle::AccountStatusPublication::Initial(
-                        arkret_models_collaboration::account_lifecycle::AccountStatusInitialPublication {
-                            record: predecessor.clone(),
-                        },
-                    ),
+                    record: predecessor.clone(),
                 };
                 let body_digest = arkret_wire::Hash::new(
                     canonical_sha256(&body).map_err(JobError::fail)?,
@@ -114,7 +110,7 @@ impl RunnableJob for AccountStatusPublicationJob {
             )));
         }
 
-        let record = self.body().publication.record();
+        let record = self.body().record();
         if record.status
             != arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending
         {
