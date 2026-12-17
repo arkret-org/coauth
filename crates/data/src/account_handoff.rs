@@ -175,7 +175,7 @@ pub struct AccountHandoffGrant {
 #[serde(deny_unknown_fields)]
 pub struct DevicePairingExchange {
     pub proposal_key: String,
-    pub confirmation_key: Option<String>,
+    pub confirmation_idempotency_digest: Option<String>,
     pub candidate: arkret_wire::EndpointCapabilityProposal,
     pub candidate_digest: arkret_wire::Hash,
     pub candidate_pop_signature: Option<arkret_wire::Base64UrlString>,

@@ -405,13 +405,13 @@ async fn seed_exchange(
         .unwrap();
     let proposed = DevicePairingExchange {
         proposal_key: "proposal".into(),
-        confirmation_key: None,
+        confirmation_idempotency_digest: None,
         candidate_digest: proposal.digest().unwrap(),
         candidate: proposal.into(),
         candidate_pop_signature: None,
     };
     let signed = DevicePairingExchange {
-        confirmation_key: Some("confirmation".into()),
+        confirmation_idempotency_digest: Some("confirmation".into()),
         candidate_pop_signature: Some(signature),
         ..proposed.clone()
     };

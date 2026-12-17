@@ -365,7 +365,7 @@ fn exchange_status(
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
     let proposal = EndpointCapabilityProposal::from(exchange.candidate.clone());
     if proposal.digest()? != exchange.candidate_digest
-        || exchange.confirmation_key.is_some() != exchange.candidate_pop_signature.is_some()
+        || exchange.confirmation_idempotency_digest.is_some() != exchange.candidate_pop_signature.is_some()
     {
         return Err(proof_invalid(
             "pairing candidate commitment differs from the frozen proposal",
@@ -482,7 +482,7 @@ pub async fn propose_device_pairing(
             &authenticated.device_id,
             key,
         ))?,
-        confirmation_key: None,
+        confirmation_idempotency_digest: None,
         candidate: body.candidate,
         candidate_digest: proposal
             .digest()
@@ -566,7 +566,7 @@ pub async fn confirm_device_pairing(
         &previous.candidate.endpoint_subject,
         key,
     ))?;
-    if let Some(identity) = previous.confirmation_key.as_ref() {
+    if let Some(identity) = previous.confirmation_idempotency_digest.as_ref() {
         repo.cancel().await?;
         if identity != &confirmation
             || previous.candidate_pop_signature.as_ref() != Some(&body.candidate_pop_signature)
@@ -583,7 +583,7 @@ pub async fn confirm_device_pairing(
         .with_candidate_pop(body.candidate_pop_signature.clone())
         .map_err(|_| internal_not_found())?;
     let next = DevicePairingExchange {
-        confirmation_key: Some(confirmation),
+        confirmation_idempotency_digest: Some(confirmation),
         candidate_pop_signature: Some(body.candidate_pop_signature),
         ..previous.clone()
     };
