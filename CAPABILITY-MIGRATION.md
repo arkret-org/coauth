@@ -113,7 +113,6 @@ of these are protocol residue and none were changed.
 
 | Module | What it is now | Test |
 | --- | --- | --- |
-| `crates/backend/src/handlers/account/invite_relay.rs` | Decision 0179: removed the private-summary query helper and native consent identifier. Relay requires the exact typed signed delivery and sends only to the configured recipient Station admission endpoint. Accepted and opaque deferred replies have the same transport outcome; local registration review metadata uses `request_reference` and cannot grant holder Consent. | Recipient endpoint/no-summary-GET and local review tests; this revision requires fresh validation |
 | `crates/backend/src/handlers/arkret/controller_gate.rs` | The gate basis member is written under the SDK's real name, `ControllerAccountGateBasis::AccountBindingDefault { binding_version, binding_receipt_digest }`; SDK member and local column now agree that the value is the digest of the stored `AccountBindingReceipt`. Signing moved off the withdrawn `arkret_signatures::agent_evidence::sign_controller_account_gate_attestation` and onto the two SDK primitives it was built from: `ControllerAccountGateAttestation::signing_bytes()` plus `arkret_signatures::sign_ed25519_detached_jws`. | `crates/backend/src/handlers/arkret/tests.rs` controller-gate cases; blocked, see below |
 
 ## Second pass — SDK module and member realignment

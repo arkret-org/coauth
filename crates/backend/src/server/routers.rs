@@ -147,9 +147,9 @@ pub(super) fn build_account_api_router(router: Router) -> Router {
 
 pub(super) fn account_api_subrouters() -> (Router, Router) {
     use crate::handlers::account::{
-        approval, auth, avatar, bootstrap_admin_status, emails, invite_relay, journey,
-        linked_accounts, notification_prefs, oauth_clients, password, recovery, register, sessions,
-        site_config, upstream_oauth, users, viewer,
+        approval, auth, avatar, bootstrap_admin_status, emails, journey, linked_accounts,
+        notification_prefs, oauth_clients, password, recovery, register, sessions, site_config,
+        upstream_oauth, users, viewer,
     };
     use crate::handlers::arkret;
 
@@ -454,8 +454,6 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .get(approval::oauth_approval_get)
                 .post(approval::oauth_approval_post),
         )
-        // Invite relay (consent-gated forward to target principal)
-        .push(Router::with_path("self/account/invites/relay").post(invite_relay::post_invite_relay))
         // Device code link & approval
         .push(Router::with_path("self/device-link").get(approval::device_link_get))
         .push(
@@ -639,6 +637,33 @@ mod method_boundary_tests {
     #[handler]
     async fn unused_goal() -> StatusCode {
         StatusCode::NO_CONTENT
+    }
+
+    #[tokio::test]
+    async fn account_api_has_no_invite_delivery_or_forwarding_routes() {
+        let (protocol, account) = account_api_subrouters();
+        let service = Service::new(Router::new().push(protocol).push(account));
+        for path in [
+            "/_coauth/self/account/unregistered",
+            "/_coauth/self/account/invites/relay",
+            "/_arkret/self/invites/dispatch",
+            "/_arkret/peer/invites",
+        ] {
+            for body in [
+                "{}",
+                "not-json",
+                r#"{"inviter_id":"ak:did_core:web:inviter","invite_delivery":{}}"#,
+            ] {
+                let response = TestClient::post(format!("https://example.com{path}"))
+                    .add_header("Content-Type", "application/json", true)
+                    .add_header("Authorization", "Bearer unused", true)
+                    .body(body)
+                    .send(&service)
+                    .await;
+                assert_eq!(response.status_code, Some(StatusCode::NOT_FOUND), "{path}");
+                assert!(response.headers().get("location").is_none());
+            }
+        }
     }
 
     #[tokio::test]

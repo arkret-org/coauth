@@ -12,9 +12,6 @@ use arkret_models_collaboration::account_lifecycle::{
 };
 use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
 use arkret_models_collaboration::governance::erasure::ErasureReceiptPackage;
-use arkret_models_collaboration::governance::invite_addressing::{
-    InviteDeliveryRequestBody, InviteDeliveryResponseBody,
-};
 use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
 use arkret_signatures::http_signature::{
     ContentDigest, ContentDigestAlgorithm, HttpSignatureScenario, SignedRequestParts,
@@ -179,22 +176,6 @@ impl<'a> PeerProtocolClient<'a> {
             source_trust_domain,
             destination_trust_domain,
         )
-    }
-
-    pub async fn post_invite_delivery(
-        &self,
-        request: &InviteDeliveryRequestBody,
-    ) -> Result<InviteDeliveryResponseBody, PeerProtocolClientError> {
-        // The operation's idempotency key is part of these canonical body bytes.
-        let url = self.join_absolute("/_arkret/peer/invites")?;
-        self.post_json(
-            "peer_invites_submit",
-            url,
-            ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1,
-            request,
-            None,
-        )
-        .await
     }
 
     /// Deliver one exact account-status publication through its dedicated
@@ -646,19 +627,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            ServiceOperationId::PeerInvitesCommandSubmitV1.idempotency_carrier(),
-            Some(arkret_wire::IdempotencyCarrier::Body("/idempotency_key")),
+            ServiceOperationId::PeerAccountStatusCommandSubmitV1.idempotency_carrier(),
+            Some(arkret_wire::IdempotencyCarrier::Header("Idempotency-Key")),
         );
-        let body = br#"{"idempotency_key":"idem-1"}"#;
-        let url = base.join("/_arkret/peer/invites").unwrap();
+        let body = br#"{"status":"active"}"#;
+        let url = base.join("/_arkret/peer/account-status").unwrap();
 
         let signed = peer
             .signed_request(
                 "POST",
                 &url,
-                ServiceOperationId::PEER_INVITES_COMMAND_SUBMIT_V1,
+                ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
                 Some(body),
-                None,
+                Some("idem-1"),
             )
             .unwrap();
         let header = |name: &str| {
@@ -674,9 +655,9 @@ mod tests {
             Some("ak:did_core:web:auth.example")
         );
         assert!(header("Content-Digest").is_some());
-        assert!(header("Idempotency-Key").is_none());
+        assert_eq!(header("Idempotency-Key"), Some("idem-1"));
         assert!(
-            !header("Signature-Input")
+            header("Signature-Input")
                 .unwrap()
                 .contains("idempotency-key")
         );
@@ -704,6 +685,7 @@ mod tests {
             HttpSignatureScenario::ServiceToServiceV1,
             &[
                 "content-digest",
+                "idempotency-key",
                 "source-trust-domain",
                 "destination-trust-domain",
             ],
@@ -724,6 +706,27 @@ mod tests {
             chrono::Utc::now().timestamp(),
         )
         .expect("peer HTTP signature must verify with the Account Authority key");
+        assert!(
+            arkret_signatures::http_signature::verify_signed_http_message(
+                "POST",
+                url.as_str(),
+                "server.example",
+                url.path(),
+                signed.headers.iter().map(|(name, value)| {
+                    let field = if name.eq_ignore_ascii_case("idempotency-key") {
+                        "another-key"
+                    } else {
+                        value.as_str()
+                    };
+                    (name.as_str(), field)
+                }),
+                body,
+                &service_key.verifying_key(),
+                &policy,
+                chrono::Utc::now().timestamp(),
+            )
+            .is_err()
+        );
 
         assert!(
             arkret_signatures::http_signature::verify_signed_http_message(
@@ -735,7 +738,7 @@ mod tests {
                     .headers
                     .iter()
                     .map(|(name, value)| (name.as_str(), value.as_str())),
-                br#"{"idempotency_key":"other"}"#,
+                br#"{"status":"other"}"#,
                 &service_key.verifying_key(),
                 &policy,
                 chrono::Utc::now().timestamp(),
