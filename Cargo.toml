@@ -83,7 +83,6 @@ argon2 = { version = "0.5.3", features = ["password-hash", "std", "zeroize"] }
 # Arkret v1 protocol SDK pieces are consumed from their direct owner crates.
 # `arkret-signatures` (with the `signer` feature) provides the production
 # Ed25519 backend used by the service-identity and policy signers.
-arkret-auth = { version = "0.3.0", path = "../arkret-rust-sdk/crates/auth", default-features = false }
 arkret-canonical = { version = "0.3.0", path = "../arkret-rust-sdk/crates/canonical", default-features = false }
 arkret-egress-reqwest = { version = "0.3.0", path = "../arkret-rust-sdk/crates/egress-reqwest", default-features = false }
 arkret-http-client = { version = "0.3.0", path = "../arkret-rust-sdk/crates/http-client", default-features = false, features = ["tls-rustls"] }

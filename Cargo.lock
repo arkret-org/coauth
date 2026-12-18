@@ -225,32 +225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arkret-auth"
-version = "0.3.0"
-dependencies = [
- "arkret-canonical",
- "arkret-models-kernel",
- "arkret-wire",
- "chrono",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "arkret-bootstrap"
-version = "0.3.0"
-dependencies = [
- "arkret-canonical",
- "arkret-event-draft",
- "arkret-models-collaboration",
- "arkret-models-crypto",
- "arkret-models-identity",
- "arkret-wire",
- "chrono",
- "serde_json",
-]
-
-[[package]]
 name = "arkret-canonical"
 version = "0.3.0"
 dependencies = [
@@ -632,7 +606,6 @@ name = "arkret-test-kit"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-bootstrap",
  "arkret-canonical",
  "arkret-crypto",
  "arkret-event-draft",
@@ -649,6 +622,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "thiserror 2.0.21",
  "url",
 ]
 
@@ -661,12 +635,14 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "hex",
+ "hmac 0.13.0",
  "idna",
  "precis-profiles",
  "regex",
  "salvo-oapi",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "thiserror 2.0.21",
  "unicode-normalization",
  "unicode-security",
@@ -1490,7 +1466,6 @@ dependencies = [
  "anyhow",
  "arc-swap",
  "argon2",
- "arkret-auth",
  "arkret-canonical",
  "arkret-crypto",
  "arkret-deployment-contracts",

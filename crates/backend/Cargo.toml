@@ -32,7 +32,6 @@ horme.workspace = true
 anyhow = { workspace = true }
 arc-swap = { workspace = true }
 argon2 = { workspace = true }
-arkret-auth = { workspace = true }
 arkret-canonical = { workspace = true }
 arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto", features = ["hpke"] }
 arkret-egress-reqwest = { workspace = true }
