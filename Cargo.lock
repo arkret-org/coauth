@@ -351,6 +351,7 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-push",
  "arkret-retry",
  "arkret-signatures",
  "arkret-wire",
@@ -563,6 +564,19 @@ dependencies = [
  "arkret-wire",
  "chrono",
  "chrono-tz",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "arkret-push"
+version = "0.3.0"
+dependencies = [
+ "arkret-canonical",
+ "arkret-models-identity",
+ "arkret-wire",
+ "chrono",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

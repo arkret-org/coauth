@@ -16,13 +16,16 @@ use ulid::Ulid;
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum PostAuthAction {
     ContinueAuthorizationGrant {
+        #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
         id: Ulid,
     },
     ContinueDeviceCodeGrant {
+        #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
         id: Ulid,
     },
     ChangePassword,
     LinkUpstream {
+        #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
         id: Ulid,
     },
     ManageAccount {

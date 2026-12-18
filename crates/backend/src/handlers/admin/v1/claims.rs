@@ -116,6 +116,7 @@ pub struct IssueClaimRequestBody {
         feature = "openapi",
         schemars(with = "Option<crate::handlers::admin::schema::Ulid>")
     )]
+    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Option<String>)))]
     account_id: Option<Ulid>,
 
     /// Claim kind, for example `verified_email_domain` or `organization_role`.
