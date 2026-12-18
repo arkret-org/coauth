@@ -233,6 +233,8 @@ dependencies = [
  "bs58",
  "chrono",
  "hex",
+ "jiff",
+ "jiff-tzdb",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -325,6 +327,7 @@ dependencies = [
  "arkret-models-discovery",
  "arkret-models-identity",
  "arkret-models-integration",
+ "arkret-models-kernel",
  "arkret-push",
  "arkret-retry",
  "arkret-signatures",
@@ -356,7 +359,6 @@ dependencies = [
  "arkret-canonical",
  "base64 0.23.1",
  "diesel",
- "getrandom 0.2.17",
  "getrandom 0.4.3",
  "salvo-oapi",
  "serde",
@@ -429,7 +431,6 @@ dependencies = [
  "arkret-schema",
  "arkret-wire",
  "chrono",
- "chrono-tz",
  "hmac 0.13.0",
  "regex",
  "salvo-oapi",
@@ -498,6 +499,7 @@ dependencies = [
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-wire",
  "chrono",
  "serde",
@@ -537,7 +539,6 @@ dependencies = [
  "arkret-schema",
  "arkret-wire",
  "chrono",
- "chrono-tz",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -584,6 +585,7 @@ dependencies = [
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-schema",
  "arkret-wire",
  "base64 0.23.1",
@@ -1304,16 +1306,6 @@ dependencies = [
  "serde",
  "wasm-bindgen",
  "windows-link",
-]
-
-[[package]]
-name = "chrono-tz"
-version = "0.10.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
-dependencies = [
- "chrono",
- "phf 0.12.1",
 ]
 
 [[package]]
@@ -4474,9 +4466,9 @@ dependencies = [
 
 [[package]]
 name = "jiff-tzdb"
-version = "0.1.6"
+version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c900ef84826f1338a557697dc8fc601df9ca9af4ac137c7fb61d4c6f2dfd3076"
+checksum = "c1283705eb0a21404d2bfd6eef2a7593d240bc42a0bdb39db0ad6fa2ec026524"
 
 [[package]]
 name = "jiff-tzdb-platform"
@@ -6042,15 +6034,6 @@ dependencies = [
 
 [[package]]
 name = "phf"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
-dependencies = [
- "phf_shared 0.12.1",
-]
-
-[[package]]
-name = "phf"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
@@ -6087,15 +6070,6 @@ name = "phf_shared"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67eabc2ef2a60eb7faa00097bd1ffdb5bd28e62bf39990626a582201b7a754e5"
-dependencies = [
- "siphasher",
-]
-
-[[package]]
-name = "phf_shared"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
 dependencies = [
  "siphasher",
 ]

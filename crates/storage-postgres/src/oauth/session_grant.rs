@@ -1,8 +1,8 @@
 use arkret_identifiers::{DidCoreId, SessionGrantId, SessionGrantSecret};
-use arkret_models_kernel::account_lifecycle::SessionRevokeResponseBody as WireSessionRevokeOutcome;
 use arkret_models_identity::{
     SessionGrantCredentialClass, SessionGrantMetadata, SessionGrantProofKind,
 };
+use arkret_models_kernel::account_lifecycle::SessionRevokeResponseBody as WireSessionRevokeOutcome;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use coauth_data::oauth::{

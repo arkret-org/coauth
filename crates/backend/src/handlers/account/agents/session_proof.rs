@@ -3060,11 +3060,16 @@ mod tests {
                     track_names: Vec::new(),
                 },
             proof: arkret_models_kernel::session_grants::AgentSessionGrantProof {
-              holder_jkt:arkret_canonical::base64url_encode([2u8;32]),
-              issuer_id:arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
-              operation_id:arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
-              http_method:"POST".into(),canonical_target_uri:"https://coland.example/_arkret/gate/account/session-grants".into(),
-                proof_kind: arkret_models_kernel::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
+                holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
+                issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+                operation_id:
+                    arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+                        .into(),
+                http_method: "POST".into(),
+                canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
+                    .into(),
+                proof_kind:
+                    arkret_models_kernel::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
                 challenge: "AAECAwQFBgcICQoLDA0ODw".to_owned(),
                 request_canonical_digest: arkret_identifiers::Hash::new(format!(
                     "sha256:{}",
@@ -3076,8 +3081,10 @@ mod tests {
                 issued_at: "2026-09-09T00:00:00.000Z".parse().unwrap(),
                 expires_at: "2026-09-09T00:05:00.000Z".parse().unwrap(),
                 signature: "signature-a".to_owned(),
-                verification_method:
-                    arkret_wire::DidUrl::new("did:web:agent.example#runtime-key-1").unwrap(),
+                verification_method: arkret_wire::DidUrl::new(
+                    "did:web:agent.example#runtime-key-1",
+                )
+                .unwrap(),
             },
         };
         let digest = canonical_session_grant_request_digest_without_signature(&body)

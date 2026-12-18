@@ -1,9 +1,9 @@
+use arkret_models_identity::{
+    SessionGrantAdminIntrospectionStatus, SessionGrantCredentialClass, SessionGrantHolderBinding,
+};
 use arkret_models_kernel::session_grants::{
     AuthenticationSessionTerminationResponseBody, SessionGrantHolderProofClaims,
     SessionGrantValidationResponseBody,
-};
-use arkret_models_identity::{
-    SessionGrantAdminIntrospectionStatus, SessionGrantCredentialClass, SessionGrantHolderBinding,
 };
 use chrono::{Duration, Utc};
 use coauth_config::{ArkretConfig, DeploymentProfileConfig, PrincipalMethodConfig, StationConfig};

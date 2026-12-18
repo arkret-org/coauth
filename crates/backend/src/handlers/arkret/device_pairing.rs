@@ -1,18 +1,18 @@
 //! Account Authority-owned device-pairing atomic creation and code-claim boundary.
 
 use arkret_identity::DidBindingPurpose;
+use arkret_models_collaboration::events_payloads::{
+    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+};
+use arkret_models_identity::{
+    AccountHandoffAllowedOperation, SessionGrantCredentialClass, SessionGrantHolderBinding,
+};
 use arkret_models_kernel::device_pairing::{
     AccountDevicePairRequestBody, AccountDevicePairResponseBody, DevicePairingBootstrap,
     DevicePairingCode, DevicePairingCodeClaimRequestBody, DevicePairingCodeClaimResponseBody,
     DevicePairingCreateRequestBody, DevicePairingCreateResponseBody, DevicePairingNonce,
     DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
     DevicePairingStatusRequestBody, DevicePairingStatusResponseBody, DevicePairingTargetProof,
-};
-use arkret_models_collaboration::events_payloads::{
-    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
-};
-use arkret_models_identity::{
-    AccountHandoffAllowedOperation, SessionGrantCredentialClass, SessionGrantHolderBinding,
 };
 use arkret_signatures::device_pairing::{
     ServerDevicePairingChallenge, verify_server_device_pairing_target_proof,
@@ -365,7 +365,8 @@ fn exchange_status(
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
     let proposal = EndpointCapabilityProposal::from(exchange.candidate.clone());
     if proposal.digest()? != exchange.candidate_digest
-        || exchange.confirmation_idempotency_digest.is_some() != exchange.candidate_pop_signature.is_some()
+        || exchange.confirmation_idempotency_digest.is_some()
+            != exchange.candidate_pop_signature.is_some()
     {
         return Err(proof_invalid(
             "pairing candidate commitment differs from the frozen proposal",

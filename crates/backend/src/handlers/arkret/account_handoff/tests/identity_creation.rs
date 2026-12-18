@@ -1,4 +1,3 @@
-use arkret_models_kernel::account_operations::AccountRegisterRequestBody;
 use arkret_models_collaboration::events_payloads::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
     FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
@@ -12,6 +11,7 @@ use arkret_models_identity::{
     PrincipalRegistrationAnchor, ResolutionCommitment, UnsignedIdentityCreationControlProof,
     UnsignedIdentityCreationControlProofBody,
 };
+use arkret_models_kernel::account_operations::AccountRegisterRequestBody;
 use chrono::Timelike as _;
 use rand_core::RngCore as _;
 use sha2::Digest as _;
@@ -478,23 +478,22 @@ fn pcr_outcome(
         signature: signature('b'),
     };
     authorize_commit = seal(authorize_commit);
-    let outcome =
-        arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody {
-            principal_id: request.principal_id.clone(),
-            pcr_realm_id: request.pcr_realm_id.clone(),
-            accepted_device_id: descriptor.device_id,
-            resolution: arkret_models_identity::PrincipalResolutionProjection {
-                did: request.did.clone(),
-                method_history_head: request
-                    .registration_did_evidence
-                    .method_history_head
-                    .clone(),
-                version_id: request.registration_did_evidence.version_id.clone(),
-                resolution_event_ref: request.genesis_unit.create().event_id.to_string(),
-                updated_at: request.registration_did_evidence.accepted_at,
-            },
-            commits: [create_commit, authorize_commit],
-        };
+    let outcome = arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody {
+        principal_id: request.principal_id.clone(),
+        pcr_realm_id: request.pcr_realm_id.clone(),
+        accepted_device_id: descriptor.device_id,
+        resolution: arkret_models_identity::PrincipalResolutionProjection {
+            did: request.did.clone(),
+            method_history_head: request
+                .registration_did_evidence
+                .method_history_head
+                .clone(),
+            version_id: request.registration_did_evidence.version_id.clone(),
+            resolution_event_ref: request.genesis_unit.create().event_id.to_string(),
+            updated_at: request.registration_did_evidence.accepted_at,
+        },
+        commits: [create_commit, authorize_commit],
+    };
     outcome.validate_against(request).unwrap();
     outcome
 }

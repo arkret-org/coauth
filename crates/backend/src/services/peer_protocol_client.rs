@@ -7,12 +7,12 @@
 use std::time::Duration;
 
 use arkret_canonical::canonical_json_bytes;
+use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
+use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
 use arkret_models_kernel::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
-use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
 use arkret_models_kernel::governance::erasure::ErasureReceiptPackage;
-use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
 use arkret_signatures::http_signature::{
     ContentDigest, ContentDigestAlgorithm, HttpSignatureScenario, SignedRequestParts,
     sign_http_message_for_scenario,

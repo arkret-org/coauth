@@ -1,12 +1,12 @@
 //! Standard opaque issuance from one authenticated native Recovery completion.
-use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
-use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_crypto::{RecoveryTransactionCompletion, SecurityTransaction};
 use arkret_models_identity::{
     AccountHandoffAllowedOperation, IssueRecoveryCompletionGrantResponseBody,
     RecoveryCompletionGrantRequestBody, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
     SessionGrantProofKind, SessionGrantResponseBody,
 };
+use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use chrono::{DateTime, Duration, Utc};
 use coauth_data::user::{PrincipalDidRepository as _, UserRepository as _};
 use coauth_data::{

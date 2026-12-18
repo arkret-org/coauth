@@ -1,10 +1,10 @@
 //! Durable Account Authority controller-lifecycle gate issuance.
-use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_identity::agent_signer_evidence::{
     AgentDetachedJws, ControllerAccountEligibility, ControllerAccountGateAttestation,
     ControllerAccountGateAttestationIssueResponseBody, ControllerAccountGateBasis,
     ControllerAccountGateIssuanceInput, ControllerAccountStatus,
 };
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_wire::{DidUrl, NonEmptyString};
 use chrono::{Duration, Timelike as _};
 use coauth_data::account_handoff::{
