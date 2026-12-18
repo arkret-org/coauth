@@ -293,7 +293,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 #[cfg(test)]
 mod tests {
     use arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody;
-    use arkret_models_kernel::account_status::{AccountStatusRecord, UnsignedAccountStatusRecord};
+    use arkret_models_kernel::account_status::{
+        AccountStatusRecord, UnsignedAccountStatusRecord,
+    };
     use arkret_models_kernel::objects::account_status::AccountStatus;
     use arkret_wire::{DidCoreId, DidUrl, Hash, SchemaId};
     use coauth_data::audit::{AdminOperation, AdminOperationFilter, NewAdminOperationLog};

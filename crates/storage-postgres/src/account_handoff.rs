@@ -731,7 +731,9 @@ fn device_pairing_pending_from_row(
         "ready_for_claim" => {
             Some(arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim)
         }
-        "authorized" => Some(arkret_models_kernel::device_pairing::DevicePairingState::Authorized),
+        "authorized" => {
+            Some(arkret_models_kernel::device_pairing::DevicePairingState::Authorized)
+        }
         "expired" => Some(arkret_models_kernel::device_pairing::DevicePairingState::Expired),
         _ => return Err(DatabaseError::invalid_operation()),
     };

@@ -26,8 +26,8 @@
 //! intent is durably recorded, not that physical erasure completed —
 //! completion is observed through the account-status read surface and the
 //! erasure receipt rail.
-use arkret_models_identity::{AccountRequestErasureRequestBody, AccountRequestErasureResponseBody};
 use arkret_models_kernel::objects::account_status::AccountStatus;
+use arkret_models_identity::{AccountRequestErasureRequestBody, AccountRequestErasureResponseBody};
 use chrono::{DateTime, Utc};
 use coauth_config::ArkretConfig;
 use coauth_data::queue::{

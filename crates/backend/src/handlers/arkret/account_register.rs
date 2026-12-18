@@ -1,15 +1,15 @@
 //! Canonical account-first identity creation and binding.
-use arkret_models_identity::{
-    AccountBindingKind, AccountBindingReceipt, AccountBindingState, AccountHandoffAllowedOperation,
-    DidOperationSubmitResponseBody, DidOperationSubmitStatus, IdentityCreationLeaseState,
-    IdentityCreationOperationStatus, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
-};
 use arkret_models_kernel::account_operations::{
     AccountRegisterRequestBody, AccountRegisterResponseBody,
 };
 use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_kernel::principal_operations::PcrGenesisAdmissionInput;
 use arkret_models_kernel::session_grants::SessionGrantResponseBody;
+use arkret_models_identity::{
+    AccountBindingKind, AccountBindingReceipt, AccountBindingState, AccountHandoffAllowedOperation,
+    DidOperationSubmitResponseBody, DidOperationSubmitStatus, IdentityCreationLeaseState,
+    IdentityCreationOperationStatus, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
+};
 use coauth_data::RepositoryAccess as _;
 use coauth_data::account_handoff::{
     IdentityCreationBindingCommit, IdentityCreationRegisterReplay,

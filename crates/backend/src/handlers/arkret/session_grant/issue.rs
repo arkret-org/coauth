@@ -443,17 +443,7 @@ fn require_recovery_candidate_policy(
         policy.allow_recovery_reactivation,
         policy.allow_restricted_recovery_candidates,
     ) {
-        return Err(ArkretRouteError::coded(
-            StatusCode::FORBIDDEN,
-            if status
-                == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending
-            {
-                arkret_wire::ErrorCode::ACCOUNT_ERASED
-            } else {
-                arkret_wire::ErrorCode::FAILED_PRECONDITION
-            },
-            "current account lifecycle or local policy forbids a restricted recovery candidate",
-        ));
+        return Err(ArkretRouteError::coded(StatusCode::FORBIDDEN, if status == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending { arkret_wire::ErrorCode::ACCOUNT_ERASED } else { arkret_wire::ErrorCode::FAILED_PRECONDITION }, "current account lifecycle or local policy forbids a restricted recovery candidate"));
     }
     Ok(())
 }

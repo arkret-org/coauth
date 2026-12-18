@@ -1,9 +1,9 @@
 use arkret_identifiers::DidCoreId;
-use arkret_models_identity::SessionGrantAdminIntrospectionStatus;
 use arkret_models_kernel::session_grants::{
     SessionGrantHolderProof, SessionGrantHolderProofClaims, SessionGrantValidationInput,
     SessionGrantValidationMetadata, SessionGrantValidationResponseBody,
 };
+use arkret_models_identity::SessionGrantAdminIntrospectionStatus;
 use chrono::{DateTime, Utc};
 use coauth_data::user::PrincipalDidRepository as _;
 use coauth_data::{BrowserSession, SessionGrant, User};

@@ -1,10 +1,10 @@
 use arkret_identifiers::DeviceId;
-use arkret_models_identity::{
-    SessionGrantCredentialClass, SessionGrantHolderBinding, SessionGrantProofKind,
-};
 use arkret_models_kernel::session_grant_bodies::session_grant_refresh_request_digest;
 use arkret_models_kernel::session_grants::{
     HumanSessionGrantRefreshRequestBody, SessionGrantRefreshRequestBody, SessionGrantResponseBody,
+};
+use arkret_models_identity::{
+    SessionGrantCredentialClass, SessionGrantHolderBinding, SessionGrantProofKind,
 };
 use chrono::{DateTime, Utc};
 use coauth_data::{

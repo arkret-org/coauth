@@ -187,12 +187,14 @@ pub struct DevicePairingExchange {
 #[derive(Clone, Debug)]
 pub struct DevicePairingPendingRecord {
     pub exchange: Option<DevicePairingExchange>,
-    pub device_pairing_request_id: arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub device_pairing_request_id:
+        arkret_models_kernel::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
     pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
-    pub device_metadata: Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
+    pub device_metadata:
+        Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
     pub gate_audience_uri: String,
     pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     /// Only an uncommitted insert lacks a public state.
@@ -235,7 +237,8 @@ pub struct DevicePairingAdmissionRecord {
 
 #[derive(Clone, Debug)]
 pub struct NewDevicePairingAdmission {
-    pub device_pairing_request_id: arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub device_pairing_request_id:
+        arkret_models_kernel::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub approving_account_id: arkret_wire::AccountId,
     pub approving_device_id: arkret_identifiers::DeviceId,
@@ -273,12 +276,14 @@ pub struct NewDevicePairingPendingRecord {
     pub stage_idempotency_key: String,
     pub stage_request_digest: arkret_identifiers::Hash,
     pub stage_outcome: Vec<u8>,
-    pub device_pairing_request_id: arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub device_pairing_request_id:
+        arkret_models_kernel::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
     pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
-    pub device_metadata: Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
+    pub device_metadata:
+        Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
     pub gate_audience_uri: String,
     pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub expires_at: DateTime<Utc>,

@@ -1,8 +1,8 @@
 //! Internal retained authoring provenance; never a protocol or public read carrier.
 
 use arkret_identity::{AcceptedDidBinding, DidBindingPurpose};
-use arkret_models_identity::AccountBindingReceipt;
 use arkret_models_kernel::account_status::AccountStatusRecord;
+use arkret_models_identity::AccountBindingReceipt;
 use arkret_wire::{Did, DidCoreId, DidUrl, Hash};
 use chrono::{DateTime, Utc};
 use coauth_data::PrincipalDidBinding;
