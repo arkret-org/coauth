@@ -122,6 +122,32 @@ impl ConnectorProvisionRequest {
     }
 }
 
+/// Terminal receiver decisions. These original records must not be retried.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicationRejection {
+    BindingRollback,
+    Fork,
+    Stale,
+}
+
+impl PublicationRejection {
+    pub fn from_reason(reason: &str) -> Option<Self> {
+        use arkret_wire::ReasonCode;
+        match reason {
+            ReasonCode::ACCOUNT_STATUS_BINDING_ROLLBACK => Some(Self::BindingRollback),
+            ReasonCode::ACCOUNT_STATUS_RECORD_FORK => Some(Self::Fork),
+            ReasonCode::ACCOUNT_STATUS_RECORD_STALE => Some(Self::Stale),
+            _ => None,
+        }
+    }
+}
+impl std::fmt::Display for PublicationRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "terminal account-status refusal {self:?}")
+    }
+}
+impl std::error::Error for PublicationRejection {}
+
 /// One exact account-status publication delivery to a configured Station.
 #[derive(Debug, Clone)]
 pub struct PrincipalAccountStatusPublicationRequest {

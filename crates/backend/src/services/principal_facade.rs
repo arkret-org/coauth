@@ -239,7 +239,23 @@ impl ConnectorAdmin for DbConnectorAdmin {
         )?;
         let outcome = client
             .post_account_status_publication(request.body(), request.idempotency_key())
-            .await?;
+            .await
+            .map_err(|error| {
+                use crate::services::peer_protocol_client::PeerProtocolClientError;
+                if let PeerProtocolClientError::Status {
+                    problem: Some(problem),
+                    ..
+                } = &error
+                    && let Some(reason) = problem
+                        .extensions
+                        .get("reason_code")
+                        .and_then(|v| v.as_str())
+                        .and_then(coauth_principal::PublicationRejection::from_reason)
+                {
+                    return anyhow::Error::new(error).context(reason);
+                }
+                anyhow::Error::new(error)
+            })?;
         let record = request.body().record();
         anyhow::ensure!(
             outcome.account_status_record_id == record.account_status_record_id,
