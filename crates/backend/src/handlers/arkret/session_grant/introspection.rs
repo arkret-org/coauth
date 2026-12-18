@@ -1,5 +1,5 @@
 use arkret_identifiers::DidCoreId;
-use arkret_models_collaboration::session_grants::{
+use arkret_models_kernel::session_grants::{
     SessionGrantHolderProof, SessionGrantHolderProofClaims, SessionGrantValidationInput,
     SessionGrantValidationMetadata, SessionGrantValidationResponseBody,
 };
@@ -87,7 +87,7 @@ pub(crate) fn introspection_status(
         if user.deactivated_at.is_some() {
             return SessionGrantAdminIntrospectionStatus::Suspended;
         }
-        use arkret_models_collaboration::objects::account_status::AccountStatus;
+        use arkret_models_kernel::objects::account_status::AccountStatus;
         match user.status {
             AccountStatus::Active => {}
             AccountStatus::Locked => return SessionGrantAdminIntrospectionStatus::Locked,

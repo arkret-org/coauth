@@ -729,12 +729,12 @@ fn device_pairing_pending_from_row(
     let state = match row.state.as_str() {
         "staged" => None,
         "ready_for_claim" => {
-            Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
+            Some(arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim)
         }
         "authorized" => {
-            Some(arkret_models_collaboration::device_pairing::DevicePairingState::Authorized)
+            Some(arkret_models_kernel::device_pairing::DevicePairingState::Authorized)
         }
-        "expired" => Some(arkret_models_collaboration::device_pairing::DevicePairingState::Expired),
+        "expired" => Some(arkret_models_kernel::device_pairing::DevicePairingState::Expired),
         _ => return Err(DatabaseError::invalid_operation()),
     };
     let admission = match row.admission_state.as_deref() {
@@ -785,16 +785,16 @@ fn device_pairing_pending_from_row(
             .map(serde_json::from_value)
             .transpose()?,
         device_pairing_request_id:
-            arkret_models_collaboration::device_pairing::DevicePairingRequestId::new(
+            arkret_models_kernel::device_pairing::DevicePairingRequestId::new(
                 row.device_pairing_request_id,
             )
             .map_err(|_| DatabaseError::invalid_operation())?,
-        pairing_code: arkret_models_collaboration::device_pairing::DevicePairingCode::new(
+        pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode::new(
             row.pairing_code,
         )
         .map_err(|_| DatabaseError::invalid_operation())?,
         new_device_public_key: serde_json::from_value(row.new_device_public_key)?,
-        client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce::new(
+        client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce::new(
             row.client_nonce,
         )
         .map_err(|_| DatabaseError::invalid_operation())?,
@@ -808,7 +808,7 @@ fn device_pairing_pending_from_row(
             .map(serde_json::from_value)
             .transpose()?,
         gate_audience_uri: row.gate_audience_uri,
-        server_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce::new(
+        server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce::new(
             row.server_nonce,
         )
         .map_err(|_| DatabaseError::invalid_operation())?,
@@ -1806,7 +1806,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn get_device_pairing_stage(
         &mut self,
-        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
     ) -> Result<Option<DevicePairingPendingRecord>, Self::Error> {
         let row = diesel::sql_query(
             "SELECT device_pairing_request_id, pairing_code, new_device_public_key, client_nonce, \
@@ -1827,7 +1827,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn get_device_pairing_by_code(
         &mut self,
-        pairing_code: &arkret_models_collaboration::device_pairing::DevicePairingCode,
+        pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
         now: DateTime<Utc>,
     ) -> Result<Option<DevicePairingPendingRecord>, Self::Error> {
         let row = diesel::sql_query(
@@ -1850,7 +1850,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn store_pairing_exchange(
         &mut self,
-        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         previous: Option<&coauth_data::account_handoff::DevicePairingExchange>,
         next: &coauth_data::account_handoff::DevicePairingExchange,
         now: DateTime<Utc>,
@@ -1872,7 +1872,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn claim_device_pairing(
         &mut self,
-        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         account: &arkret_wire::AccountId,
         device: &arkret_wire::DeviceId,
         now: DateTime<Utc>,
@@ -1893,7 +1893,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn record_device_pairing_failure(
         &mut self,
-        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         now: DateTime<Utc>,
     ) -> Result<DevicePairingFailureRecord, Self::Error> {
         let candidate = diesel::sql_query(
@@ -1945,7 +1945,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn record_device_pairing_code_failure(
         &mut self,
-        pairing_code: &arkret_models_collaboration::device_pairing::DevicePairingCode,
+        pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
         now: DateTime<Utc>,
     ) -> Result<DevicePairingFailureRecord, Self::Error> {
         let located = diesel::sql_query(
@@ -1960,7 +1960,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let Some(located) = located else {
             return Ok(DevicePairingFailureRecord::NotCounted);
         };
-        let request_id = arkret_models_collaboration::device_pairing::DevicePairingRequestId::new(
+        let request_id = arkret_models_kernel::device_pairing::DevicePairingRequestId::new(
             located.device_pairing_request_id,
         )
         .map_err(|_| DatabaseError::invalid_operation())?;
@@ -2007,7 +2007,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .ok_or_else(DatabaseError::invalid_operation);
         }
         if record.state
-            == Some(arkret_models_collaboration::device_pairing::DevicePairingState::Authorized)
+            == Some(arkret_models_kernel::device_pairing::DevicePairingState::Authorized)
             || record.admission.is_some()
         {
             return Ok(DevicePairingFinalizeCommit::NotFound);
@@ -2107,7 +2107,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             });
         }
         if existing.state
-            != Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
+            != Some(arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim)
             || existing.expires_at <= now
             || existing.pairing_code != input.pairing_code
             || existing.account_id.as_ref() != Some(&input.approving_account_id)
@@ -2174,7 +2174,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn record_device_pairing_commit(
         &mut self,
-        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         request_digest: &arkret_identifiers::Hash,
         stream_commit_bytes: &[u8],
         stream_commit_digest: &arkret_identifiers::Hash,
@@ -2218,7 +2218,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn complete_device_pairing_admission(
         &mut self,
-        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         request_digest: &arkret_identifiers::Hash,
         device_id: &arkret_identifiers::DeviceId,
         authorized_event_ref: &arkret_wire::EventId,
@@ -2291,7 +2291,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn abandon_pending_device_pairing_admission(
         &mut self,
-        request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         request_digest: &arkret_identifiers::Hash,
     ) -> Result<bool, Self::Error> {
         let updated = diesel::sql_query(
@@ -2950,7 +2950,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         grant: &AccountHandoffGrant,
         challenge_id: &str,
         request_digest: &arkret_identifiers::Hash,
-        outcome: &arkret_models_collaboration::account_operations::AccountRegisterResponseBody,
+        outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
         now: DateTime<Utc>,
     ) -> Result<PublishedDidRegisterCommit, Self::Error> {
         match self
@@ -3527,7 +3527,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         context: &IdentityCreationRegistrationContext,
         request_digest: &arkret_identifiers::Hash,
-        outcome: &arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody,
+        outcome: &arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody,
         now: DateTime<Utc>,
     ) -> Result<bool, Self::Error> {
         let Some(lease) = self
@@ -3665,7 +3665,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         context: &IdentityCreationRegistrationContext,
         request_digest: &arkret_identifiers::Hash,
-        outcome: &arkret_models_collaboration::account_operations::AccountRegisterResponseBody,
+        outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
         now: DateTime<Utc>,
     ) -> Result<IdentityCreationBindingCommit, Self::Error> {
         let Some(lease) = self

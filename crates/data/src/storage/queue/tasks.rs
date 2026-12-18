@@ -1,4 +1,4 @@
-use arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody;
+use arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody;
 use arkret_wire::Hash;
 use chrono::{DateTime, Utc};
 use coauth_data::{BrowserSession, Session, User, UserRecoverySession};

@@ -208,7 +208,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
         &self,
         request: &PrincipalAccountStatusPublicationRequest,
     ) -> Result<
-        arkret_models_collaboration::account_lifecycle::AccountStatusPublicationResponseBody,
+        arkret_models_kernel::account_lifecycle::AccountStatusPublicationResponseBody,
         anyhow::Error,
     > {
         let target = self
@@ -260,10 +260,10 @@ impl ConnectorAdmin for DbConnectorAdmin {
         &self,
         request: &PrincipalErasureReceiptRequest,
     ) -> Result<
-        Option<arkret_models_collaboration::governance::erasure::ErasureReceiptPackage>,
+        Option<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>,
         anyhow::Error,
     > {
-        use arkret_models_collaboration::governance::erasure::{
+        use arkret_models_kernel::governance::erasure::{
             ErasureStorageBoundary, ErasureSubjectKind, account_erasure_receipt_id,
         };
 

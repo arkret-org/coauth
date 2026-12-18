@@ -1,7 +1,7 @@
 //! Organization principal control + organization delegation repository.
 
 use arkret_identifiers::{Did, DidCoreId, EventId, StreamCommitId};
-use arkret_models_collaboration::{
+use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
 };
 use chrono::{DateTime, Utc};

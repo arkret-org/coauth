@@ -23,11 +23,11 @@ use crate::handlers::arkret::ArkretRouteError;
 
 /// Recovery authentication is a restricted candidate, never ordinary account access.
 pub(crate) fn recovery_candidate_status_allowed(
-    status: arkret_models_collaboration::objects::account_status::AccountStatus,
+    status: arkret_models_kernel::objects::account_status::AccountStatus,
     allow_reactivation: bool,
     allow_restricted: bool,
 ) -> bool {
-    use arkret_models_collaboration::objects::account_status::AccountStatus;
+    use arkret_models_kernel::objects::account_status::AccountStatus;
     match status {
         AccountStatus::Active => true,
         AccountStatus::ErasurePending => false,
@@ -199,7 +199,7 @@ pub(crate) async fn finalize_handoff_creation(
         .lookup_for_gate(local_account_id)
         .await?
         .ok_or_else(indeterminate_handoff_replay)?;
-    use arkret_models_collaboration::objects::account_status::AccountStatus;
+    use arkret_models_kernel::objects::account_status::AccountStatus;
     if !recovery_candidate_status_allowed(
         user.status,
         arkret_config.allow_recovery_reactivation,

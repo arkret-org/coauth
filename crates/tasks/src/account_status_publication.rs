@@ -46,7 +46,7 @@ impl RunnableJob for AccountStatusPublicationJob {
             .await
             .map_err(JobError::retry)?;
         if outcome.status
-            == arkret_models_collaboration::account_lifecycle::AccountStatusPublicationStatus::DependencyMissing
+            == arkret_models_kernel::account_lifecycle::AccountStatusPublicationStatus::DependencyMissing
         {
             let required = outcome.required_status_sequence.ok_or_else(|| {
                 JobError::fail(anyhow::anyhow!(
@@ -77,7 +77,7 @@ impl RunnableJob for AccountStatusPublicationJob {
                 )));
             }
             for predecessor in missing {
-                let body = arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody {
+                let body = arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody {
                     record: predecessor.clone(),
                 };
                 let body_digest = arkret_wire::Hash::new(
@@ -97,8 +97,8 @@ impl RunnableJob for AccountStatusPublicationJob {
                     .map_err(JobError::retry)?;
                 if !matches!(
                     recovered.status,
-                    arkret_models_collaboration::account_lifecycle::AccountStatusPublicationStatus::Accepted
-                        | arkret_models_collaboration::account_lifecycle::AccountStatusPublicationStatus::Duplicate
+                    arkret_models_kernel::account_lifecycle::AccountStatusPublicationStatus::Accepted
+                        | arkret_models_kernel::account_lifecycle::AccountStatusPublicationStatus::Duplicate
                 ) {
                     return Err(JobError::retry(anyhow::anyhow!(
                         "receiver still reports an account-status predecessor gap"
@@ -112,7 +112,7 @@ impl RunnableJob for AccountStatusPublicationJob {
 
         let record = self.body().record();
         if record.status
-            != arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending
+            != arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending
         {
             return Ok(());
         }

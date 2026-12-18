@@ -23,7 +23,7 @@ use arkret_canonical::{canonical_json_bytes, sha256_digest};
 use arkret_identifiers::{
     DidCoreId, DigestSuiteCode, EventId, RealmId, StreamCommitId, project_did_to_core_id,
 };
-use arkret_models_collaboration::{RealmOrganizationPayload, RealmOrganizationStatus};
+use arkret_models_kernel::{RealmOrganizationPayload, RealmOrganizationStatus};
 use coauth_admin_types::organization_admin::{
     BootstrapAuthorizationInput, BootstrapOrganizationRequest, IssueOrganizationStatementRequest,
     ListOrganizationDelegationsOutcome, OrganizationControlView, OrganizationDelegation,

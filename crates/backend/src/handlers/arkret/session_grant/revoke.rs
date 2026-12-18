@@ -1,5 +1,5 @@
 use arkret_identifiers::{DeviceId, SessionGrantId};
-use arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody;
+use arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody;
 use chrono::Duration;
 use coauth_data::{
     NewSessionGrantOperation, RepositoryAccess, SessionGrant, SessionGrantProofAuthorization,
@@ -160,7 +160,7 @@ fn grant_is_owned_by_current_principal(grant: &SessionGrant, principal_id: &str)
 
 use crate::handlers::arkret::canonical_response::ArkretCanonicalJson;
 
-#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = Option<crate::salvo_utils::OpenApiObject>, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::account_lifecycle::SessionRevokeResponseBody))))]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = Option<crate::salvo_utils::OpenApiObject>, responses((status_code = 200, description = "Accepted", body = arkret_models_kernel::account_lifecycle::SessionRevokeResponseBody))))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn revoke_session_grant_endpoint(
     req: &mut Request,

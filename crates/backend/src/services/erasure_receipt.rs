@@ -1,4 +1,4 @@
-use arkret_models_collaboration::governance::erasure::{
+use arkret_models_kernel::governance::erasure::{
     ErasureReceipt, ErasureReceiptPackage, ErasureReceiptProof,
 };
 use arkret_wire::DidCoreId;
@@ -133,7 +133,7 @@ pub async fn verify_erasure_receipt_package(
 #[cfg(test)]
 mod tests {
 
-    use arkret_models_collaboration::governance::erasure::ErasureReceiptProof;
+    use arkret_models_kernel::governance::erasure::ErasureReceiptProof;
     use arkret_wire::{Did, DidUrl};
 
     use super::is_issuer_proof_candidate;

@@ -1,7 +1,7 @@
 //! Internal retained authoring provenance; never a protocol or public read carrier.
 
 use arkret_identity::{AcceptedDidBinding, DidBindingPurpose};
-use arkret_models_collaboration::account_status::AccountStatusRecord;
+use arkret_models_kernel::account_status::AccountStatusRecord;
 use arkret_models_identity::AccountBindingReceipt;
 use arkret_wire::{Did, DidCoreId, DidUrl, Hash};
 use chrono::{DateTime, Utc};
@@ -536,7 +536,7 @@ mod tests {
                 authority.as_str(),
                 &user,
                 &stale_binding,
-                arkret_models_collaboration::objects::account_status::AccountStatus::Suspended,
+                arkret_models_kernel::objects::account_status::AccountStatus::Suspended,
                 None,
                 state.clock.now(),
                 &context
@@ -573,7 +573,7 @@ mod tests {
             authority.as_str(),
             &user,
             &binding,
-            arkret_models_collaboration::objects::account_status::AccountStatus::Suspended,
+            arkret_models_kernel::objects::account_status::AccountStatus::Suspended,
             None,
             state.clock.now(),
             &context,
@@ -638,7 +638,7 @@ mod tests {
         // record, however, is checked at its own original instant forever.
         state.clock.advance(chrono::Duration::days(1));
         let late = arkret_signatures::account_status::sign_account_status_record(
-            arkret_models_collaboration::account_status::UnsignedAccountStatusRecord {
+            arkret_models_kernel::account_status::UnsignedAccountStatusRecord {
                 schema: record.schema.clone(),
                 account_authority_id: record.account_authority_id.clone(),
                 account_id: record.account_id.clone(),
@@ -672,7 +672,7 @@ mod tests {
             .with_kid(coauth_keyring::ACCOUNT_AUTHORITY_KEY_ID),
         ]));
         let wrong_key_record = arkret_signatures::account_status::sign_account_status_record(
-            arkret_models_collaboration::account_status::UnsignedAccountStatusRecord {
+            arkret_models_kernel::account_status::UnsignedAccountStatusRecord {
                 schema: record.schema.clone(),
                 account_authority_id: record.account_authority_id.clone(),
                 account_id: record.account_id.clone(),

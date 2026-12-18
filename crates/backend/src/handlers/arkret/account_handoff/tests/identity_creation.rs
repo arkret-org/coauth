@@ -1,4 +1,4 @@
-use arkret_models_collaboration::account_operations::AccountRegisterRequestBody;
+use arkret_models_kernel::account_operations::AccountRegisterRequestBody;
 use arkret_models_collaboration::events_payloads::{
     DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
     FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
@@ -392,8 +392,8 @@ fn authenticated_request(
 }
 
 fn pcr_outcome(
-    request: &arkret_models_collaboration::principal_operations::PcrGenesisAdmissionInput,
-) -> arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody {
+    request: &arkret_models_kernel::principal_operations::PcrGenesisAdmissionInput,
+) -> arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody {
     use arkret_wire::{
         Base64UrlString, DetachedObjectSignature, DetachedSignatureContext, DidUrl, StreamCommit,
         StreamCommitAuthorityRef, StreamCommitId, StreamRef,
@@ -479,7 +479,7 @@ fn pcr_outcome(
     };
     authorize_commit = seal(authorize_commit);
     let outcome =
-        arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody {
+        arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody {
             principal_id: request.principal_id.clone(),
             pcr_realm_id: request.pcr_realm_id.clone(),
             accepted_device_id: descriptor.device_id,
@@ -884,7 +884,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     // Restore the standard downstream dependencies after the durable PCR fault.
     drop(unavailable_projection);
     accept_current_registration_station(&state).await;
-    let register: arkret_models_collaboration::account_operations::AccountRegisterRequestBody =
+    let register: arkret_models_kernel::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(body.clone()).unwrap();
     let authorization_event_id = register
         .identity_creation
@@ -952,7 +952,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .await;
     completed.assert_status(StatusCode::OK);
     let requests_at_completion = peer.received_requests().await.unwrap().len();
-    let outcome: arkret_models_collaboration::account_operations::AccountRegisterResponseBody =
+    let outcome: arkret_models_kernel::account_operations::AccountRegisterResponseBody =
         completed.json();
     outcome.validate_against_request(&register).unwrap();
     let mut conn = state.repository_factory.pool().get().await.unwrap();

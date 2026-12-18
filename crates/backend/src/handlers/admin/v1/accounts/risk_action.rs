@@ -125,7 +125,7 @@ impl AccountRiskActionMutation {
 
 fn lock_patch() -> AdminUserPatch {
     AdminUserPatch {
-        status: Some(arkret_models_collaboration::objects::account_status::AccountStatus::Locked),
+        status: Some(arkret_models_kernel::objects::account_status::AccountStatus::Locked),
         locked: Some(true),
         ..AdminUserPatch::default()
     }
@@ -161,7 +161,7 @@ fn account_risk_action_mutation(action: &str) -> Result<AccountRiskActionMutatio
         "disable" => Ok(AccountRiskActionMutation {
             operation: AccountRiskActionOperation::PatchUser {
                 patch: AdminUserPatch {
-                    status: Some(arkret_models_collaboration::objects::account_status::AccountStatus::Deactivated),
+                    status: Some(arkret_models_kernel::objects::account_status::AccountStatus::Deactivated),
                     deactivated: Some(true),
                     ..AdminUserPatch::default()
                 },
@@ -173,7 +173,7 @@ fn account_risk_action_mutation(action: &str) -> Result<AccountRiskActionMutatio
         "erase" => Ok(AccountRiskActionMutation {
             operation: AccountRiskActionOperation::PatchUser {
                 patch: AdminUserPatch {
-                    status: Some(arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending),
+                    status: Some(arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending),
                     deactivated: Some(true),
                     ..AdminUserPatch::default()
                 },

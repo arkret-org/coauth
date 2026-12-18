@@ -1,6 +1,6 @@
 //! Repositories to interact with entities related to user accounts
 
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use coauth_data::{Clock, User, UserPatch, UserProfilePatch};
 use rand_core::RngCore;
 use ulid::Ulid;

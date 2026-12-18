@@ -8,7 +8,7 @@
 //! then propagate changes to the downstream principal system.
 
 use anyhow::Context;
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use async_trait::async_trait;
 use coauth_data::oauth::{OAuthSessionFilter, SessionGrantFilter};
 use coauth_data::personal::PersonalSessionFilter;

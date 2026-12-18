@@ -1,5 +1,5 @@
 use arkret_identifiers::{DidCoreId, SessionGrantId, SessionGrantSecret};
-use arkret_models_collaboration::account_lifecycle::SessionRevokeResponseBody as WireSessionRevokeOutcome;
+use arkret_models_kernel::account_lifecycle::SessionRevokeResponseBody as WireSessionRevokeOutcome;
 use arkret_models_identity::{
     SessionGrantCredentialClass, SessionGrantMetadata, SessionGrantProofKind,
 };
@@ -1772,9 +1772,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         clock: &dyn Clock,
         grant: &SessionGrant,
-        operation: &arkret_models_collaboration::session_grants::SessionBudgetOperation,
-    ) -> Result<arkret_models_collaboration::session_grants::SessionBudgetCheck, Self::Error> {
-        use arkret_models_collaboration::session_grants::SessionBudgetCheck;
+        operation: &arkret_models_kernel::session_grants::SessionBudgetOperation,
+    ) -> Result<arkret_models_kernel::session_grants::SessionBudgetCheck, Self::Error> {
+        use arkret_models_kernel::session_grants::SessionBudgetCheck;
         horme::transaction(self.conn, async move |conn| {
             lock_session_grant_subject(conn, &grant.issuer_id, &grant.subject_id).await?;
             let Some(live) =

@@ -12,6 +12,7 @@ publish.workspace = true
 [features]
 default = []
 openapi = [
+    "arkret-models-kernel/openapi",
     "salvo/oapi",
     "arkret-models-collaboration/openapi",
     "arkret-models-identity/openapi",
@@ -23,6 +24,7 @@ openapi = [
 cedar = ["dep:cedar-policy"]
 
 [dependencies]
+arkret-models-kernel = { workspace = true }
 horme.workspace = true
 
 # Arkret v1 SDK: shared protocol DTOs, RFC 9421 signatures, and typed

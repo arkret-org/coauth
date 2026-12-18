@@ -128,7 +128,7 @@ pub struct PrincipalAccountStatusPublicationRequest {
     destination_name: String,
     idempotency_key: String,
     body_digest: arkret_wire::Hash,
-    body: arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody,
+    body: arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody,
 }
 
 #[derive(Debug, Clone)]
@@ -183,7 +183,7 @@ impl PrincipalAccountStatusPublicationRequest {
         destination_name: String,
         idempotency_key: String,
         body_digest: arkret_wire::Hash,
-        body: arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody,
+        body: arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody,
     ) -> Self {
         Self {
             destination_name,
@@ -211,7 +211,7 @@ impl PrincipalAccountStatusPublicationRequest {
     #[must_use]
     pub fn body(
         &self,
-    ) -> &arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody {
+    ) -> &arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody {
         &self.body
     }
 }
@@ -372,7 +372,7 @@ pub trait ConnectorAdmin: Send + Sync {
         &self,
         _request: &PrincipalAccountStatusPublicationRequest,
     ) -> Result<
-        arkret_models_collaboration::account_lifecycle::AccountStatusPublicationResponseBody,
+        arkret_models_kernel::account_lifecycle::AccountStatusPublicationResponseBody,
         anyhow::Error,
     > {
         Err(anyhow::anyhow!(
@@ -387,7 +387,7 @@ pub trait ConnectorAdmin: Send + Sync {
         &self,
         _request: &PrincipalErasureReceiptRequest,
     ) -> Result<
-        Option<arkret_models_collaboration::governance::erasure::ErasureReceiptPackage>,
+        Option<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>,
         anyhow::Error,
     > {
         Err(anyhow::anyhow!(
@@ -530,7 +530,7 @@ where
         &self,
         request: &PrincipalAccountStatusPublicationRequest,
     ) -> Result<
-        arkret_models_collaboration::account_lifecycle::AccountStatusPublicationResponseBody,
+        arkret_models_kernel::account_lifecycle::AccountStatusPublicationResponseBody,
         anyhow::Error,
     > {
         self.as_admin()
@@ -542,7 +542,7 @@ where
         &self,
         request: &PrincipalErasureReceiptRequest,
     ) -> Result<
-        Option<arkret_models_collaboration::governance::erasure::ErasureReceiptPackage>,
+        Option<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>,
         anyhow::Error,
     > {
         self.as_admin().erasure_receipt(request).await

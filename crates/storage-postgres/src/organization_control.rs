@@ -2,7 +2,7 @@
 //! organization delegation repository.
 
 use arkret_identifiers::{Did, DidCoreId};
-use arkret_models_collaboration::{
+use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
 };
 use async_trait::async_trait;

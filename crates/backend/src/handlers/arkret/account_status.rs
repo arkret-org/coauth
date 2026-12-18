@@ -1,6 +1,6 @@
 //! Service-authenticated Account Authority issuer-ledger reads.
 use arkret_identity::DidBindingPurpose;
-use arkret_models_collaboration::account_lifecycle::{
+use arkret_models_kernel::account_lifecycle::{
     AccountStatusResolveRequestBody, AccountStatusResolveResponseBody,
 };
 use arkret_signatures::http_signature::{

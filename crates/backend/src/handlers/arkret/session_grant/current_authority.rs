@@ -79,7 +79,7 @@ pub(crate) async fn acquire_current_replay_authority(
         repo.user().lookup(local_id).await?.ok_or_else(|| {
             ArkretRouteError::Unauthorized("replay account is unavailable".into())
         })?;
-    use arkret_models_collaboration::objects::account_status::AccountStatus;
+    use arkret_models_kernel::objects::account_status::AccountStatus;
     let policy = depot.arkret_config()?;
     let allowed = if grant.metadata.credential_class
         == arkret_models_identity::SessionGrantCredentialClass::RecoverySession

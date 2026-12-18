@@ -10,10 +10,10 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+arkret-models-kernel = { workspace = true }
 horme.workspace = true
 anyhow = { workspace = true }
 arkret-canonical = { workspace = true }
-arkret-models-collaboration = { workspace = true }
 arkret-retry = { workspace = true }
 arkret-wire = { workspace = true }
 async-trait = { workspace = true }

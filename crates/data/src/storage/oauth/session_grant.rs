@@ -385,8 +385,8 @@ repository_impl! {
 
         /// Read the original start bound to a live session grant.
         async fn session_budget(&mut self, clock: &dyn Clock, grant: &SessionGrant,
-            operation: &arkret_models_collaboration::session_grants::SessionBudgetOperation,
-        ) -> Result<arkret_models_collaboration::session_grants::SessionBudgetCheck, Self::Error>;
+            operation: &arkret_models_kernel::session_grants::SessionBudgetOperation,
+        ) -> Result<arkret_models_kernel::session_grants::SessionBudgetCheck, Self::Error>;
 
         /// Look up a session grant by id.
         async fn lookup(&mut self, id: Ulid) -> Result<Option<SessionGrant>, Self::Error>;

@@ -1,6 +1,6 @@
 use arkret_identifiers::DidCoreId;
-use arkret_models_collaboration::session_grant_bodies::RecoverySessionGrantRequestBody;
-use arkret_models_collaboration::session_grants::{
+use arkret_models_kernel::session_grant_bodies::RecoverySessionGrantRequestBody;
+use arkret_models_kernel::session_grants::{
     AgentSessionGrantRequestBody, HumanSessionGrantRequestBody, SessionGrantRequestBody,
     SessionGrantResponseBody,
 };
@@ -435,7 +435,7 @@ async fn validate_issue_replay_caller(
 
 fn require_recovery_candidate_policy(
     depot: &Depot,
-    status: arkret_models_collaboration::objects::account_status::AccountStatus,
+    status: arkret_models_kernel::objects::account_status::AccountStatus,
 ) -> Result<(), ArkretRouteError> {
     let policy = depot.arkret_config()?;
     if !crate::services::account_handoff::recovery_candidate_status_allowed(
@@ -443,7 +443,7 @@ fn require_recovery_candidate_policy(
         policy.allow_recovery_reactivation,
         policy.allow_restricted_recovery_candidates,
     ) {
-        return Err(ArkretRouteError::coded(StatusCode::FORBIDDEN, if status == arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending { arkret_wire::ErrorCode::ACCOUNT_ERASED } else { arkret_wire::ErrorCode::FAILED_PRECONDITION }, "current account lifecycle or local policy forbids a restricted recovery candidate"));
+        return Err(ArkretRouteError::coded(StatusCode::FORBIDDEN, if status == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending { arkret_wire::ErrorCode::ACCOUNT_ERASED } else { arkret_wire::ErrorCode::FAILED_PRECONDITION }, "current account lifecycle or local policy forbids a restricted recovery candidate"));
     }
     Ok(())
 }

@@ -25,7 +25,7 @@
 //! against the durable `organization_delegations` table, so a forged or expired
 //! delegation fails closed exactly as coland's verifier would reject it.
 
-use arkret_models_collaboration::{
+use arkret_models_kernel::{
     RealmOrganizationAuthorization, RealmOrganizationControlScope, RealmOrganizationIssuerRole,
     RealmOrganizationPayload, RealmOrganizationRelationship, RealmOrganizationStatus,
     SignatureMaterial, realm_organization_statement_signing_bytes,

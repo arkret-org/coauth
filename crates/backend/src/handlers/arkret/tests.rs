@@ -1,4 +1,4 @@
-use arkret_models_collaboration::session_grants::{
+use arkret_models_kernel::session_grants::{
     AuthenticationSessionTerminationResponseBody, SessionGrantHolderProofClaims,
     SessionGrantValidationResponseBody,
 };
@@ -810,7 +810,7 @@ fn session_grant_introspection_statuses_are_minimal_and_standardized() {
 
 #[test]
 fn recovery_candidate_introspection_uses_policy_without_activating_ordinary_grants() {
-    use arkret_models_collaboration::objects::account_status::AccountStatus;
+    use arkret_models_kernel::objects::account_status::AccountStatus;
     let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
     let mut rng = ChaChaRng::seed_from_u64(140);
     let mut user = User::samples(now, &mut rng).into_iter().next().unwrap();
@@ -1137,7 +1137,7 @@ fn session_grant_introspection_proof(
         .unwrap();
     let header = JsonWebSignatureHeader::new(JsonWebSignatureAlg::Ed25519);
     let claims = SessionGrantHolderProofClaims {
-        context: arkret_models_collaboration::session_grants::SessionGrantHolderProofContext::V1,
+        context: arkret_models_kernel::session_grants::SessionGrantHolderProofContext::V1,
         session_grant_ref: material.metadata.grant_ref(),
         session_grant_digest: arkret_wire::Hash::new(arkret_canonical::sha256_digest(
             material.session_grant.as_str().as_bytes(),
@@ -1235,7 +1235,7 @@ async fn session_grant_http_list_and_filter_work() {
 
 #[tokio::test]
 async fn session_budget_returns_original_start_only_for_live_grant() {
-    use arkret_models_collaboration::session_grants::SessionBudgetOperation;
+    use arkret_models_kernel::session_grants::SessionBudgetOperation;
     setup();
     let pool = coauth_storage_postgres::test_utils::setup_test_pool()
         .await
@@ -1266,7 +1266,7 @@ async fn session_budget_returns_original_start_only_for_live_grant() {
     assert_eq!(before["status"], "current");
     assert!(before.get("activity_at").is_none());
     {
-        use arkret_models_collaboration::session_grants::SessionBudgetCheck;
+        use arkret_models_kernel::session_grants::SessionBudgetCheck;
         let started_at: chrono::DateTime<Utc> =
             serde_json::from_value(before["started_at"].clone()).unwrap();
         let rolled_back = coauth_data::clock::MockClock::new(started_at - Duration::seconds(1));

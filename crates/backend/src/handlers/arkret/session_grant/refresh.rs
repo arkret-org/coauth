@@ -1,6 +1,6 @@
 use arkret_identifiers::DeviceId;
-use arkret_models_collaboration::session_grant_bodies::session_grant_refresh_request_digest;
-use arkret_models_collaboration::session_grants::{
+use arkret_models_kernel::session_grant_bodies::session_grant_refresh_request_digest;
+use arkret_models_kernel::session_grants::{
     HumanSessionGrantRefreshRequestBody, SessionGrantRefreshRequestBody, SessionGrantResponseBody,
 };
 use arkret_models_identity::{
@@ -774,20 +774,20 @@ pub async fn refresh_session_grant(
     // status split lives in the Spec registry, not here — this match only picks
     // which code the current account status maps to.
     let lifecycle_code = match browser_session.user.status {
-        arkret_models_collaboration::objects::account_status::AccountStatus::Locked => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
             Some(arkret_wire::ErrorCode::AccountLocked)
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::Suspended => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
             Some(arkret_wire::ErrorCode::AccountSuspended)
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::Deactivated => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
             Some(arkret_wire::ErrorCode::AccountDeactivated)
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending => {
+        arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
             Some(arkret_wire::ErrorCode::AccountErased)
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::Active => None,
-        arkret_models_collaboration::objects::account_status::AccountStatus::SoftLoggedOut => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Active => None,
+        arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::BAD_REQUEST,

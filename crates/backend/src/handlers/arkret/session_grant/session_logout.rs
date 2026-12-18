@@ -1,4 +1,4 @@
-use arkret_models_collaboration::session_grants::{
+use arkret_models_kernel::session_grants::{
     AuthenticationSessionTerminationInput, AuthenticationSessionTerminationResponseBody,
 };
 use salvo::prelude::*;

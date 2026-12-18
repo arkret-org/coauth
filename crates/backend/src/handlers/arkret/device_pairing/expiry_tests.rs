@@ -123,8 +123,8 @@ fn pending_fixture(
     ttl: Duration,
     account: &arkret_wire::AccountId,
 ) -> (NewDevicePairingPendingRecord, DevicePairingTargetProof) {
-    use arkret_models_collaboration::device_pairing::UnsignedDevicePairingTargetProof;
-    use arkret_models_collaboration::governance::agent_artifacts::PublicKey;
+    use arkret_models_kernel::device_pairing::UnsignedDevicePairingTargetProof;
+    use arkret_models_kernel::governance::agent_artifacts::PublicKey;
     use arkret_signatures::device_pairing::sign_device_pairing_target_proof;
     use arkret_wire::{Base64UrlString, DeviceId, DidKey, NonEmptyString};
 
@@ -145,7 +145,7 @@ fn pending_fixture(
     )
     .unwrap();
     let stage_outcome = DevicePairingCreateResponseBody {
-        state: arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim,
+        state: arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim,
         device_pairing_request_id: request_id.clone(),
         pairing_code: DevicePairingCode::new("AAAAAA47".into()).unwrap(),
         gate_audience_uri: "https://account.example".into(),
@@ -169,7 +169,7 @@ fn pending_fixture(
             ))
             .unwrap(),
             vec![NonEmptyString::new("Ed25519").unwrap()],
-            arkret_models_collaboration::device_pairing::PairingProofContext {
+            arkret_models_kernel::device_pairing::PairingProofContext {
                 gate_audience_uri: stage_outcome.gate_audience_uri.clone(),
                 client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
                 issued_at: now,

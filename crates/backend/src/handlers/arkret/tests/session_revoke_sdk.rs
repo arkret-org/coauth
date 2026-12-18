@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use arkret_http_client::{Auth, Client, DpopAuth, Error as ClientError};
-use arkret_models_collaboration::account_lifecycle::SessionRevokeRequestBody;
+use arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody;
 use arkret_wire::{DeviceId, SessionGrantId};
 use salvo::conn::Listener as _;
 

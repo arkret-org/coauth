@@ -1,7 +1,7 @@
 //! Account Authority-owned device-pairing atomic creation and code-claim boundary.
 
 use arkret_identity::DidBindingPurpose;
-use arkret_models_collaboration::device_pairing::{
+use arkret_models_kernel::device_pairing::{
     AccountDevicePairRequestBody, AccountDevicePairResponseBody, DevicePairingBootstrap,
     DevicePairingCode, DevicePairingCodeClaimRequestBody, DevicePairingCodeClaimResponseBody,
     DevicePairingCreateRequestBody, DevicePairingCreateResponseBody, DevicePairingNonce,
@@ -97,7 +97,7 @@ fn valid_stage_idempotency_key(value: &str) -> bool {
 }
 
 /// `ak.gate.account.device_pairing.command.create.v1`.
-#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingCreateRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::DevicePairingCreateResponseBody))))]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = DevicePairingCreateRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_kernel::device_pairing::DevicePairingCreateResponseBody))))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn create_device_pairing(
     req: &mut Request,
@@ -354,7 +354,7 @@ pub async fn private_device_pairing_status_adapter(
     Ok(ArkretCanonicalJson(bytes))
 }
 
-use arkret_models_collaboration::device_pairing::{
+use arkret_models_kernel::device_pairing::{
     DevicePairingConfirmRequestBody, DevicePairingProposeRequestBody,
 };
 use arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal;
@@ -635,7 +635,7 @@ fn internal_not_found() -> ArkretRouteError {
 }
 
 /// `ak.gate.account.device_pairing.command.approve.v1`.
-#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountDevicePairRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_collaboration::device_pairing::AccountDevicePairResponseBody))))]
+#[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = AccountDevicePairRequestBody, responses((status_code = 200, description = "Accepted", body = arkret_models_kernel::device_pairing::AccountDevicePairResponseBody))))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
 pub async fn pair_device(
     req: &mut Request,
@@ -1549,7 +1549,7 @@ async fn authenticate_current_device(
     let user = repo.user().lookup(local_account_id).await?.ok_or_else(|| {
         ArkretRouteError::Unauthorized("session account is unavailable".to_owned())
     })?;
-    if user.status != arkret_models_collaboration::objects::account_status::AccountStatus::Active {
+    if user.status != arkret_models_kernel::objects::account_status::AccountStatus::Active {
         return Err(ArkretRouteError::Unauthorized(
             "current account lifecycle forbids device pairing".into(),
         ));

@@ -1,6 +1,6 @@
 //! PostgreSQL Account Authority issuer ledger.
 
-use arkret_models_collaboration::account_status::AccountStatusRecord;
+use arkret_models_kernel::account_status::AccountStatusRecord;
 use async_trait::async_trait;
 use coauth_data::{AccountStatusAppendOutcome, AccountStatusLedgerRepository, LocalAccountId};
 use diesel::prelude::*;
@@ -292,11 +292,11 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
 #[cfg(test)]
 mod tests {
-    use arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody;
-    use arkret_models_collaboration::account_status::{
+    use arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody;
+    use arkret_models_kernel::account_status::{
         AccountStatusRecord, UnsignedAccountStatusRecord,
     };
-    use arkret_models_collaboration::objects::account_status::AccountStatus;
+    use arkret_models_kernel::objects::account_status::AccountStatus;
     use arkret_wire::{DidCoreId, DidUrl, Hash, SchemaId};
     use coauth_data::audit::{AdminOperation, AdminOperationFilter, NewAdminOperationLog};
     use coauth_data::queue::{AccountStatusPublicationJob, QueueJobRepositoryExt as _};

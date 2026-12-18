@@ -12,10 +12,10 @@ publish.workspace = true
 
 [features]
 default = []
-openapi = ["dep:salvo", "salvo/oapi", "dep:schemars"]
+openapi = ["arkret-models-kernel/openapi", "dep:salvo", "salvo/oapi", "dep:schemars"]
 
 [dependencies]
-arkret-models-collaboration = { workspace = true }
+arkret-models-kernel = { workspace = true }
 arkret-schema = { workspace = true }
 arkret-wire = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }

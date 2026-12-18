@@ -353,7 +353,7 @@ pub async fn lock_account(
         depot,
         AdminUserPatch {
             status: Some(
-                arkret_models_collaboration::objects::account_status::AccountStatus::Locked,
+                arkret_models_kernel::objects::account_status::AccountStatus::Locked,
             ),
             locked: Some(true),
             ..AdminUserPatch::default()
@@ -375,7 +375,7 @@ pub async fn disable_account(
         depot,
         AdminUserPatch {
             status: Some(
-                arkret_models_collaboration::objects::account_status::AccountStatus::Deactivated,
+                arkret_models_kernel::objects::account_status::AccountStatus::Deactivated,
             ),
             deactivated: Some(true),
             ..AdminUserPatch::default()
@@ -397,7 +397,7 @@ pub async fn erase_account(
         depot,
         AdminUserPatch {
             status: Some(
-                arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending,
+                arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending,
             ),
             deactivated: Some(true),
             ..AdminUserPatch::default()
@@ -419,7 +419,7 @@ pub async fn reset_recovery(
         depot,
         AdminUserPatch {
             status: Some(
-                arkret_models_collaboration::objects::account_status::AccountStatus::Locked,
+                arkret_models_kernel::objects::account_status::AccountStatus::Locked,
             ),
             locked: Some(true),
             ..AdminUserPatch::default()
@@ -596,25 +596,25 @@ async fn map_page_async(
 use update::map_service_error;
 
 fn admin_account_status(
-    status: arkret_models_collaboration::objects::account_status::AccountStatus,
+    status: arkret_models_kernel::objects::account_status::AccountStatus,
 ) -> AccountStatus {
     match status {
-        arkret_models_collaboration::objects::account_status::AccountStatus::Active => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Active => {
             AccountStatus::Active
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::SoftLoggedOut => {
+        arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
             AccountStatus::SoftLoggedOut
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::Locked => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
             AccountStatus::Locked
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::Suspended => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
             AccountStatus::Suspended
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::Deactivated => {
+        arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
             AccountStatus::Deactivated
         }
-        arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending => {
+        arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
             AccountStatus::ErasurePending
         }
     }
@@ -1365,7 +1365,7 @@ mod tests {
             crate::services::station_trust::owning_station_id_for(&state.arkret_config).as_str(),
             &user,
             &binding,
-            arkret_models_collaboration::objects::account_status::AccountStatus::Active,
+            arkret_models_kernel::objects::account_status::AccountStatus::Active,
             None,
             state.clock.now(),
             &state.account_status_issuer_context(),

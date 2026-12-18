@@ -928,7 +928,7 @@ impl TestState {
             crate::services::station_trust::owning_station_id_for(&self.arkret_config).as_str(),
             user,
             &binding,
-            arkret_models_collaboration::objects::account_status::AccountStatus::Active,
+            arkret_models_kernel::objects::account_status::AccountStatus::Active,
             None,
             chrono::Utc::now(),
             &self.account_status_issuer_context(),

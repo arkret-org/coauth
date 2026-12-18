@@ -1,10 +1,10 @@
 //! Canonical account-first identity creation and binding.
-use arkret_models_collaboration::account_operations::{
+use arkret_models_kernel::account_operations::{
     AccountRegisterRequestBody, AccountRegisterResponseBody,
 };
-use arkret_models_collaboration::objects::account_status::AccountStatus;
-use arkret_models_collaboration::principal_operations::PcrGenesisAdmissionInput;
-use arkret_models_collaboration::session_grants::SessionGrantResponseBody;
+use arkret_models_kernel::objects::account_status::AccountStatus;
+use arkret_models_kernel::principal_operations::PcrGenesisAdmissionInput;
+use arkret_models_kernel::session_grants::SessionGrantResponseBody;
 use arkret_models_identity::{
     AccountBindingKind, AccountBindingReceipt, AccountBindingState, AccountHandoffAllowedOperation,
     DidOperationSubmitResponseBody, DidOperationSubmitStatus, IdentityCreationLeaseState,
@@ -548,7 +548,7 @@ pub async fn account_register_endpoint(
             ));
         }
         repo.save().await?;
-        let outcome: arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody =
+        let outcome: arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody =
             channel
                 .post_private_json(
                     "private_principal_genesis_admission",

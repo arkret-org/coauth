@@ -149,13 +149,13 @@ fn pairing_fixture(
     account_id: &arkret_wire::AccountId,
 ) -> (
     NewDevicePairingPendingRecord,
-    arkret_models_collaboration::device_pairing::DevicePairingTargetProof,
+    arkret_models_kernel::device_pairing::DevicePairingTargetProof,
 ) {
-    use arkret_models_collaboration::device_pairing::{
+    use arkret_models_kernel::device_pairing::{
         DevicePairingCode, DevicePairingCreateRequestBody, DevicePairingCreateResponseBody,
         DevicePairingNonce, DevicePairingRequestId, UnsignedDevicePairingTargetProof,
     };
-    use arkret_models_collaboration::governance::agent_artifacts::PublicKey;
+    use arkret_models_kernel::governance::agent_artifacts::PublicKey;
     use arkret_signatures::device_pairing::sign_device_pairing_target_proof;
     use arkret_wire::{Base64UrlString, DeviceId, DidKey, NonEmptyString};
 
@@ -182,7 +182,7 @@ fn pairing_fixture(
     let server_nonce = DevicePairingNonce::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap();
     let expires_at = now + Duration::minutes(10);
     let stage_outcome = DevicePairingCreateResponseBody {
-        state: arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim,
+        state: arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim,
         device_pairing_request_id: request_id.clone(),
         pairing_code: pairing_code.clone(),
         gate_audience_uri: "https://account.example".to_owned(),
@@ -205,7 +205,7 @@ fn pairing_fixture(
             did_key,
             NonEmptyString::new("hpke-public-key-fixture").unwrap(),
             vec![NonEmptyString::new("Ed25519").unwrap()],
-            arkret_models_collaboration::device_pairing::PairingProofContext {
+            arkret_models_kernel::device_pairing::PairingProofContext {
                 gate_audience_uri: stage_outcome.gate_audience_uri.clone(),
                 client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
                 issued_at: now,
@@ -434,7 +434,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
     repo.cancel().await.unwrap();
     assert_eq!(
         unchanged.state,
-        Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
+        Some(arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim)
     );
     assert_eq!(
         unchanged.finalize_request_digest,
@@ -482,11 +482,11 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
     repo.cancel().await.unwrap();
     assert_eq!(
         first_after.state,
-        Some(arkret_models_collaboration::device_pairing::DevicePairingState::Expired)
+        Some(arkret_models_kernel::device_pairing::DevicePairingState::Expired)
     );
     assert_eq!(
         second_after.state,
-        Some(arkret_models_collaboration::device_pairing::DevicePairingState::ReadyForClaim)
+        Some(arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim)
     );
 
     let mut repo = factory.create().await.unwrap();
@@ -591,7 +591,7 @@ struct PairingCountRow {
 
 async fn pairing_abuse_state(
     conn: &mut AsyncPgConnection,
-    request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+    request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
 ) -> PairingAbuseStateRow {
     diesel::sql_query(
         "SELECT p.state, p.code_consumed_at, p.abuse_locked_at, l.failure_count \
@@ -632,7 +632,7 @@ async fn pairing_failure_budget_is_durable_bounded_and_transactional() {
     }
     repo.save().await.unwrap();
 
-    let unknown = arkret_models_collaboration::device_pairing::DevicePairingRequestId::new(
+    let unknown = arkret_models_kernel::device_pairing::DevicePairingRequestId::new(
         "device_pairing_request:00000000-0000-7000-8000-000000000099".to_owned(),
     )
     .unwrap();
@@ -645,7 +645,7 @@ async fn pairing_failure_budget_is_durable_bounded_and_transactional() {
         DevicePairingFailureRecord::NotCounted
     );
     let unknown_code =
-        arkret_models_collaboration::device_pairing::DevicePairingCode::new("ZZZZZZZZ".to_owned())
+        arkret_models_kernel::device_pairing::DevicePairingCode::new("ZZZZZZZZ".to_owned())
             .unwrap();
     assert!(
         repo.account_handoff()

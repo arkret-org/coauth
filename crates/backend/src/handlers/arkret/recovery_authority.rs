@@ -1,6 +1,6 @@
 //! Standard opaque issuance from one authenticated native Recovery completion.
-use arkret_models_collaboration::events_payloads::device_identity::DeviceAuthorizePayload;
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_crypto::{RecoveryTransactionCompletion, SecurityTransaction};
 use arkret_models_identity::{
     AccountHandoffAllowedOperation, IssueRecoveryCompletionGrantResponseBody,

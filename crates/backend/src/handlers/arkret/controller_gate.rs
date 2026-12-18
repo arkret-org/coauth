@@ -1,5 +1,5 @@
 //! Durable Account Authority controller-lifecycle gate issuance.
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_identity::agent_signer_evidence::{
     AgentDetachedJws, ControllerAccountEligibility, ControllerAccountGateAttestation,
     ControllerAccountGateAttestationIssueResponseBody, ControllerAccountGateBasis,
@@ -262,7 +262,7 @@ fn default_basis_for_locked_head(
     pcr: &arkret_identifiers::RealmId,
     authority: &arkret_identifiers::DidCoreId,
     user_status: AccountStatus,
-    current: Option<&arkret_models_collaboration::account_status::AccountStatusRecord>,
+    current: Option<&arkret_models_kernel::account_status::AccountStatusRecord>,
 ) -> Result<ControllerAccountGateBasis, ArkretRouteError> {
     let is_initial = current.is_none_or(|head| {
         head.status_sequence == 1
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn gate_default_requires_exact_initial_binding_and_never_masks_a_successor() {
-        use arkret_models_collaboration::account_status::{
+        use arkret_models_kernel::account_status::{
             AccountStatusRecord, UnsignedAccountStatusRecord,
         };
         let now = "2026-09-16T00:00:00.000Z".parse().unwrap();

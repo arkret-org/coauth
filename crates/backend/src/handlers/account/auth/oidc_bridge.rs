@@ -15,7 +15,7 @@
 // endpoint below returns the shared `IntegrationManifest` directly.
 use arkret_deployment_contracts::admin::AccountLocalpartAddRequestBody;
 use arkret_identifiers::{DeviceId, Did, DidCoreId};
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use coauth_admin_types::{
     IntegrationManifest, IntegrationManifestDependency, IntegrationManifestSurface,
 };
@@ -871,22 +871,22 @@ async fn exchange_oidc_code(
             arkret_config.allow_restricted_recovery_candidates,
         ) {
             let code = match user.status {
-                arkret_models_collaboration::objects::account_status::AccountStatus::Locked => {
+                arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
                     "account_locked"
                 }
-                arkret_models_collaboration::objects::account_status::AccountStatus::Suspended => {
+                arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
                     "account_suspended"
                 }
-                arkret_models_collaboration::objects::account_status::AccountStatus::Deactivated => {
+                arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
                     "account_deactivated"
                 }
-                arkret_models_collaboration::objects::account_status::AccountStatus::ErasurePending => {
+                arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
                     "account_erased"
                 }
-                arkret_models_collaboration::objects::account_status::AccountStatus::SoftLoggedOut => {
+                arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
                     "account_unavailable"
                 }
-                arkret_models_collaboration::objects::account_status::AccountStatus::Active => {
+                arkret_models_kernel::objects::account_status::AccountStatus::Active => {
                     unreachable!("active accounts are valid")
                 }
             };

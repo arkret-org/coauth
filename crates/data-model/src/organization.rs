@@ -1,4 +1,4 @@
-use arkret_models_collaboration::{
+use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
 };
 use arkret_wire::{Did, DidCoreId};

@@ -1,11 +1,11 @@
 //! Atomic Account Authority issuer-ledger and durable publication boundary.
 
 pub(crate) mod issuer_source;
-use arkret_models_collaboration::account_lifecycle::AccountStatusPublicationRequestBody;
-use arkret_models_collaboration::account_status::{
+use arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody;
+use arkret_models_kernel::account_status::{
     AccountStatusRecord, UnsignedAccountStatusRecord,
 };
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_wire::{DidCoreId, Hash, SchemaId};
 use coauth_data::queue::{AccountStatusPublicationJob, QueueJobRepositoryExt as _};
 use coauth_data::{

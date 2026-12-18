@@ -22,6 +22,7 @@ default = []
 test-support = ["dep:arkret-signatures"]
 
 [dependencies]
+arkret-models-kernel = { workspace = true }
 pq-sys.workspace = true
 horme.workspace = true
 anyhow = { workspace = true }

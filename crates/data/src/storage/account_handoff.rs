@@ -21,13 +21,13 @@ use crate::repository_impl;
 /// Internal input for one atomic repository operation.
 pub struct DevicePairingFinalizeInput<'a> {
     /// Request id.
-    pub request_id: &'a arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+    pub request_id: &'a arkret_models_kernel::device_pairing::DevicePairingRequestId,
     /// Pairing code.
-    pub pairing_code: &'a arkret_models_collaboration::device_pairing::DevicePairingCode,
+    pub pairing_code: &'a arkret_models_kernel::device_pairing::DevicePairingCode,
     /// Account id.
     pub account_id: &'a arkret_wire::AccountId,
     /// Target proof.
-    pub target_proof: &'a arkret_models_collaboration::device_pairing::DevicePairingTargetProof,
+    pub target_proof: &'a arkret_models_kernel::device_pairing::DevicePairingTargetProof,
     /// Request digest.
     pub request_digest: &'a arkret_identifiers::Hash,
     /// Canonical outcome.
@@ -124,7 +124,7 @@ repository_impl! {
         /// Read the immutable challenge material needed to verify finalize.
         async fn get_device_pairing_stage(
             &mut self,
-            request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+            request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         ) -> Result<Option<DevicePairingPendingRecord>, Self::Error>;
 
         /// Locate and lock the exact retained pending row named by a pairing
@@ -132,14 +132,14 @@ repository_impl! {
         /// located row is usable and charge its request-keyed failure budget.
         async fn get_device_pairing_by_code(
             &mut self,
-            pairing_code: &arkret_models_collaboration::device_pairing::DevicePairingCode,
+            pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
             now: DateTime<Utc>,
         ) -> Result<Option<DevicePairingPendingRecord>, Self::Error>;
 
         /// Compare the frozen proposal and save the next signed pairing state atomically.
-        async fn store_pairing_exchange(&mut self,request_id:&arkret_models_collaboration::device_pairing::DevicePairingRequestId,previous:Option<&crate::account_handoff::DevicePairingExchange>,next:&crate::account_handoff::DevicePairingExchange,now:DateTime<Utc>)->Result<bool,Self::Error>;
+        async fn store_pairing_exchange(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,previous:Option<&crate::account_handoff::DevicePairingExchange>,next:&crate::account_handoff::DevicePairingExchange,now:DateTime<Utc>)->Result<bool,Self::Error>;
         /// Freeze the first authenticated claimant under the pending row lock.
-        async fn claim_device_pairing(&mut self,request_id:&arkret_models_collaboration::device_pairing::DevicePairingRequestId,account:&arkret_wire::AccountId,device:&arkret_wire::DeviceId,now:DateTime<Utc>)->Result<bool,Self::Error>;
+        async fn claim_device_pairing(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,account:&arkret_wire::AccountId,device:&arkret_wire::DeviceId,now:DateTime<Utc>)->Result<bool,Self::Error>;
 
         /// Spend one private failure-budget unit for an exact retained request.
         /// Unknown requests and records with an accepted terminal outcome are
@@ -147,7 +147,7 @@ repository_impl! {
         /// an otherwise pending record and consumes its code.
         async fn record_device_pairing_failure(
             &mut self,
-            request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+            request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
             now: DateTime<Utc>,
         ) -> Result<DevicePairingFailureRecord, Self::Error>;
 
@@ -156,7 +156,7 @@ repository_impl! {
         /// request-keyed ledger row.
         async fn record_device_pairing_code_failure(
             &mut self,
-            pairing_code: &arkret_models_collaboration::device_pairing::DevicePairingCode,
+            pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
             now: DateTime<Utc>,
         ) -> Result<DevicePairingFailureRecord, Self::Error>;
 
@@ -181,7 +181,7 @@ repository_impl! {
         /// protocol receipt or canonical intermediate state.
         async fn record_device_pairing_commit(
             &mut self,
-            request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+            request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
             request_digest: &arkret_identifiers::Hash,
             stream_commit_bytes: &[u8],
             stream_commit_digest: &arkret_identifiers::Hash,
@@ -192,7 +192,7 @@ repository_impl! {
         /// publish authorized, and retain the byte-identical terminal result.
         async fn complete_device_pairing_admission(
             &mut self,
-            request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+            request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
             request_digest: &arkret_identifiers::Hash,
             device_id: &arkret_identifiers::DeviceId,
             authorized_event_ref: &arkret_wire::EventId,
@@ -204,7 +204,7 @@ repository_impl! {
         /// peer rejection proves the Station wrote nothing.
         async fn abandon_pending_device_pairing_admission(
             &mut self,
-            request_id: &arkret_models_collaboration::device_pairing::DevicePairingRequestId,
+            request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
             request_digest: &arkret_identifiers::Hash,
         ) -> Result<bool, Self::Error>;
 
@@ -263,7 +263,7 @@ repository_impl! {
             grant: &AccountHandoffGrant,
             challenge_id: &str,
             request_digest: &arkret_identifiers::Hash,
-            outcome: &arkret_models_collaboration::account_operations::AccountRegisterResponseBody,
+            outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
             now: DateTime<Utc>,
         ) -> Result<PublishedDidRegisterCommit, Self::Error>;
 
@@ -328,7 +328,7 @@ repository_impl! {
             &mut self,
             context: &IdentityCreationRegistrationContext,
             request_digest: &arkret_identifiers::Hash,
-            outcome: &arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody,
+            outcome: &arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody,
             now: DateTime<Utc>,
         ) -> Result<bool, Self::Error>;
 
@@ -345,7 +345,7 @@ repository_impl! {
             &mut self,
             context: &IdentityCreationRegistrationContext,
             request_digest: &arkret_identifiers::Hash,
-            outcome: &arkret_models_collaboration::account_operations::AccountRegisterResponseBody,
+            outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
             now: DateTime<Utc>,
         ) -> Result<IdentityCreationBindingCommit, Self::Error>;
 

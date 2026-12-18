@@ -37,7 +37,7 @@ fn agent_session_refresh_request_digest(
     audience: &DidCoreId,
     verification_method: &arkret_wire::DidUrl,
 ) -> Result<arkret_identifiers::Hash, AgentAuthRejection> {
-    arkret_models_collaboration::session_grant_bodies::agent_session_refresh_request_digest(
+    arkret_models_kernel::session_grant_bodies::agent_session_refresh_request_digest(
         prior_session_grant,
         principal_id,
         authorization_ref,
@@ -77,7 +77,7 @@ pub async fn fetch_agent_participation_overlay(
         arkret_wire::AccountId::new(agent.clone(), station_id.clone()),
         arkret_wire::AccountId::new(controller.clone(), station_id),
     );
-    let outcome: arkret_models_collaboration::governance::agent_participation::AgentParticipationResponseBody = channel
+    let outcome: arkret_models_kernel::governance::agent_participation::AgentParticipationResponseBody = channel
         .post_private_json("private_agent_participation_read", "/_coland/account-authority/agent-participation/read", &accounts, None)
         .await.map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
     let mut scopes = BTreeSet::new();
@@ -100,7 +100,7 @@ pub(crate) fn apply_agent_participation_overlay(
     participation: serde_json::Value,
 ) -> Result<(), AgentAuthRejection> {
     let entries: Vec<
-        arkret_models_collaboration::governance::agent_participation::AgentParticipationView,
+        arkret_models_kernel::governance::agent_participation::AgentParticipationView,
     > = serde_json::from_value(participation.clone())
         .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
     if entries.iter().any(|entry| entry.validate().is_err()) {
@@ -144,8 +144,8 @@ pub async fn validate_agent_session_refresh_proof<R>(
     arkret_config: &ArkretConfig,
     prior_claims: &arkret_models_identity::SessionGrantMetadata,
     prior_session_grant: &arkret_identifiers::SessionGrantSecret,
-    request: &arkret_models_collaboration::session_grant_bodies::AgentSessionGrantRefreshRequestBody,
-    proof: &arkret_models_collaboration::session_grant_bodies::AgentSessionRefreshProof,
+    request: &arkret_models_kernel::session_grant_bodies::AgentSessionGrantRefreshRequestBody,
+    proof: &arkret_models_kernel::session_grant_bodies::AgentSessionRefreshProof,
 ) -> Result<coauth_data::agent_key::AgentKeyAuthorization, AgentSessionProofError>
 where
     R: RepositoryAccess + ?Sized,
@@ -297,7 +297,7 @@ struct AgentScopeRequestInput {
     track_names: Vec<String>,
     #[serde(default)]
     participation:
-        Vec<arkret_models_collaboration::governance::agent_participation::AgentParticipationView>,
+        Vec<arkret_models_kernel::governance::agent_participation::AgentParticipationView>,
 }
 
 /// Validate an `agent_key_proof` session-grant request. On success returns the
@@ -314,7 +314,7 @@ pub(crate) async fn authenticate_agent_issue_proof(
     arkret_config: &ArkretConfig,
     encrypter: &coauth_keyring::Encrypter,
     authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
-    body: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
 ) -> Result<(coauth_data::agent_key::AgentKeyAuthorization, String), AgentAuthRejection> {
     let now = clock.now();
     let proof = &body.proof;
@@ -438,7 +438,7 @@ pub async fn validate_agent_session_proof(
     arkret_config: &ArkretConfig,
     encrypter: &coauth_keyring::Encrypter,
     authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
-    body: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
     reservation: &coauth_data::SessionGrantOperation,
     http_client: &reqwest::Client,
 ) -> Result<AgentSessionAuthorization, AgentSessionProofError> {
@@ -621,7 +621,7 @@ pub async fn validate_agent_session_proof(
 }
 
 fn canonical_session_grant_request_digest_without_signature(
-    body: &arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody,
+    body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
 ) -> Result<String, AgentAuthRejection> {
     body.canonical_request_digest()
         .map(|digest| digest.to_string())
@@ -1051,7 +1051,7 @@ fn materialize_agent_scope_details(
     controller_principal_id: &str,
     authorization_ref: &str,
     effective_scope: &EffectiveAgentSessionScope,
-    participations: &[arkret_models_collaboration::governance::agent_participation::AgentParticipationView],
+    participations: &[arkret_models_kernel::governance::agent_participation::AgentParticipationView],
 ) -> Result<serde_json::Map<String, Value>, AgentAuthRejection> {
     let constraints = materialize_agent_session_constraints(effective_scope)?;
 
@@ -1110,7 +1110,7 @@ async fn station_content_authority(
     config: &ArkretConfig,
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     requested_scope: &[String],
-    resource_scope: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+    resource_scope: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
     intent_digest: arkret_identifiers::Hash,
     approval_evidence_refs: &[arkret_identifiers::EventId],
     issuance_budget: Option<AgentIssuanceBudget>,
@@ -1190,7 +1190,7 @@ async fn station_content_scope(
     config: &ArkretConfig,
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     requested_scope: &[String],
-    resource_scope: arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope,
+    resource_scope: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
     intent_digest: arkret_identifiers::Hash,
     issuance_budget: Option<AgentIssuanceBudget>,
 ) -> Result<EffectiveAgentSessionScope, AgentAuthRejection> {
@@ -1267,7 +1267,7 @@ pub(crate) async fn revalidate_content_session_scope(
     intent_digest: arkret_identifiers::Hash,
     issuance_budget: Option<AgentIssuanceBudget>,
 ) -> Result<(), AgentAuthRejection> {
-    let resources:arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope=
+    let resources:arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope=
         serde_json::from_value(serde_json::json!({
             "realm_ids":details.get("realm_ids").ok_or(AgentAuthRejection::ProofInvalid)?,
             "strand_ids":details.get("strand_ids").ok_or(AgentAuthRejection::ProofInvalid)?,
@@ -2101,7 +2101,7 @@ mod tests {
 
     #[test]
     fn issued_agent_scope_details_are_consumed_without_losing_ceilings() {
-        use arkret_models_collaboration::session_grants::SessionGrantValidationMetadata;
+        use arkret_models_kernel::session_grants::SessionGrantValidationMetadata;
         let authorization_ref = "ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
         let scope = EffectiveAgentSessionScope {
             granted_scope: vec!["ak.self.committed_event.read.scan.v1".to_owned()],
@@ -3039,7 +3039,7 @@ mod tests {
 
     #[test]
     fn session_request_digest_ignores_signature_but_binds_scope() {
-        let mut body = arkret_models_collaboration::session_grants::AgentSessionGrantRequestBody {
+        let mut body = arkret_models_kernel::session_grants::AgentSessionGrantRequestBody {
             principal_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:agent.example")
                 .unwrap(),
             requested_scope: vec!["ak.message.create".to_owned()],
@@ -3049,7 +3049,7 @@ mod tests {
             )
             .unwrap(),
             agent_scope_request:
-                arkret_models_collaboration::session_grants::RequestedAgentSessionGrantScope {
+                arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
                     realm_ids: vec![
                         arkret_identifiers::RealmId::new(
                             "ak:realm:AR5_BcY29XYrMbX0Y8Qiz4KDnt-NvwrXmij2C3-4UD2c",
@@ -3059,12 +3059,12 @@ mod tests {
                     strand_ids: Vec::new(),
                     track_names: Vec::new(),
                 },
-            proof: arkret_models_collaboration::session_grants::AgentSessionGrantProof {
+            proof: arkret_models_kernel::session_grants::AgentSessionGrantProof {
               holder_jkt:arkret_canonical::base64url_encode([2u8;32]),
               issuer_id:arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
               operation_id:arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
               http_method:"POST".into(),canonical_target_uri:"https://coland.example/_arkret/gate/account/session-grants".into(),
-                proof_kind: arkret_models_collaboration::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
+                proof_kind: arkret_models_kernel::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
                 challenge: "AAECAwQFBgcICQoLDA0ODw".to_owned(),
                 request_canonical_digest: arkret_identifiers::Hash::new(format!(
                     "sha256:{}",

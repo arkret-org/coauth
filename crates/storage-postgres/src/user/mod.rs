@@ -2,7 +2,7 @@
 //! repositories
 
 use arkret_locale::UiLocale;
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use coauth_data::user::{UserFilter, UserRepository};

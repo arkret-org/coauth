@@ -104,7 +104,7 @@ pub async fn deactivate_current_account(
         service_id,
         &original_user,
         &binding,
-        arkret_models_collaboration::objects::account_status::AccountStatus::Deactivated,
+        arkret_models_kernel::objects::account_status::AccountStatus::Deactivated,
         None,
         clock.now(),
         issuer_context,

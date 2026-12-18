@@ -188,19 +188,19 @@ pub struct DevicePairingExchange {
 pub struct DevicePairingPendingRecord {
     pub exchange: Option<DevicePairingExchange>,
     pub device_pairing_request_id:
-        arkret_models_collaboration::device_pairing::DevicePairingRequestId,
-    pub pairing_code: arkret_models_collaboration::device_pairing::DevicePairingCode,
-    pub new_device_public_key: arkret_models_collaboration::governance::agent_artifacts::PublicKey,
-    pub client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce,
+        arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
+    pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
+    pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
     pub device_metadata:
-        Option<arkret_models_collaboration::governance::agent_artifacts::DeviceMetadata>,
+        Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
     pub gate_audience_uri: String,
-    pub server_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce,
+    pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     /// Only an uncommitted insert lacks a public state.
-    pub state: Option<arkret_models_collaboration::device_pairing::DevicePairingState>,
+    pub state: Option<arkret_models_kernel::device_pairing::DevicePairingState>,
     pub account_id: Option<arkret_wire::AccountId>,
-    pub target_proof: Option<arkret_models_collaboration::device_pairing::DevicePairingTargetProof>,
+    pub target_proof: Option<arkret_models_kernel::device_pairing::DevicePairingTargetProof>,
     pub finalize_request_digest: Option<arkret_identifiers::Hash>,
     pub finalize_outcome: Option<Vec<u8>>,
     pub admission: Option<DevicePairingAdmissionRecord>,
@@ -238,8 +238,8 @@ pub struct DevicePairingAdmissionRecord {
 #[derive(Clone, Debug)]
 pub struct NewDevicePairingAdmission {
     pub device_pairing_request_id:
-        arkret_models_collaboration::device_pairing::DevicePairingRequestId,
-    pub pairing_code: arkret_models_collaboration::device_pairing::DevicePairingCode,
+        arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub approving_account_id: arkret_wire::AccountId,
     pub approving_device_id: arkret_identifiers::DeviceId,
     pub canonical_request_digest: arkret_identifiers::Hash,
@@ -277,15 +277,15 @@ pub struct NewDevicePairingPendingRecord {
     pub stage_request_digest: arkret_identifiers::Hash,
     pub stage_outcome: Vec<u8>,
     pub device_pairing_request_id:
-        arkret_models_collaboration::device_pairing::DevicePairingRequestId,
-    pub pairing_code: arkret_models_collaboration::device_pairing::DevicePairingCode,
-    pub new_device_public_key: arkret_models_collaboration::governance::agent_artifacts::PublicKey,
-    pub client_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce,
+        arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
+    pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
+    pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
     pub device_metadata:
-        Option<arkret_models_collaboration::governance::agent_artifacts::DeviceMetadata>,
+        Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
     pub gate_audience_uri: String,
-    pub server_nonce: arkret_models_collaboration::device_pairing::DevicePairingNonce,
+    pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub expires_at: DateTime<Utc>,
     pub retained_until: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
@@ -389,7 +389,7 @@ pub struct IdentityCreationLeaseRecord {
     pub registration_did_evidence: Option<arkret_wire::RegistrationDidEvidence>,
     pub pcr_genesis_request_digest: Option<arkret_identifiers::Hash>,
     pub pcr_genesis_outcome:
-        Option<arkret_models_collaboration::principal_operations::PcrGenesisAdmissionResponseBody>,
+        Option<arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody>,
     pub binding_receipt: Option<arkret_models_identity::AccountBindingReceipt>,
     pub register_reservation: Option<IdentityCreationRegisterReservation>,
     pub register_ledger: Option<IdentityCreationRegisterLedger>,
@@ -421,7 +421,7 @@ pub struct IdentityCreationRegisterLedger {
     pub handoff_grant_id: Ulid,
     pub challenge_id: String,
     pub request_digest: arkret_identifiers::Hash,
-    pub outcome: arkret_models_collaboration::account_operations::AccountRegisterResponseBody,
+    pub outcome: arkret_models_kernel::account_operations::AccountRegisterResponseBody,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -437,7 +437,7 @@ pub enum IdentityCreationRegisterReplay {
     Pending,
     // Boxed: the outcome is ~1 KiB while every other variant is a unit, so an
     // inline payload would make each `Pending` cost the same as a full replay.
-    Replay(Box<arkret_models_collaboration::account_operations::AccountRegisterResponseBody>),
+    Replay(Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>),
     DuplicateConflict,
 }
 
@@ -445,7 +445,7 @@ pub enum IdentityCreationRegisterReplay {
 pub enum IdentityCreationBindingCommit {
     Committed,
     // Boxed for the same reason as `IdentityCreationRegisterReplay::Replay`.
-    Replay(Box<arkret_models_collaboration::account_operations::AccountRegisterResponseBody>),
+    Replay(Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>),
     DuplicateConflict,
     Stale,
 }
@@ -581,7 +581,7 @@ pub struct DidBindingChallengeRecord {
     pub consumed_at: Option<DateTime<Utc>>,
     pub register_request_digest: Option<arkret_identifiers::Hash>,
     pub register_outcome:
-        Option<Box<arkret_models_collaboration::account_operations::AccountRegisterResponseBody>>,
+        Option<Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>>,
 }
 
 #[derive(Clone, Debug)]
@@ -602,7 +602,7 @@ pub enum DidBindingChallengeConsume {
 #[derive(Clone, Debug)]
 pub enum PublishedDidRegisterReplay {
     Pending(Box<DidBindingChallengeRecord>),
-    Replay(Box<arkret_models_collaboration::account_operations::AccountRegisterResponseBody>),
+    Replay(Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>),
     DuplicateConflict,
     Stale,
 }
@@ -610,7 +610,7 @@ pub enum PublishedDidRegisterReplay {
 #[derive(Clone, Debug)]
 pub enum PublishedDidRegisterCommit {
     Committed,
-    Replay(Box<arkret_models_collaboration::account_operations::AccountRegisterResponseBody>),
+    Replay(Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>),
     DuplicateConflict,
     Stale,
 }

@@ -294,7 +294,7 @@ version = "0.3.0"
 dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
- "arkret-models-collaboration",
+ "arkret-models-kernel",
  "arkret-wire",
  "chrono",
  "serde",
@@ -1473,7 +1473,7 @@ name = "coauth-admin-types"
 version = "0.3.0"
 dependencies = [
  "arkret-identifiers",
- "arkret-models-collaboration",
+ "arkret-models-kernel",
  "arkret-schema",
  "chrono",
  "coauth-data-model",
@@ -1503,6 +1503,7 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-discovery",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-policy",
  "arkret-retry",
  "arkret-schema",
@@ -1661,6 +1662,7 @@ dependencies = [
  "arkret-locale",
  "arkret-models-collaboration",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-wire",
  "async-trait",
  "chrono",
@@ -1693,7 +1695,7 @@ dependencies = [
 name = "coauth-data-model"
 version = "0.3.0"
 dependencies = [
- "arkret-models-collaboration",
+ "arkret-models-kernel",
  "arkret-schema",
  "arkret-wire",
  "chrono",
@@ -1887,7 +1889,7 @@ name = "coauth-principal"
 version = "0.3.0"
 dependencies = [
  "anyhow",
- "arkret-models-collaboration",
+ "arkret-models-kernel",
  "arkret-wire",
  "async-trait",
 ]
@@ -1903,6 +1905,7 @@ dependencies = [
  "arkret-locale",
  "arkret-models-collaboration",
  "arkret-models-identity",
+ "arkret-models-kernel",
  "arkret-signatures",
  "arkret-wire",
  "async-trait",
@@ -1951,7 +1954,7 @@ version = "0.3.0"
 dependencies = [
  "anyhow",
  "arkret-canonical",
- "arkret-models-collaboration",
+ "arkret-models-kernel",
  "arkret-retry",
  "arkret-wire",
  "async-trait",

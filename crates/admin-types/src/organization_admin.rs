@@ -8,7 +8,7 @@
 //! without touching the database or parsing any product-private fields.
 
 use arkret_identifiers::{Did, DidCoreId};
-use arkret_models_collaboration::{
+use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
     RealmOrganizationStatus,
 };
@@ -254,7 +254,7 @@ pub struct RotateOrganizationControllerRequest {
 /// `POST /_coauth/admin/organizations/{organization_id}/statements`.
 ///
 /// Produces an organization-side `ak.realm.organization` statement. The signed
-/// statement is returned as the SDK [`arkret_models_collaboration::RealmOrganizationPayload`]
+/// statement is returned as the SDK [`arkret_models_kernel::RealmOrganizationPayload`]
 /// type — no admin-private wire struct.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(

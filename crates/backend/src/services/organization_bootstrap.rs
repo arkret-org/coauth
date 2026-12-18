@@ -149,7 +149,7 @@ pub fn authorize_bootstrap(
 #[cfg(test)]
 mod tests {
     use arkret_identifiers::DidCoreId;
-    use arkret_models_collaboration::{
+    use arkret_models_kernel::{
         RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
     };
     use chrono::{TimeZone, Utc};

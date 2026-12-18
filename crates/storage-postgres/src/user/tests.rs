@@ -1,4 +1,4 @@
-use arkret_models_collaboration::objects::account_status::AccountStatus;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use chrono::Duration;
 use coauth_data::audit::{HandleAuditEventType, NewHandleAuditEvent};
 use coauth_data::clock::MockClock;
