@@ -302,10 +302,10 @@ version = "0.3.0"
 dependencies = [
  "arkret-canonical",
  "arkret-identifiers",
+ "arkret-models-applet",
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
- "arkret-models-integration",
  "arkret-models-kernel",
  "arkret-wire",
  "chrono",
@@ -322,11 +322,11 @@ dependencies = [
  "arkret-egress-policy",
  "arkret-egress-reqwest",
  "arkret-identity",
+ "arkret-models-applet",
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-discovery",
  "arkret-models-identity",
- "arkret-models-integration",
  "arkret-models-kernel",
  "arkret-push",
  "arkret-retry",
@@ -377,10 +377,10 @@ dependencies = [
  "arkret-egress-policy",
  "arkret-event-draft",
  "arkret-keystore",
+ "arkret-models-applet",
  "arkret-models-collaboration",
  "arkret-models-crypto",
  "arkret-models-identity",
- "arkret-models-integration",
  "arkret-models-kernel",
  "arkret-signatures",
  "arkret-wire",
@@ -417,6 +417,22 @@ version = "0.3.0"
 dependencies = [
  "salvo-oapi",
  "serde",
+]
+
+[[package]]
+name = "arkret-models-applet"
+version = "0.3.0"
+dependencies = [
+ "arkret-canonical",
+ "arkret-models-collaboration",
+ "arkret-models-crypto",
+ "arkret-models-identity",
+ "arkret-models-kernel",
+ "arkret-wire",
+ "chrono",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -489,21 +505,6 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "url",
-]
-
-[[package]]
-name = "arkret-models-integration"
-version = "0.3.0"
-dependencies = [
- "arkret-canonical",
- "arkret-models-collaboration",
- "arkret-models-crypto",
- "arkret-models-identity",
- "arkret-models-kernel",
- "arkret-wire",
- "chrono",
- "serde",
- "serde_json",
 ]
 
 [[package]]
