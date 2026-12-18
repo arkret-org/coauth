@@ -23,7 +23,7 @@ use diesel_async::RunQueryDsl as _;
 use ed25519_dalek::Signer as _;
 use hyper::{Request, StatusCode};
 
-use crate::handlers::arkret::DidDocument;
+use crate::handlers::arkret::W3cDidDocument;
 use crate::handlers::test_utils::{RequestBuilderExt as _, ResponseExt as _, TestState, setup};
 use crate::services::did_resolver::{
     DidResolution, DidResolutionSource, DidResolveError, DidResolverService,
@@ -301,7 +301,7 @@ async fn exercise_handler(
     ));
 
     let resolution = DidResolution {
-        document: serde_json::from_value::<DidDocument>(serde_json::json!({
+        document: serde_json::from_value::<W3cDidDocument>(serde_json::json!({
             "id": did.to_string(),
             "verificationMethod": [{
                 "id": method.to_string(),

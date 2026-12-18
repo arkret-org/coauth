@@ -56,7 +56,7 @@ fn digest(byte: char) -> Hash {
     Hash::new(format!("sha256:{}", String::from(byte).repeat(64))).unwrap()
 }
 
-fn document_for(did: &str) -> DidDocument {
+fn document_for(did: &str) -> W3cDidDocument {
     serde_json::from_value(serde_json::json!({
         "id": did,
         "verificationMethod": [{
@@ -1065,7 +1065,7 @@ fn mirroring_never_upgrades_a_quarantined_acceptance() {
 fn did_document_round_trip_is_loss_free() {
     let original = document_for("did:web:alice.example");
     let serialized = serde_json::to_value(&original).expect("document serializes");
-    let restored: DidDocument =
+    let restored: W3cDidDocument =
         serde_json::from_value(serialized.clone()).expect("document deserializes");
 
     assert_eq!(
@@ -1274,7 +1274,7 @@ fn all_five_key_dimensions_project_onto_distinct_columns() {
 }
 
 /// An untouched row decodes back into the same acceptance. Round-tripping is
-/// not `==` on the document (`DidDocument` rebuilds `raw_properties`), so the
+/// not `==` on the document (`W3cDidDocument` rebuilds `raw_properties`), so the
 /// invariant asserted here is the one that matters: the canonical digest and
 /// the store key survive.
 #[test]

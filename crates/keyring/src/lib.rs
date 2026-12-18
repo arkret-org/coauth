@@ -22,7 +22,7 @@ use elliptic_curve::pkcs8::{AssociatedOid, DecodePrivateKey as _, EncodePrivateK
 use elliptic_curve::sec1::ToSec1Point;
 use pem_rfc7468::PemLabel;
 use pkcs1::EncodeRsaPrivateKey;
-use pkcs8::{DecodePrivateKey, EncodePrivateKey as _, PrivateKeyInfo};
+use pkcs8::{EncodePrivateKey as _, PrivateKeyInfo};
 use rand_core::{CryptoRng, RngCore};
 use rsa::BigUint;
 use thiserror::Error;
@@ -193,8 +193,12 @@ fn parse_pkcs8_key_info(info: PrivateKeyInfo) -> Result<PrivateKey, LoadError> {
     }
 
     if algo_oid == ED25519_ALGORITHM_OID {
-        let serialized = info.to_der()?;
-        let signing_key = ed25519_dalek::SigningKey::from_pkcs8_der(&serialized)?;
+        let serialized = Zeroizing::new(info.to_der()?);
+        let signing_key =
+            <ed25519_dalek::SigningKey as ed25519_dalek::pkcs8::DecodePrivateKey>::from_pkcs8_der(
+                &serialized,
+            )
+            .map_err(|_| pkcs8::Error::KeyMalformed)?;
         return Ok(PrivateKey::OkpEd25519(Box::new(signing_key)));
     }
 
@@ -286,7 +290,11 @@ impl PrivateKey {
             Self::EcP384(k) => Ok(ec_to_sec1_der(k)?),
             Self::EcP521(k) => Ok(ec_to_sec1_der(k)?),
             Self::EcK256(k) => Ok(ec_to_sec1_der(k)?),
-            Self::OkpEd25519(k) => Ok(k.to_pkcs8_der()?.to_bytes()),
+            Self::OkpEd25519(k) => Ok(ed25519_dalek::pkcs8::EncodePrivateKey::to_pkcs8_der(
+                k.as_ref(),
+            )
+            .map_err(|_| pkcs8::Error::KeyMalformed)?
+            .to_bytes()),
         }
     }
 
@@ -314,7 +322,11 @@ impl PrivateKey {
                 .to_pkcs8_der()
                 .map(|doc| doc.to_bytes())
                 .map_err(|_| pkcs8::Error::KeyMalformed),
-            Self::OkpEd25519(k) => Ok(k.to_pkcs8_der()?.to_bytes()),
+            Self::OkpEd25519(k) => Ok(ed25519_dalek::pkcs8::EncodePrivateKey::to_pkcs8_der(
+                k.as_ref(),
+            )
+            .map_err(|_| pkcs8::Error::KeyMalformed)?
+            .to_bytes()),
         }
     }
 
@@ -337,7 +349,12 @@ impl PrivateKey {
             Self::EcP384(k) => Ok(ec_to_sec1_pem(k, line_ending)?),
             Self::EcP521(k) => Ok(ec_to_sec1_pem(k, line_ending)?),
             Self::EcK256(k) => Ok(ec_to_sec1_pem(k, line_ending)?),
-            Self::OkpEd25519(k) => Ok(k.to_pkcs8_pem(line_ending)?),
+            Self::OkpEd25519(_) => {
+                let der = self.to_pkcs8_der()?;
+                let pem = der::SecretDocument::try_from(der.as_slice())?
+                    .to_pem("PRIVATE KEY", line_ending)?;
+                Ok(pem)
+            }
         }
     }
 
@@ -612,7 +629,9 @@ impl PrivateKey {
 
     /// Generate an Ed25519 key.
     pub fn generate_ed25519<R: RngCore + CryptoRng>(mut rng: R) -> Self {
-        Self::OkpEd25519(Box::new(ed25519_dalek::SigningKey::generate(&mut rng)))
+        let mut seed = Zeroizing::new([0u8; 32]);
+        rng.fill_bytes(seed.as_mut());
+        Self::OkpEd25519(Box::new(ed25519_dalek::SigningKey::from_bytes(&seed)))
     }
 }
 

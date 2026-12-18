@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn delayed_admission_preserves_verified_iat_boundaries_and_checked_arithmetic() {
         let issued = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let claims = VerifiedDpopClaims {
             jti: "last-admission-window".into(),
             htm: "POST".into(),
@@ -544,7 +544,7 @@ mod tests {
 
     #[tokio::test]
     async fn verifies_well_formed_proof_and_extracts_jkt() {
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = Utc::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-1".to_owned(),
@@ -572,7 +572,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_replayed_jti() {
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = Utc::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-replay".to_owned(),
@@ -610,7 +610,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_htm_mismatch() {
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = Utc::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-htm".to_owned(),
@@ -642,7 +642,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_iat_outside_skew() {
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = Utc::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-iat".to_owned(),
@@ -674,7 +674,7 @@ mod tests {
 
     #[tokio::test]
     async fn enforces_ath_when_access_token_present() {
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = Utc::now();
         let token = "some-access-token";
         let claims = VerifiedDpopClaims {
@@ -702,7 +702,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_ath_for_a_different_access_token() {
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = Utc::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-ath-mismatch".to_owned(),

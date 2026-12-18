@@ -134,7 +134,7 @@ fn parse_did_field(field: &str, value: String) -> Result<Did, ArkretRouteError> 
 }
 
 fn did_document_object(
-    document: DidDocument,
+    document: W3cDidDocument,
 ) -> Result<BTreeMap<String, serde_json::Value>, ArkretRouteError> {
     parse_did_field("did_document.id", document.id.to_string())?;
     Ok(serde_json::from_value(serde_json::to_value(document)?)?)

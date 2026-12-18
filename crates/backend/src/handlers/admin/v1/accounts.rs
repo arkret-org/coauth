@@ -1264,7 +1264,7 @@ mod tests {
             .iter()
             .map(|entry| serde_json::to_value(entry).unwrap())
             .collect();
-        let document: crate::handlers::arkret::DidDocument =
+        let document: crate::handlers::arkret::W3cDidDocument =
             serde_json::from_value(serde_json::to_value(normalized_did_document).unwrap()).unwrap();
         let did = document.id.clone();
         let verified = arkret_identity::verify_did_webvh_v1_log_and_witness_records(

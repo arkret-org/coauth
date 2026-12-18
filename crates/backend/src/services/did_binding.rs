@@ -64,7 +64,7 @@ use arkret_identity::{
     ResolverFailMode, ResolverPolicy, ResolverPolicySnapshot, VerifiedDidBinding,
     VerifiedDidBindingDocumentInput, VerifiedDidBindingKey, VerifiedDidBindingStore,
 };
-use arkret_models_identity::DidDocument;
+use arkret_models_identity::W3cDidDocument;
 use arkret_wire::DidFreshnessProfileId;
 use chrono::{DateTime, Duration, Utc};
 use coauth_config::ArkretConfig;
@@ -456,7 +456,7 @@ fn method_is_evidence_bearing(did: &str) -> bool {
 /// expressible through this API.
 fn evidence_receipt(
     resolution: &DidResolution,
-    document: &arkret_models_identity::DidDocument,
+    document: &arkret_models_identity::W3cDidDocument,
 ) -> Result<DidBindingEvidenceReceipt, DidBindingError> {
     let document_digest = arkret_identity::document_canonical_digest(document)
         .map_err(|error| DidBindingError::Digest(error.to_string()))?;
@@ -865,7 +865,7 @@ pub async fn accept_authority_resolution(
 /// The product of an authority path: the pinned document plus the acceptance it
 /// came from.
 pub struct AuthorityDocument {
-    pub document: DidDocument,
+    pub document: W3cDidDocument,
     pub history_head: Option<Hash>,
     pub accepted: AcceptedDidBinding,
 }

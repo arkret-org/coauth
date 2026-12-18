@@ -43,8 +43,8 @@ pub fn principal_registration_anchor_fixture(
             serde_json::from_value(inception.log_entry.clone()).expect("typed log entry"),
         ],
         witness_records: Vec::new(),
-        normalized_did_document: serde_json::from_value(inception.log_entry["state"].clone())
-            .expect("typed DID document"),
+        normalized_did_document: serde_json::from_value::<arkret_wire::W3cDidDocument>(inception.log_entry["state"].clone())
+            .expect("typed DID document").try_into().expect("canonical projection"),
     }
 }
 

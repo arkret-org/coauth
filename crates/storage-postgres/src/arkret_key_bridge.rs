@@ -1,26 +1,13 @@
-//! The only place this crate names the Arkret SDK's Ed25519 generation.
-//!
-//! `coauth-backend` owns the real boundary between `ed25519-dalek` 2.x
-//! (`coauth-jose` / `coauth-keyring`) and `ed25519-dalek` 3.x (the Arkret
-//! SDK) in `coauth_backend::arkret_key_bridge`. This crate sits *below* the
-//! backend in the dependency graph — the backend depends on it, not the other
-//! way round — so it cannot import that module and keeps a deliberately
-//! minimal mirror instead.
-//!
-//! The mirror is `#[cfg(test)]` because that is the whole of this crate's
-//! exposure: `ed25519-dalek-3` is a dev-dependency here, used only to sign the
-//! Account Status fixture that `account_status`'s rollback test appends. No
-//! production path in this crate touches either generation, and the guard
-//! below keeps it that way.
+//! Test-only Ed25519 helpers for signing Account Status fixture events.
+//! Production storage code does not hold signing keys.
 
 /// Ed25519 signing key in the generation the Arkret SDK signs with
 /// (`ed25519-dalek` 3.x).
-pub type SdkSigningKey = ed25519_dalek_3::SigningKey;
+pub type SdkSigningKey = ed25519_dalek::SigningKey;
 
-/// Builds an SDK-generation signing key from a raw 32-byte Ed25519 seed.
+/// Builds an SDK signing key from a raw 32-byte Ed25519 seed.
 ///
-/// An Ed25519 seed is opaque bytes in every generation, so this direction
-/// cannot fail.
+/// An Ed25519 seed is exactly 32 bytes.
 pub fn sdk_signing_key_from_seed_bytes(seed: &[u8; 32]) -> SdkSigningKey {
     SdkSigningKey::from_bytes(seed)
 }
@@ -50,7 +37,7 @@ mod tests {
     }
 
     #[test]
-    fn sdk_ed25519_generation_stays_in_this_module() {
+    fn legacy_ed25519_alias_is_absent() {
         // Assembled at runtime so this file is not itself a literal match, the
         // same self-exclusion the workspace's other source-scan guards take.
         let needle = ["ed25519_dalek", "_3"].concat();

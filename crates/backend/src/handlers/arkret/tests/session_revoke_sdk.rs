@@ -215,7 +215,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     let head =
         arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&inception.log_entry).unwrap())
             .unwrap();
-    let accepted_document: crate::handlers::arkret::DidDocument =
+    let accepted_document: crate::handlers::arkret::W3cDidDocument =
         serde_json::from_value(inception.log_entry["state"].clone()).unwrap();
 
     let mut input = coauth_storage_postgres::test_utils::verified_principal_binding_input(

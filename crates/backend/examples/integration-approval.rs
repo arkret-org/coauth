@@ -6,7 +6,7 @@ use std::io::{self, Read as _};
 
 use anyhow::{Context as _, Result, ensure};
 use arkret_identifiers::{Did, DidCoreId, project_did_to_core_id};
-use ed25519_dalek_3::{Signer as _, SigningKey};
+use ed25519_dalek::{Signer as _, SigningKey};
 use serde::Deserialize;
 use serde_json::{Value, json};
 

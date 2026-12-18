@@ -6,14 +6,14 @@
 //! Station's job (coland's embedded webvh provider); coauth artefacts are
 //! verified via introspection + OAuth JWKS instead.
 //!
-//! Uses `arkret_models_identity::DidDocument` directly as the single DID
+//! Uses `arkret_models_identity::W3cDidDocument` directly as the single DID
 //! document model, paired with read-only inspection and JOSE helpers over
 //! `raw_properties`.
 
 use arkret_identity::test_material::{
     FormalTestMaterialPolicyError, PublicKeyFingerprintInput, enforce_formal_test_material_policy,
 };
-pub use arkret_models_identity::DidDocument;
+pub use arkret_models_identity::W3cDidDocument;
 use arkret_signatures::proof::PublicKeyMaterial;
 use coauth_jose::jwk::{JsonWebKeyPublicParameters, PublicJsonWebKey};
 use ed25519_dalek::VerifyingKey;
@@ -31,7 +31,7 @@ pub enum FormalKeyAdmissionError {
 
 /// Return the raw `verificationMethod` entries preserved on `document`.
 #[must_use]
-pub fn did_document_verification_methods(document: &DidDocument) -> &[Value] {
+pub fn did_document_verification_methods(document: &W3cDidDocument) -> &[Value] {
     document
         .raw_properties
         .get("verificationMethod")
@@ -41,7 +41,7 @@ pub fn did_document_verification_methods(document: &DidDocument) -> &[Value] {
 
 /// Look up a `verificationMethod` entry by `id`.
 #[must_use]
-pub fn find_verification_method<'a>(document: &'a DidDocument, id: &str) -> Option<&'a Value> {
+pub fn find_verification_method<'a>(document: &'a W3cDidDocument, id: &str) -> Option<&'a Value> {
     did_document_verification_methods(document)
         .iter()
         .find(|method| verification_method_id(method) == Some(id))
@@ -62,14 +62,14 @@ pub fn verification_method_controller(method: &Value) -> Option<&str> {
 /// Return true when `method_id` appears in the document's `assertionMethod`
 /// relationship array (either as a DID URL string or embedded method object).
 #[must_use]
-pub fn has_assertion_method(document: &DidDocument, method_id: &str) -> bool {
+pub fn has_assertion_method(document: &W3cDidDocument, method_id: &str) -> bool {
     relationship_ids(document, "assertionMethod")
         .into_iter()
         .flatten()
         .any(|id| id == method_id)
 }
 
-fn relationship_ids<'a>(document: &'a DidDocument, relationship: &str) -> Option<Vec<&'a str>> {
+fn relationship_ids<'a>(document: &'a W3cDidDocument, relationship: &str) -> Option<Vec<&'a str>> {
     let entries = document.raw_properties.get(relationship)?.as_array()?;
     let mut ids = Vec::with_capacity(entries.len());
     for entry in entries {
@@ -237,7 +237,7 @@ pub fn enforce_formal_verification_method_admission(
 /// Reject reserved identifiers and published key material before a resolved
 /// document is converted into a cached or durable accepted binding.
 pub fn enforce_formal_document_admission(
-    document: &DidDocument,
+    document: &W3cDidDocument,
     trust_domain: &arkret_wire::TrustDomainId,
 ) -> Result<(), FormalKeyAdmissionError> {
     let did = &document.id;
@@ -321,7 +321,7 @@ mod tests {
                     .unwrap()
                     .insert("alsoKnownAs".to_owned(), aliases);
             }
-            let document: DidDocument = serde_json::from_value(original.clone()).unwrap();
+            let document: W3cDidDocument = serde_json::from_value(original.clone()).unwrap();
             assert_eq!(serde_json::to_value(document).unwrap(), original);
         }
     }
@@ -333,7 +333,7 @@ mod tests {
             .to_bytes();
         let multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public_key);
         let did = "did:webvh:ztest:local.host:webvh:alice";
-        let document: DidDocument = serde_json::from_value(json!({
+        let document: W3cDidDocument = serde_json::from_value(json!({
             "id": did,
             "verificationMethod": [{
                 "id": format!("{did}#device-1"),
@@ -404,7 +404,7 @@ mod tests {
         let multikey = |bytes: &[u8]| {
             arkret_canonical::encode_multibase_base58btc([&[0xec, 0x01][..], bytes].concat())
         };
-        let document: DidDocument = serde_json::from_value(json!({
+        let document: W3cDidDocument = serde_json::from_value(json!({
             "id": did,
             "verificationMethod": [{
                 "id": key_id, "type": "Multikey", "controller": did,
@@ -425,7 +425,7 @@ mod tests {
                 .is_err()
         );
         for invalid in [vec![0; 32], vec![1; 31], vec![1; 33]] {
-            let invalid_doc: DidDocument = serde_json::from_value(json!({
+            let invalid_doc: W3cDidDocument = serde_json::from_value(json!({
                 "id": did,
                 "verificationMethod": [{
                     "id": key_id, "type": "Multikey", "controller": did,
@@ -436,7 +436,7 @@ mod tests {
             .unwrap();
             assert!(enforce_formal_document_admission(&invalid_doc, &trust_domain).is_err());
         }
-        let reserved_doc: DidDocument = serde_json::from_value(json!({
+        let reserved_doc: W3cDidDocument = serde_json::from_value(json!({
             "id": did,
             "verificationMethod": [{
                 "id": format!("{did}#archive-fixture"),
@@ -457,7 +457,7 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../arkret")
     }
 
-    fn inventory_document(value: &str) -> DidDocument {
+    fn inventory_document(value: &str) -> W3cDidDocument {
         let (did, key_id) = value
             .split_once('#')
             .map_or((value, format!("{value}#runtime-1")), |(did, _)| {
@@ -488,7 +488,7 @@ mod tests {
     fn reserved_relationship_reference_is_denied_without_a_declared_method() {
         let did = "did:webvh:QmS1gUenXyfWpb5krKbJbiZ93L1yJ6wJFBrf8zNNste4v9:server.example";
         let reserved = format!("{did}#device-fixture");
-        let document: DidDocument = serde_json::from_value(json!({
+        let document: W3cDidDocument = serde_json::from_value(json!({
             "id": did,
             "authentication": [reserved],
         }))

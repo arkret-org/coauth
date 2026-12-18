@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use arkret_identifiers::Did;
-use arkret_models_identity::DidDocument;
+use arkret_models_identity::W3cDidDocument;
 use async_trait::async_trait;
 use coauth_config::ArkretConfig;
 use coauth_data::{BoxRepository, RepositoryAccess, UrlBuilder, User};
@@ -40,7 +40,7 @@ impl DidResolutionSource {
 
 #[derive(Clone, Debug)]
 pub struct DidResolution {
-    pub document: DidDocument,
+    pub document: W3cDidDocument,
     pub source: DidResolutionSource,
     pub verified_local_binding: bool,
     pub key_log_head: Option<arkret_identifiers::Hash>,
@@ -141,7 +141,7 @@ pub async fn resolve_verified_webvh_service_document_at(
     egress: &ResolverEgressPolicy,
     did: &arkret_identifiers::Did,
     decided_at: chrono::DateTime<chrono::Utc>,
-) -> Result<DidDocument, DidResolveError> {
+) -> Result<W3cDidDocument, DidResolveError> {
     let verified = resolve_verified_webvh_service_history(egress, did).await?;
     verified_webvh_document_at(did, &verified, decided_at)
 }
@@ -155,7 +155,7 @@ pub async fn resolve_verified_webvh_service_document_at_from_current(
     current_did: &arkret_identifiers::Did,
     original_did: &arkret_identifiers::Did,
     decided_at: chrono::DateTime<chrono::Utc>,
-) -> Result<DidDocument, DidResolveError> {
+) -> Result<W3cDidDocument, DidResolveError> {
     if arkret_wire::project_did_to_core_id(current_did)
         .map_err(|error| DidResolveError::InvalidDid(error.to_string()))?
         != arkret_wire::project_did_to_core_id(original_did)
@@ -227,7 +227,7 @@ fn verified_webvh_document_at(
     did: &arkret_identifiers::Did,
     verified: &arkret_identity::VerifiedDidWebvhLog,
     decided_at: chrono::DateTime<chrono::Utc>,
-) -> Result<DidDocument, DidResolveError> {
+) -> Result<W3cDidDocument, DidResolveError> {
     let state = verified
         .entries
         .iter()
@@ -239,7 +239,7 @@ fn verified_webvh_document_at(
                 "receipt predates the first verified did:webvh version".to_owned(),
             )
         })?;
-    let document: DidDocument = serde_json::from_value(state)?;
+    let document: W3cDidDocument = serde_json::from_value(state)?;
     if document.id.as_str() != did.as_str() {
         return Err(DidResolveError::DocumentIdMismatch {
             expected: did.to_string(),
@@ -448,7 +448,7 @@ pub fn default_did_resolver_service_with_development_mode(
 }
 
 fn local_resolution(
-    document: DidDocument,
+    document: W3cDidDocument,
     source: DidResolutionSource,
     verified_local_binding: bool,
 ) -> DidResolution {
@@ -601,7 +601,7 @@ fn parse_resolution_response(
     body: Value,
 ) -> Result<
     (
-        DidDocument,
+        W3cDidDocument,
         Value,
         Option<arkret_models_identity::IdentityMethodEvidence>,
     ),
@@ -611,7 +611,7 @@ fn parse_resolution_response(
         serde_json::from_value::<arkret_models_identity::IdentityResolveResponseBody>(body.clone())
     {
         let document =
-            serde_json::from_value::<DidDocument>(serde_json::to_value(&outcome.did_document)?)?;
+            serde_json::from_value::<W3cDidDocument>(serde_json::to_value(&outcome.did_document)?)?;
         let method_evidence = outcome
             .method_evidence
             .as_ref()
@@ -632,7 +632,7 @@ fn parse_resolution_response(
         let document_value = ref_value.get("document").cloned().ok_or_else(|| {
             DidResolveError::BadResolverResponse("did_document.document missing".to_owned())
         })?;
-        let document = serde_json::from_value::<DidDocument>(document_value)?;
+        let document = serde_json::from_value::<W3cDidDocument>(document_value)?;
         let method_evidence = body
             .get("method_evidence")
             .cloned()
@@ -644,7 +644,7 @@ fn parse_resolution_response(
         .get("didDocument")
         .cloned()
         .unwrap_or_else(|| body.clone());
-    let document = serde_json::from_value::<DidDocument>(document_value)?;
+    let document = serde_json::from_value::<W3cDidDocument>(document_value)?;
     let method_evidence = body
         .get("method_evidence")
         .cloned()

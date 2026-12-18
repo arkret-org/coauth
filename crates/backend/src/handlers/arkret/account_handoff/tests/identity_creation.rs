@@ -6,7 +6,7 @@ use arkret_models_collaboration::events_payloads::{
     device_authorize_payload_digest,
 };
 use arkret_models_identity::{
-    AccountHandoffBinding, AccountHandoffResponseBody, CanonicalSessionPublicJwk, DidDocument,
+    AccountHandoffBinding, AccountHandoffResponseBody, CanonicalSessionPublicJwk, W3cDidDocument,
     IdentityBindingPurpose, IdentityCreationControlProofKind, IdentityCreationLease,
     IdentityCreationRegistration, InitialSessionGrantIntent, PCR_GENESIS_UNIT_KINDS,
     PrincipalRegistrationAnchor, ResolutionCommitment, UnsignedIdentityCreationControlProof,
@@ -70,12 +70,12 @@ fn build_local_identity_creation_fixture(
     let station_id: arkret_wire::DidCoreId = REGISTRATION_STATION_ID.parse().unwrap();
 
     let did_document = draft.log_entry.get("state").cloned().unwrap();
-    let normalized_did_document: DidDocument = serde_json::from_value(did_document).unwrap();
+    let normalized_did_document: W3cDidDocument = serde_json::from_value(did_document).unwrap();
     let principal_registration_anchor = PrincipalRegistrationAnchor::WebvhRegistration {
         registration_did_operation: Box::new(draft.submit_body.clone()),
         log_entries: vec![serde_json::from_value(draft.log_entry.clone()).unwrap()],
         witness_records: Vec::new(),
-        normalized_did_document,
+        normalized_did_document: normalized_did_document.try_into().unwrap(),
     };
     arkret_identity::validate_principal_registration_anchor(&principal_registration_anchor)
         .unwrap();
@@ -88,7 +88,7 @@ fn build_local_identity_creation_fixture(
     ))
     .unwrap();
 
-    let device_key = SigningKey::generate(&mut OsRng);
+    let device_key = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     let device_multibase = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
         &device_key.verifying_key().to_bytes(),
     );
@@ -594,7 +594,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
             state.http_client.clone(),
         ));
     let seed = seed_local_handoff(&state, "registerhttp").await;
-    let signing = SigningKey::generate(&mut OsRng);
+    let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     let response = state
         .request(local_handoff_request(
             &state,

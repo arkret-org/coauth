@@ -32,7 +32,7 @@ use arkret_identity::{DidResolver as _, DidWebvhResolver};
 use arkret_models_discovery::ServiceDescribe;
 use arkret_models_identity::service_identity::CanonicalServiceUrl;
 use arkret_models_identity::{
-    AuthenticatedServiceResolution, DidDocument, canonical_service_resolution_path,
+    AuthenticatedServiceResolution, W3cDidDocument, canonical_service_resolution_path,
 };
 use arkret_wire::{Did, DidCoreId, Hash, ServiceKind};
 use chrono::Utc;
@@ -328,7 +328,7 @@ impl TrustVerificationError {
 pub struct VerifiedStationIdentity {
     /// The exact current method document used to verify this resolution.
     /// Reusing it avoids mixing an older service pin with a second fetch.
-    pub current_document: arkret_models_identity::DidDocument,
+    pub current_document: arkret_models_identity::W3cDidDocument,
     /// Stable service core id (the pin).
     pub service_id: DidCoreId,
     /// Service DID verified against its WebVH history.
@@ -508,7 +508,7 @@ pub async fn verify_station_identity(
             head_digest.as_str()
         )));
     }
-    let document: DidDocument = serde_json::from_value(verified_log.head_state.clone())
+    let document: W3cDidDocument = serde_json::from_value(verified_log.head_state.clone())
         .map_err(|error| TrustVerificationError::InvalidEvidence(error.to_string()))?;
     if document.id != commitment.did {
         return Err(TrustVerificationError::InvalidEvidence(format!(

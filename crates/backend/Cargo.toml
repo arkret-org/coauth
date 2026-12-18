@@ -76,7 +76,6 @@ der = { workspace = true }
 diesel = { workspace = true }
 diesel-async = { workspace = true }
 ed25519-dalek = { workspace = true }
-ed25519-dalek-3 = { workspace = true }
 elliptic-curve = { workspace = true }
 email_address = { workspace = true }
 form_urlencoded = { workspace = true }

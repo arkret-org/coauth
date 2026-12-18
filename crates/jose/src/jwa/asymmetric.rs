@@ -5,8 +5,8 @@ use digest::Digest;
 use ecdsa::signature::{RandomizedSigner as _, Verifier as _};
 use elliptic_curve::sec1::ToSec1Point;
 use sha2::{Sha256, Sha384, Sha512};
+use signature::SignatureEncoding as _;
 use signature::rand_core::CryptoRngCore;
-use signature::{SignatureEncoding as _, Signer as _};
 use thiserror::Error;
 
 use super::signature::Signature;
@@ -337,8 +337,8 @@ impl signature::RandomizedSigner<Signature> for AsymmetricSigningKey {
                 Ok(Signature::new(signature.to_bytes().to_vec()))
             }
             Self::Ed25519(key) => {
-                let signature: ed25519_dalek::Signature = key.sign(msg);
-                Ok(Signature::from_signature(&signature))
+                let signature: ed25519_dalek::Signature = ed25519_dalek::Signer::sign(key, msg);
+                Ok(Signature::new(signature.to_bytes().to_vec()))
             }
         }
     }
@@ -632,8 +632,10 @@ impl signature::Verifier<Signature> for AsymmetricVerifyingKey {
                     .map_err(|_| signature::Error::new())
             }
             Self::Ed25519(key) => {
-                let signature: ed25519_dalek::Signature = signature.to_signature()?;
-                key.verify(msg, &signature)
+                let signature = ed25519_dalek::Signature::from_slice(&signature.to_bytes())
+                    .map_err(|_| signature::Error::new())?;
+                key.verify_strict(msg, &signature)
+                    .map_err(|_| signature::Error::new())
             }
         }
     }

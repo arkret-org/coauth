@@ -1112,7 +1112,7 @@ mod tests {
             .build()
             .unwrap();
         let seed = seed_local_handoff(&state, "localok").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let request_id = test_request_id(unique_test_nonce());
 
         let response = state
@@ -1165,7 +1165,7 @@ mod tests {
             return;
         };
         let seed = seed_local_handoff(&state, "localreplay").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let request_id = test_request_id(unique_test_nonce());
         let jti = format!("local-replay-jti-{}", unique_test_nonce());
 
@@ -1220,7 +1220,7 @@ mod tests {
             return;
         };
         let seed = seed_local_handoff(&state, "localfail").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let request_id = test_request_id(unique_test_nonce());
         let jti = format!("local-fail-jti-{}", unique_test_nonce());
 
@@ -1283,7 +1283,7 @@ mod tests {
             return;
         };
         let seed = seed_local_handoff(&state, "localrace").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
 
         let first = state.request(local_handoff_request(
             &state,
@@ -1339,7 +1339,7 @@ mod tests {
             return;
         };
         let seed = seed_local_handoff(&state, "localbind").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
 
         // Unknown authorization code.
         let unknown_code_seed = LocalHandoffSeed {
@@ -1444,7 +1444,7 @@ mod tests {
             return;
         };
         let seed = seed_local_handoff(&state, "intentconflict").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let request_id = test_request_id(unique_test_nonce());
         let jti = format!("intent-conflict-{}", unique_test_nonce());
         let first = state
@@ -1504,7 +1504,7 @@ mod tests {
             .build()
             .unwrap();
         let seed = seed_local_handoff(&state, "federatedfail").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let request_id = test_request_id(unique_test_nonce());
         let jti = format!("federated-fail-{}", unique_test_nonce());
         let first = state
@@ -1561,7 +1561,7 @@ mod tests {
             .build()
             .unwrap();
         let seed = seed_local_handoff(&state, "checkpointresume").await;
-        let signing = SigningKey::generate(&mut OsRng);
+        let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let request_id = test_request_id(unique_test_nonce());
         let jti = format!("checkpoint-resume-{}", unique_test_nonce());
         let request =
