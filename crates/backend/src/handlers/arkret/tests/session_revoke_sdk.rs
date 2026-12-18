@@ -132,7 +132,7 @@ fn refusal(
     expected_code: &str,
     expected_reason: Option<&str>,
 ) {
-    let ClientError::Api { status, error } = error else {
+    let ClientError::Api { status, error, .. } = error else {
         panic!("expected structured refusal, got {error:?}")
     };
     assert_eq!(status, expected_status, "{error:?}");
