@@ -899,7 +899,7 @@ fn controller_gate_issuance_from_row(
     row: ControllerGateAttestationIssuanceRow,
 ) -> Result<ControllerGateAttestationIssuance, DatabaseError> {
     Ok(ControllerGateAttestationIssuance {
-        request_id: arkret_identifiers::RequestId::from_uuid(row.request_id),
+        request_id: arkret_identifiers::RequestId::try_from_uuid(row.request_id)?,
         canonical_intent_digest: arkret_identifiers::Hash::new(row.canonical_intent_digest)?,
         principal_id: row.principal_id,
         agent_authority_id: row.agent_authority_id,
