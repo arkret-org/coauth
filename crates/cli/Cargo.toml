@@ -25,7 +25,6 @@ cedar = ["coauth-backend/cedar"]
 arkret-canonical = { workspace = true }
 anyhow = { workspace = true }
 arkret-identifiers = { workspace = true }
-arkret-wire = { workspace = true }
 camino = { workspace = true }
 jiff = { workspace = true }
 clap = { workspace = true }

@@ -1387,7 +1387,6 @@ dependencies = [
  "anyhow",
  "arkret-canonical",
  "arkret-identifiers",
- "arkret-wire",
  "camino",
  "clap",
  "coauth-backend",
