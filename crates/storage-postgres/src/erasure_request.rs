@@ -1,8 +1,8 @@
 //! PostgreSQL implementation of the self-service erasure intent repository
 //! (`ak.gate.account.erasure_request.command.create.v1`, account-lifecycle.md §8.1).
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::erasure_request::{
     NewUserErasureRequest, UserErasureRequest, UserErasureRequestRepository,
 };
@@ -35,9 +35,9 @@ struct UserErasureRequestRow {
     user_id: uuid::Uuid,
     request_digest: String,
     canonical_outcome: Vec<u8>,
-    recorded_at: DateTime<Utc>,
-    withdrawal_window_ends_at: Option<DateTime<Utc>>,
-    record_issued_at: Option<DateTime<Utc>>,
+    recorded_at: Timestamp,
+    withdrawal_window_ends_at: Option<Timestamp>,
+    record_issued_at: Option<Timestamp>,
     account_status_record_id: Option<String>,
 }
 
@@ -63,8 +63,8 @@ struct InsertableUserErasureRequest {
     user_id: uuid::Uuid,
     request_digest: String,
     canonical_outcome: Vec<u8>,
-    recorded_at: DateTime<Utc>,
-    withdrawal_window_ends_at: Option<DateTime<Utc>>,
+    recorded_at: Timestamp,
+    withdrawal_window_ends_at: Option<Timestamp>,
 }
 
 #[async_trait]
@@ -127,7 +127,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         request_id: &str,
         account_status_record_id: &str,
-        issued_at: DateTime<Utc>,
+        issued_at: Timestamp,
     ) -> Result<bool, Self::Error> {
         let updated = diesel::update(
             user_erasure_requests::table

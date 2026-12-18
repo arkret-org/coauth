@@ -16,11 +16,11 @@
 //! rejected — closing the previous gap where a forged/garbage proof was
 //! silently accepted and only its presence logged.
 
-use arkret_canonical::canonical_json_bytes;
+use arkret_canonical::{Timestamp, canonical_json_bytes};
 use arkret_identifiers::{Did, project_did_to_core_id};
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::RepositoryAccess as _;
 use coauth_data::dpop_replay::NewDpopJtiReplay;
+use jiff::SignedDuration;
 use serde::Serialize;
 
 use crate::AppError;
@@ -57,16 +57,16 @@ struct RevocationApprovalTranscript<'a> {
     approved_by: &'a Did,
     /// Timestamp covered by the approval proof.
     #[serde(serialize_with = "arkret_canonical::serialize_canonical_timestamp")]
-    approved_at: DateTime<Utc>,
+    approved_at: Timestamp,
     /// Single-use nonce bound into the signed transcript.
     nonce: &'a str,
 }
 
 fn validate_approval_timestamp_and_nonce<'a>(
-    now: DateTime<Utc>,
-    approval_approved_at: Option<DateTime<Utc>>,
+    now: Timestamp,
+    approval_approved_at: Option<Timestamp>,
     approval_nonce: Option<&'a str>,
-) -> Result<(DateTime<Utc>, &'a str), AppError> {
+) -> Result<(Timestamp, &'a str), AppError> {
     let approved_at = approval_approved_at.ok_or_else(|| {
         AppError::bad_request(
             "approval_approved_at_required: approval_proof requires approval_approved_at",
@@ -80,8 +80,8 @@ fn validate_approval_timestamp_and_nonce<'a>(
                 "approval_nonce_required: approval_proof requires non-empty approval_nonce",
             )
         })?;
-    if approved_at > now + Duration::seconds(MAX_APPROVAL_FUTURE_SKEW_SECONDS)
-        || now - approved_at > Duration::seconds(MAX_APPROVAL_AGE_SECONDS)
+    if approved_at > now + SignedDuration::from_secs(MAX_APPROVAL_FUTURE_SKEW_SECONDS)
+        || now - approved_at > SignedDuration::from_secs(MAX_APPROVAL_AGE_SECONDS)
     {
         return Err(AppError::bad_request(
             "approval_proof_expired: approval_approved_at is outside the permitted freshness window",
@@ -135,7 +135,7 @@ pub(super) async fn verify_revocation_approval_proof(
     account_id: Option<&str>,
     reason: &str,
     approval_proof: Option<&str>,
-    approval_approved_at: Option<DateTime<Utc>>,
+    approval_approved_at: Option<Timestamp>,
     approval_nonce: Option<&str>,
 ) -> Result<Option<String>, AppError> {
     let proof = match approval_proof
@@ -218,7 +218,7 @@ pub(super) async fn verify_revocation_approval_proof(
         .consume_jti(NewDpopJtiReplay {
             jti_digest,
             seen_at: now,
-            expires_at: approved_at + Duration::seconds(APPROVAL_REPLAY_RETENTION_SECONDS),
+            expires_at: approved_at + SignedDuration::from_secs(APPROVAL_REPLAY_RETENTION_SECONDS),
         })
         .await?;
     if !fresh_nonce {
@@ -237,7 +237,7 @@ mod tests {
     #[test]
     fn revocation_transcript_includes_approved_at_and_nonce() {
         let did = Did::new("did:webvh:ztest:auth.example:users:admin").unwrap();
-        let approved_at = DateTime::from_timestamp(1_760_000_000, 0).unwrap();
+        let approved_at = arkret_canonical::Timestamp::from_parts(1_760_000_000, 0).unwrap();
         let transcript = RevocationApprovalTranscript {
             kind: "org.arkret.coauth.admin_revocation.approval.v1",
             operation: "device.revoke",
@@ -263,14 +263,14 @@ mod tests {
 
     #[test]
     fn approval_timestamp_and_nonce_enforce_presence_and_freshness() {
-        let now = DateTime::from_timestamp(1_760_000_500, 0).unwrap();
+        let now = arkret_canonical::Timestamp::from_parts(1_760_000_500, 0).unwrap();
         assert!(validate_approval_timestamp_and_nonce(now, None, Some("n")).is_err());
         assert!(validate_approval_timestamp_and_nonce(now, Some(now), None).is_err());
         assert!(validate_approval_timestamp_and_nonce(now, Some(now), Some("  ")).is_err());
         assert!(
             validate_approval_timestamp_and_nonce(
                 now,
-                Some(now - Duration::seconds(MAX_APPROVAL_AGE_SECONDS + 1)),
+                Some(now - SignedDuration::from_secs(MAX_APPROVAL_AGE_SECONDS + 1)),
                 Some("n"),
             )
             .is_err()
@@ -278,18 +278,21 @@ mod tests {
         assert!(
             validate_approval_timestamp_and_nonce(
                 now,
-                Some(now + Duration::seconds(MAX_APPROVAL_FUTURE_SKEW_SECONDS + 1)),
+                Some(now + SignedDuration::from_secs(MAX_APPROVAL_FUTURE_SKEW_SECONDS + 1)),
                 Some("n"),
             )
             .is_err()
         );
         let (ts, nonce) = validate_approval_timestamp_and_nonce(
             now,
-            Some(now - Duration::seconds(MAX_APPROVAL_AGE_SECONDS)),
+            Some(now - SignedDuration::from_secs(MAX_APPROVAL_AGE_SECONDS)),
             Some(" once "),
         )
         .unwrap();
-        assert_eq!(ts, now - Duration::seconds(MAX_APPROVAL_AGE_SECONDS));
+        assert_eq!(
+            ts,
+            now - SignedDuration::from_secs(MAX_APPROVAL_AGE_SECONDS)
+        );
         assert_eq!(nonce, "once");
     }
 }

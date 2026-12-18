@@ -1,8 +1,8 @@
 //! PostgreSQL implementation of the Station trust enrollment
 //! storage.
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::storage::station_trust::{
     NewStationTrustAudit, NewStationTrustEnrollment, StationTrustAudit, StationTrustAuditAction,
     StationTrustEnrollment, StationTrustRepository, StationTrustSource,
@@ -43,8 +43,8 @@ struct EnrollmentRow {
     method_history_head: String,
     version_id: String,
     source: String,
-    enrolled_at: DateTime<Utc>,
-    last_verified_at: DateTime<Utc>,
+    enrolled_at: Timestamp,
+    last_verified_at: Timestamp,
 }
 
 impl TryFrom<EnrollmentRow> for StationTrustEnrollment {
@@ -91,8 +91,8 @@ struct NewEnrollmentRow {
     method_history_head: String,
     version_id: String,
     source: String,
-    enrolled_at: DateTime<Utc>,
-    last_verified_at: DateTime<Utc>,
+    enrolled_at: Timestamp,
+    last_verified_at: Timestamp,
 }
 
 #[derive(AsChangeset)]
@@ -104,11 +104,11 @@ struct EnrollmentReplacement {
     method_history_head: String,
     version_id: String,
     source: String,
-    last_verified_at: DateTime<Utc>,
+    last_verified_at: Timestamp,
 }
 
 impl NewEnrollmentRow {
-    fn from_params(parameters: &NewStationTrustEnrollment, now: DateTime<Utc>) -> Self {
+    fn from_params(parameters: &NewStationTrustEnrollment, now: Timestamp) -> Self {
         Self {
             name: parameters.name.clone(),
             canonical_endpoint: parameters.canonical_endpoint.clone(),
@@ -133,7 +133,7 @@ struct AuditRow {
     service_id: Option<arkret_identifiers::DidCoreId>,
     previous_service_id: Option<arkret_identifiers::DidCoreId>,
     detail: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<AuditRow> for StationTrustAudit {
@@ -166,7 +166,7 @@ struct NewAuditRow {
     service_id: Option<arkret_identifiers::DidCoreId>,
     previous_service_id: Option<arkret_identifiers::DidCoreId>,
     detail: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]

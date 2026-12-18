@@ -1,10 +1,10 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, SessionGrantId, SessionGrantSecret};
-use arkret_models_kernel::account_lifecycle::SessionRevokeResponseBody as WireSessionRevokeOutcome;
 use arkret_models_identity::{
     SessionGrantCredentialClass, SessionGrantMetadata, SessionGrantProofKind,
 };
+use arkret_models_kernel::account_lifecycle::SessionRevokeResponseBody as WireSessionRevokeOutcome;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::oauth::{
     MIN_SESSION_GRANT_OPERATION_RETENTION_SECONDS, NewSessionGrant, NewSessionGrantOperation,
     SessionGrantCommitOutcome, SessionGrantExactOutcome, SessionGrantFilter,
@@ -96,20 +96,20 @@ struct SessionGrantOperationRow {
     reserved_credential_digest: Option<Vec<u8>>,
     reserved_session_grant: Option<String>,
     session_id: Option<String>,
-    grant_not_before: Option<DateTime<Utc>>,
-    grant_expires_at: Option<DateTime<Utc>>,
+    grant_not_before: Option<Timestamp>,
+    grant_expires_at: Option<Timestamp>,
     state: String,
     proof_authorization_ref: Option<String>,
     proof_authorization_checkpoint: Option<Value>,
-    proof_expires_at: Option<DateTime<Utc>>,
+    proof_expires_at: Option<Timestamp>,
     outcome_digest: Option<Vec<u8>>,
     canonical_outcome: Option<Vec<u8>>,
     target_session_grant_id: Option<Uuid>,
     result_grant_id: Option<Uuid>,
     affected_grant_ids: Vec<Option<Uuid>>,
-    retained_until: DateTime<Utc>,
-    committed_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    retained_until: Timestamp,
+    committed_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<SessionGrantOperationRow> for SessionGrantOperation {
@@ -293,12 +293,12 @@ struct NewSessionGrantOperationRow<'a> {
     reserved_credential_digest: Option<Vec<u8>>,
     reserved_session_grant: Option<String>,
     session_id: Option<String>,
-    grant_not_before: Option<DateTime<Utc>>,
-    grant_expires_at: Option<DateTime<Utc>>,
+    grant_not_before: Option<Timestamp>,
+    grant_expires_at: Option<Timestamp>,
     state: &'static str,
     target_session_grant_id: Option<Uuid>,
-    retained_until: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    retained_until: Timestamp,
+    created_at: Timestamp,
 }
 
 #[derive(Clone, Queryable, Selectable)]
@@ -320,12 +320,12 @@ struct SessionGrantLookup {
     session_id: String,
     session_public_key: String,
     credential_class: String,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     lifecycle_state: String,
-    revoked_at: Option<DateTime<Utc>>,
-    superseded_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
+    superseded_at: Option<Timestamp>,
     successor_grant_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl Node<Ulid> for SessionGrantLookup {
@@ -481,9 +481,9 @@ struct NewSessionGrantRow<'a> {
     session_id: &'a str,
     session_public_key: &'a str,
     credential_class: &'a str,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     lifecycle_state: &'static str,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 fn validate_grant_projection(grant: &NewSessionGrant<'_>) -> Result<(), DatabaseError> {
@@ -613,7 +613,7 @@ fn validate_refresh_chain(
 fn new_grant_row<'a>(
     id: Ulid,
     operation_id: Ulid,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     grant: &'a NewSessionGrant<'a>,
 ) -> Result<NewSessionGrantRow<'a>, DatabaseError> {
     Ok(NewSessionGrantRow {
@@ -647,7 +647,7 @@ fn new_grant_row<'a>(
 fn owned_grant(
     id: Ulid,
     operation_id: Ulid,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     grant: NewSessionGrant<'_>,
 ) -> SessionGrant {
     SessionGrant {
@@ -747,7 +747,7 @@ fn authorization_matches(
 fn validate_authorization(
     operation: &SessionGrantOperation,
     authorization: SessionGrantProofAuthorization<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), DatabaseError> {
     if authorization.authorization_ref.trim().is_empty()
         || operation.state == SessionGrantOperationState::Reserved
@@ -769,7 +769,7 @@ mod authorization_checkpoint_tests {
     fn operation(
         state: SessionGrantOperationState,
         authorization: SessionGrantProofAuthorization<'_>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> SessionGrantOperation {
         SessionGrantOperation {
             id: Ulid::from(1_u128),
@@ -785,8 +785,12 @@ mod authorization_checkpoint_tests {
             )),
             reserved_session_grant: Some(SessionGrantSecret::from_bytes([42; 32])),
             session_id: Some("session-1".to_owned()),
-            grant_not_before: Some(now - chrono::Duration::try_minutes(10).unwrap()),
-            grant_expires_at: Some(now + chrono::Duration::try_minutes(50).unwrap()),
+            grant_not_before: Some(
+                now - jiff::SignedDuration::from_secs(10).checked_mul(60).unwrap(),
+            ),
+            grant_expires_at: Some(
+                now + jiff::SignedDuration::from_secs(50).checked_mul(60).unwrap(),
+            ),
             proof_authorization_ref: Some(authorization.authorization_ref.to_owned()),
             proof_authorization_checkpoint: Some(authorization.checkpoint.clone()),
             proof_expires_at: Some(authorization.proof_expires_at),
@@ -796,22 +800,25 @@ mod authorization_checkpoint_tests {
             target_session_grant_id: None,
             result_grant_id: None,
             affected_grant_ids: Vec::new(),
-            retained_until: now + chrono::Duration::try_days(7).unwrap(),
-            created_at: now - chrono::Duration::try_minutes(10).unwrap(),
+            retained_until: now
+                + jiff::SignedDuration::from_secs(7)
+                    .checked_mul(86400)
+                    .unwrap(),
+            created_at: now - jiff::SignedDuration::from_secs(10).checked_mul(60).unwrap(),
             committed_at: None,
         }
     }
 
     #[test]
     fn authorized_exact_checkpoint_can_finish_after_proof_expiry() {
-        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .expect("fixture timestamp")
-            .with_timezone(&Utc);
+        let now = "2026-01-01T00:00:00Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .expect("fixture timestamp");
         let checkpoint = serde_json::json!({"kind":"oidc","subject_id":"did:web:alice.example"});
         let authorization = SessionGrantProofAuthorization {
             authorization_ref: "oidc:code-hash",
             checkpoint: &checkpoint,
-            proof_expires_at: now - chrono::Duration::try_minutes(1).unwrap(),
+            proof_expires_at: now - jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap(),
         };
         let operation = operation(SessionGrantOperationState::Authorized, authorization, now);
 
@@ -821,14 +828,14 @@ mod authorization_checkpoint_tests {
 
     #[test]
     fn reserved_operation_cannot_first_consume_expired_proof() {
-        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .expect("fixture timestamp")
-            .with_timezone(&Utc);
+        let now = "2026-01-01T00:00:00Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .expect("fixture timestamp");
         let checkpoint = serde_json::json!({"kind":"oidc"});
         let authorization = SessionGrantProofAuthorization {
             authorization_ref: "oidc:code-hash",
             checkpoint: &checkpoint,
-            proof_expires_at: now - chrono::Duration::try_seconds(1).unwrap(),
+            proof_expires_at: now - Some(jiff::SignedDuration::from_secs(1)).unwrap(),
         };
         let operation = operation(SessionGrantOperationState::Reserved, authorization, now);
 
@@ -837,15 +844,15 @@ mod authorization_checkpoint_tests {
 
     #[test]
     fn authorized_resume_rejects_changed_checkpoint_after_expiry() {
-        let now = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .expect("fixture timestamp")
-            .with_timezone(&Utc);
+        let now = "2026-01-01T00:00:00Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .expect("fixture timestamp");
         let stored = serde_json::json!({"kind":"oidc","subject_id":"did:web:alice.example"});
         let changed = serde_json::json!({"kind":"oidc","subject_id":"did:web:bob.example"});
         let stored_authorization = SessionGrantProofAuthorization {
             authorization_ref: "oidc:code-hash",
             checkpoint: &stored,
-            proof_expires_at: now - chrono::Duration::try_minutes(1).unwrap(),
+            proof_expires_at: now - jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap(),
         };
         let operation = operation(
             SessionGrantOperationState::Authorized,
@@ -871,11 +878,11 @@ async fn evict_operation(
             oauth_session_grant_operations::canonical_intent.eq(None::<Vec<u8>>),
             oauth_session_grant_operations::reserved_session_grant.eq(None::<String>),
             oauth_session_grant_operations::session_id.eq(None::<String>),
-            oauth_session_grant_operations::grant_not_before.eq(None::<DateTime<Utc>>),
-            oauth_session_grant_operations::grant_expires_at.eq(None::<DateTime<Utc>>),
+            oauth_session_grant_operations::grant_not_before.eq(None::<Timestamp>),
+            oauth_session_grant_operations::grant_expires_at.eq(None::<Timestamp>),
             oauth_session_grant_operations::proof_authorization_ref.eq(None::<String>),
             oauth_session_grant_operations::proof_authorization_checkpoint.eq(None::<Value>),
-            oauth_session_grant_operations::proof_expires_at.eq(None::<DateTime<Utc>>),
+            oauth_session_grant_operations::proof_expires_at.eq(None::<Timestamp>),
             oauth_session_grant_operations::outcome_digest.eq(None::<Vec<u8>>),
             oauth_session_grant_operations::canonical_outcome.eq(None::<Vec<u8>>),
         ))
@@ -906,8 +913,8 @@ struct CommitOperationOutcome<'a> {
     target_session_grant_id: Option<&'a SessionGrantId>,
     result_grant_id: Option<&'a SessionGrantId>,
     affected_grant_ids: &'a [SessionGrantId],
-    retained_until: DateTime<Utc>,
-    committed_at: DateTime<Utc>,
+    retained_until: Timestamp,
+    committed_at: Timestamp,
 }
 
 async fn commit_operation_outcome(
@@ -1005,7 +1012,7 @@ const MAX_SESSION_GRANT_ALLOCATION_ATTEMPTS: usize = 32;
 async fn existing_reservation_outcome(
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     requested: &NewSessionGrantOperation<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     stored: SessionGrantOperation,
 ) -> Result<SessionGrantReserveOutcome, DatabaseError> {
     if stored.canonical_intent_digest != requested.canonical_intent_digest
@@ -1173,14 +1180,14 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 (Some(serde_json::to_value(selector)?), None)
             }
         };
-        let unix_ms = u64::try_from(now.timestamp_millis())
-            .map_err(|_| DatabaseError::invalid_operation())?;
+        let unix_ms =
+            u64::try_from(now.as_millisecond()).map_err(|_| DatabaseError::invalid_operation())?;
         if unix_ms >= 1_u64 << 48 {
             return Err(DatabaseError::invalid_operation());
         }
-        let retained_until = operation
-            .retained_until
-            .max(now + chrono::Duration::seconds(MIN_SESSION_GRANT_OPERATION_RETENTION_SECONDS));
+        let retained_until = operation.retained_until.max(
+            now + jiff::SignedDuration::from_secs(MIN_SESSION_GRANT_OPERATION_RETENTION_SECONDS),
+        );
         for _ in 0..MAX_SESSION_GRANT_ALLOCATION_ATTEMPTS {
             let (reserved_grant_id, reserved_credential_digest, reserved_session_grant, session_id) =
                 if grant_producing {
@@ -1755,11 +1762,11 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn original_session_start(
         &mut self,
         grant_row: Ulid,
-    ) -> Result<Option<DateTime<Utc>>, Self::Error> {
+    ) -> Result<Option<Timestamp>, Self::Error> {
         #[derive(diesel::QueryableByName)]
         struct Anchors {
             #[diesel(sql_type = diesel::sql_types::Timestamptz)]
-            started_at: DateTime<Utc>,
+            started_at: Timestamp,
         }
         let row = diesel::sql_query("SELECT l.started_at
             FROM oauth_session_budget_members m JOIN oauth_session_budget_lineages l ON l.root_row=m.root_row
@@ -1783,7 +1790,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             else {
                 return Ok(SessionBudgetCheck::Inactive);
             };
-            let now = DateTime::from_timestamp_micros(clock.now().timestamp_micros())
+            let now = arkret_canonical::Timestamp::from_microsecond(clock.now().as_microsecond())
+                .ok()
                 .ok_or_else(DatabaseError::invalid_operation)?;
             if live.lifecycle_state == SessionGrantLifecycleState::Active
                 && live.revoked_at.is_none()
@@ -1944,10 +1952,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     )]
     async fn cleanup_expired(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        until: DateTime<Utc>,
+        since: Option<Timestamp>,
+        until: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let res: SessionGrantCleanupResult = diesel::sql_query(
             r"
                 WITH to_delete AS (
@@ -1999,7 +2007,7 @@ struct SessionGrantCleanupResult {
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     count: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>)]
-    last_ts: Option<DateTime<Utc>>,
+    last_ts: Option<Timestamp>,
 }
 
 #[cfg(test)]
@@ -2110,7 +2118,7 @@ mod opaque_record_tests {
             target_session_grant_id: None,
             result_grant_id: None,
             affected_grant_ids: vec![],
-            retained_until: metadata.expires_at + chrono::Duration::days(7),
+            retained_until: metadata.expires_at + jiff::SignedDuration::from_hours((7) * 24),
             created_at: metadata.not_before,
             committed_at: None,
         }
@@ -2134,7 +2142,7 @@ mod opaque_record_tests {
         changed.reserved_session_grant = None;
         assert!(validate_grant_material(&changed, &grant(&metadata, &secret, &local)).is_err());
         let mut changed = operation;
-        changed.grant_expires_at = Some(metadata.expires_at + chrono::Duration::milliseconds(1));
+        changed.grant_expires_at = Some(metadata.expires_at + jiff::SignedDuration::from_millis(1));
         assert!(validate_grant_material(&changed, &grant(&metadata, &secret, &local)).is_err());
     }
     #[test]

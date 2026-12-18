@@ -19,7 +19,7 @@
 //! chrono-typed timestamps so a malformed or missing datetime fails to
 //! decode rather than silently rendering as an empty cell.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// One row in the per-account claim inventory.
@@ -88,15 +88,15 @@ pub struct AdminAccountClaimRecord {
 
     /// When the claim was issued.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub issued_at: Option<DateTime<Utc>>,
+    pub issued_at: Option<Timestamp>,
 
     /// When the claim expires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
 
     /// When the claim was revoked, if applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
 
     /// Operator-supplied revocation reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -206,7 +206,7 @@ mod tests {
         assert!(r.is_revoked());
 
         r.state = "active".into();
-        r.revoked_at = Some(Utc::now());
+        r.revoked_at = Some(arkret_canonical::Timestamp::now());
         assert!(r.is_revoked());
 
         r.revoked_at = None;

@@ -384,7 +384,10 @@ async fn handle_post(
         client_id: client.client_id.clone(),
         client_secret,
         // TODO: we should have a `created_at` field on the clients
-        client_id_issued_at: Some(client.id.datetime().into()),
+        client_id_issued_at: Some(arkret_canonical::Timestamp::from_jiff(
+            jiff::Timestamp::try_from(client.id.datetime())
+                .expect("generated client identifier time is valid"),
+        )),
         client_secret_expires_at: None,
     };
 

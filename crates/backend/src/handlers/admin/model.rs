@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 pub use coauth_admin_types::{
     OAuthSession, PersonalSession, Resource, UpstreamOAuthLink, UpstreamOAuthProvider, UserEmail,
     UserRegistrationToken, UserSession,
@@ -77,7 +77,7 @@ pub fn to_upstream_oauth_link(value: coauth_data::UpstreamOAuthLink) -> Upstream
 pub struct PolicyData {
     #[serde(skip)]
     id: Ulid,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[cfg_attr(feature = "openapi", schemars(with = "serde_json::Value"))]
     #[cfg_attr(feature = "openapi", salvo(schema(value_type = Object)))]
     data: PolicyDataDocument,
@@ -104,7 +104,7 @@ impl Resource for PolicyData {
 
 pub fn to_user_registration_token(
     token: coauth_data::UserRegistrationToken,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> UserRegistrationToken {
     UserRegistrationToken {
         id: token.id.to_string(),

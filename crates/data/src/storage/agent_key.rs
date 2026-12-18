@@ -1,6 +1,6 @@
 //! Agent key authorization + agent-key-proof replay repository (AKP-0008).
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::Clock;
 use rand_core::RngCore;
 
@@ -28,10 +28,10 @@ pub struct NewAgentKeyAuthorization {
     /// Audience values the key proof must match.
     pub audience: Vec<String>,
     /// Authorization issuance timestamp.
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
     /// Optional authorization expiry. `None` means the authorization never
     /// expires by time and stays valid until revoked (key-management §3.6.1).
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// Pairing request id consumed to produce this authorization.
     pub pairing_request_id: String,
     /// `sha256:<hex>` digest the pairing proof was bound to.
@@ -47,7 +47,7 @@ pub struct NewAgentKeyAuthorization {
     /// Initial fan-out attempt count.
     pub coland_fanout_attempt: i32,
     /// Next retry timestamp, if a retry is scheduled.
-    pub coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    pub coland_fanout_next_retry_at: Option<Timestamp>,
     /// Terminal failure reason, if fan-out entered dead-letter state.
     pub coland_fanout_dead_letter_reason: Option<String>,
 }
@@ -69,9 +69,9 @@ pub struct NewAgentSessionProofReplay {
     /// Audience the proof asserted.
     pub audience_id: String,
     /// Proof `expires_at`.
-    pub proof_expires_at: DateTime<Utc>,
+    pub proof_expires_at: Timestamp,
     /// Replay-table prune horizon (`proof_expires_at` + grace window).
-    pub prune_after: DateTime<Utc>,
+    pub prune_after: Timestamp,
 }
 
 /// One independently verified canonical Event preimage retained as collision

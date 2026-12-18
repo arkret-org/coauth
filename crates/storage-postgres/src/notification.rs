@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::notification::{
     NewNotificationDelivery, NewNotificationEventLog, NewNotificationRequest,
     NotificationRepository,
@@ -23,7 +23,7 @@ use crate::schema::{
 };
 use crate::{DatabaseError, DatabaseInconsistencyError};
 
-const DELIVERY_LEASE: chrono::Duration = chrono::Duration::minutes(2);
+const DELIVERY_LEASE: jiff::SignedDuration = jiff::SignedDuration::from_mins(2);
 
 /// PostgreSQL implementation of [`NotificationRepository`].
 pub struct PgNotificationRepository<'c, P = diesel_async::AsyncPgConnection> {
@@ -52,11 +52,11 @@ struct NotificationRequestRow {
     status: String,
     dedupe_key: Option<String>,
     correlation_key: Option<String>,
-    scheduled_at: DateTime<Utc>,
-    started_at: Option<DateTime<Utc>>,
-    completed_at: Option<DateTime<Utc>>,
-    cancelled_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    scheduled_at: Timestamp,
+    started_at: Option<Timestamp>,
+    completed_at: Option<Timestamp>,
+    cancelled_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<NotificationRequestRow> for NotificationRequest {
@@ -95,12 +95,12 @@ struct NotificationDeliveryRow {
     attempt_count: i32,
     status: String,
     last_failure: Option<serde_json::Value>,
-    reserved_at: Option<DateTime<Utc>>,
-    sent_at: Option<DateTime<Utc>>,
-    delivered_at: Option<DateTime<Utc>>,
-    failed_at: Option<DateTime<Utc>>,
-    next_retry_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    reserved_at: Option<Timestamp>,
+    sent_at: Option<Timestamp>,
+    delivered_at: Option<Timestamp>,
+    failed_at: Option<Timestamp>,
+    next_retry_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<NotificationDeliveryRow> for NotificationDelivery {
@@ -154,7 +154,7 @@ struct NotificationEventLogRow {
     actor: serde_json::Value,
     summary: Option<String>,
     audit_context: serde_json::Value,
-    occurred_at: DateTime<Utc>,
+    occurred_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -164,7 +164,7 @@ struct NotificationPreferenceRow {
     user_id: Uuid,
     channel: String,
     enabled: bool,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 impl TryFrom<NotificationPreferenceRow> for NotificationPreference {
@@ -213,11 +213,11 @@ struct NewNotificationRequestRow {
     status: String,
     dedupe_key: Option<String>,
     correlation_key: Option<String>,
-    scheduled_at: DateTime<Utc>,
-    started_at: Option<DateTime<Utc>>,
-    completed_at: Option<DateTime<Utc>>,
-    cancelled_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    scheduled_at: Timestamp,
+    started_at: Option<Timestamp>,
+    completed_at: Option<Timestamp>,
+    cancelled_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -232,12 +232,12 @@ struct NewNotificationDeliveryRow {
     attempt_count: i32,
     status: String,
     last_failure: Option<serde_json::Value>,
-    reserved_at: Option<DateTime<Utc>>,
-    sent_at: Option<DateTime<Utc>>,
-    delivered_at: Option<DateTime<Utc>>,
-    failed_at: Option<DateTime<Utc>>,
-    next_retry_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    reserved_at: Option<Timestamp>,
+    sent_at: Option<Timestamp>,
+    delivered_at: Option<Timestamp>,
+    failed_at: Option<Timestamp>,
+    next_retry_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -250,7 +250,7 @@ struct NewNotificationEventLogRow {
     actor: serde_json::Value,
     summary: Option<String>,
     audit_context: serde_json::Value,
-    occurred_at: DateTime<Utc>,
+    occurred_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -260,7 +260,7 @@ struct NewNotificationPreferenceRow {
     user_id: Uuid,
     channel: String,
     enabled: bool,
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 #[async_trait]
@@ -671,7 +671,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         mut notification_delivery: NotificationDelivery,
         failure: NotificationDeliveryFailure,
         provider_message_id: Option<String>,
-        next_retry_at: Option<DateTime<Utc>>,
+        next_retry_at: Option<Timestamp>,
     ) -> Result<NotificationDelivery, Self::Error> {
         let now = clock.now();
         let previous_status = notification_delivery.status;

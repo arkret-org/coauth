@@ -139,10 +139,10 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn cleanup_revoked(
             &mut self,
-            since: Option<chrono::DateTime<chrono::Utc>>,
-            until: chrono::DateTime<chrono::Utc>,
+            since: Option<arkret_canonical::Timestamp>,
+            until: arkret_canonical::Timestamp,
             limit: usize,
-        ) -> Result<(usize, Option<chrono::DateTime<chrono::Utc>>), Self::Error>;
+        ) -> Result<(usize, Option<arkret_canonical::Timestamp>), Self::Error>;
 
         /// Cleanup consumed refresh tokens that were consumed before a certain time
         ///
@@ -164,9 +164,9 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn cleanup_consumed(
             &mut self,
-            since: Option<chrono::DateTime<chrono::Utc>>,
-            until: chrono::DateTime<chrono::Utc>,
+            since: Option<arkret_canonical::Timestamp>,
+            until: arkret_canonical::Timestamp,
             limit: usize,
-        ) -> Result<(usize, Option<chrono::DateTime<chrono::Utc>>), Self::Error>;
+        ) -> Result<(usize, Option<arkret_canonical::Timestamp>), Self::Error>;
     }
 }

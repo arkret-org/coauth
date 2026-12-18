@@ -1,8 +1,8 @@
+use arkret_canonical::Timestamp;
 use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
 };
 use arkret_wire::{Did, DidCoreId};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 pub const PRINCIPAL_CONTROL_REALM_BOOTSTRAP_PURPOSE: &str = "principal_control_realm_bootstrap";
@@ -67,8 +67,8 @@ pub struct OrganizationPrincipalControl {
     pub executed_by: Option<DidCoreId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bootstrap_proof_digest: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,21 +129,21 @@ pub struct OrganizationDelegation {
     #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_control_scopes: Vec<RealmOrganizationControlScope>,
     pub status: OrganizationDelegationStatus,
-    pub valid_from: DateTime<Utc>,
+    pub valid_from: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub valid_until: Option<DateTime<Utc>>,
+    pub valid_until: Option<Timestamp>,
     #[cfg_attr(feature = "openapi", schemars(with = "String"))]
     #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub created_by: DidCoreId,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 impl OrganizationDelegation {
     #[must_use]
-    pub fn is_live(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_live(&self, now: Timestamp) -> bool {
         self.status == OrganizationDelegationStatus::Active
             && self.revoked_at.is_none()
             && now >= self.valid_from

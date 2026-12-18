@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use chrono::Duration;
 use coauth_data::journey::{JourneySessionStatus, StageSubmission};
+use jiff::SignedDuration;
 use rand_core::SeedableRng as _;
 use serde_json::json;
 use tokio::sync::oneshot;
@@ -10,16 +10,16 @@ use tokio::time::timeout;
 use super::*;
 use crate::handlers::journey::{JourneyExecutor, default_recovery_journey};
 
-fn fixture(
-    status: JourneySessionStatus,
-    expires_at: DateTime<Utc>,
-) -> (JourneyPlan, JourneySession) {
+fn fixture(status: JourneySessionStatus, expires_at: Timestamp) -> (JourneyPlan, JourneySession) {
     let mut rng = rand_chacha::ChaChaRng::seed_from_u64(906);
     let (definition, bindings) = default_recovery_journey(&mut rng);
     let plan = JourneyExecutor::plan(definition, bindings);
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let session = JourneySession {
-        id: coauth_data::new_id(Utc::now(), &mut rand_chacha::ChaChaRng::from_entropy()),
+        id: coauth_data::new_id(
+            arkret_canonical::Timestamp::now(),
+            &mut rand_chacha::ChaChaRng::from_entropy(),
+        ),
         journey_id: plan.journey.id,
         current_stage_index: 0,
         status,
@@ -43,7 +43,10 @@ async fn terminal_and_active_sessions_all_expire() {
         JourneySessionStatus::Cancelled,
         JourneySessionStatus::Expired,
     ] {
-        let (plan, session) = fixture(status, Utc::now() - Duration::seconds(1));
+        let (plan, session) = fixture(
+            status,
+            arkret_canonical::Timestamp::now() - SignedDuration::from_secs(1),
+        );
         let id = session.id;
         store.insert(plan, session).await;
         assert!(store.get(id).await.is_none());
@@ -56,7 +59,7 @@ async fn another_session_can_progress_while_one_response_waits() {
     let store = Arc::new(JourneySessions::new(10));
     let (plan, session) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::hours(1),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
     );
     let id = session.id;
     store.insert(plan, session).await;
@@ -78,7 +81,7 @@ async fn another_session_can_progress_while_one_response_waits() {
     timeout(std::time::Duration::from_secs(2), async {
         let (plan, session) = fixture(
             JourneySessionStatus::InProgress,
-            Utc::now() + Duration::hours(1),
+            arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
         );
         let id = session.id;
         store.insert(plan, session).await;
@@ -99,7 +102,7 @@ async fn a_queued_response_observes_the_preceding_stage_commit() {
     let store = Arc::new(JourneySessions::new(10));
     let (plan, session) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::hours(1),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
     );
     let id = session.id;
     store.insert(plan, session).await;
@@ -161,7 +164,7 @@ async fn eviction_during_verification_rejects_the_old_lease() {
     let store = JourneySessions::new(1);
     let (plan, session) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::minutes(1),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_mins(1),
     );
     let id = session.id;
     store.insert(plan, session).await;
@@ -172,7 +175,7 @@ async fn eviction_during_verification_rejects_the_old_lease() {
     }
     let (plan, next) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::minutes(2),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_mins(2),
     );
     let next_id = next.id;
     store.insert(plan, next).await;
@@ -188,7 +191,7 @@ async fn expiry_during_verification_rejects_the_result() {
     let store = JourneySessions::new(10);
     let (plan, session) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::hours(1),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
     );
     let id = session.id;
     store.insert(plan, session).await;
@@ -199,7 +202,7 @@ async fn expiry_during_verification_rejects_the_result() {
     }
     // Advance the metadata deadline while the external result is outstanding.
     store.entries.write().await.get_mut(&id).unwrap().expires_at =
-        Utc::now() - Duration::seconds(1);
+        arkret_canonical::Timestamp::now() - SignedDuration::from_secs(1);
     assert!(store.admit(&lease).await.is_none());
     assert_eq!(state.session.context, json!({}));
     assert!(store.get(id).await.is_none());
@@ -210,14 +213,14 @@ async fn replacing_an_entry_does_not_admit_its_old_handle() {
     let store = JourneySessions::new(10);
     let (plan, session) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::hours(1),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
     );
     let id = session.id;
     store.insert(plan, session).await;
     let old = store.get(id).await.unwrap();
     let (plan, mut session) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::hours(1),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
     );
     session.id = id;
     store.insert(plan, session).await;
@@ -231,7 +234,7 @@ async fn cancellation_releases_the_session_without_committing_partial_context() 
     let store = Arc::new(JourneySessions::new(10));
     let (plan, session) = fixture(
         JourneySessionStatus::InProgress,
-        Utc::now() + Duration::hours(1),
+        arkret_canonical::Timestamp::now() + SignedDuration::from_hours(1),
     );
     let id = session.id;
     store.insert(plan, session).await;

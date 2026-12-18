@@ -91,7 +91,7 @@ async fn current_observation(
         "device_generation_ref":binding.model_generation_ref,
         "action_class":action,"intent_digest":intent,"decision":"allow",
         "linearization_seq":1,"linearized_at":clock.now(),
-        "expires_at":clock.now()+Duration::seconds(30),"accepted_commit_id":commit,
+        "expires_at":clock.now()+jiff::SignedDuration::from_secs(30),"accepted_commit_id":commit,
     });
     Mock::given(method("POST"))
         .and(path("/_coland/account-authority/current-device/check"))
@@ -119,8 +119,8 @@ async fn current_observation(
 }
 
 fn pending_fixture(
-    now: chrono::DateTime<chrono::Utc>,
-    ttl: Duration,
+    now: arkret_canonical::Timestamp,
+    ttl: jiff::SignedDuration,
     account: &arkret_wire::AccountId,
 ) -> (NewDevicePairingPendingRecord, DevicePairingTargetProof) {
     use arkret_models_kernel::device_pairing::UnsignedDevicePairingTargetProof;
@@ -207,7 +207,7 @@ fn pending_fixture(
             gate_audience_uri: stage_outcome.gate_audience_uri,
             server_nonce: stage_outcome.server_nonce,
             expires_at: stage_outcome.expires_at,
-            retained_until: stage_outcome.expires_at + Duration::hours(24),
+            retained_until: stage_outcome.expires_at + jiff::SignedDuration::from_hours(24),
             created_at: now,
         },
         proof,
@@ -218,7 +218,7 @@ async fn seed_pending(
     factory: &coauth_storage_postgres::PgRepositoryFactory,
     pending: &NewDevicePairingPendingRecord,
     proof: &DevicePairingTargetProof,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) {
     let mut repo = factory.create().await.unwrap();
     assert_eq!(
@@ -305,10 +305,11 @@ async fn code_claim_row_wait_cannot_extend_current_device_observation() {
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
     let clock = Arc::new(MockClock::new(
-        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     ));
     let (account, binding, commit) = authority_fixture();
-    let (pending, proof) = pending_fixture(clock.now(), Duration::minutes(10), &account);
+    let (pending, proof) =
+        pending_fixture(clock.now(), jiff::SignedDuration::from_mins(10), &account);
     seed_pending(&factory, &pending, &proof, clock.now()).await;
     let peer = MockServer::start().await;
     let observation = current_observation(
@@ -350,7 +351,7 @@ async fn code_claim_row_wait_cannot_extend_current_device_observation() {
             .await
             .is_err()
     );
-    clock.advance(Duration::seconds(31));
+    clock.advance(jiff::SignedDuration::from_secs(31));
     holder.batch_execute("ROLLBACK").await.unwrap();
     let result = tokio::time::timeout(WaitDuration::from_secs(10), waiting)
         .await
@@ -372,7 +373,7 @@ async fn seed_exchange(
     pending: &NewDevicePairingPendingRecord,
     proof: &DevicePairingTargetProof,
     binding: &arkret_models_identity::SessionGrantDeviceBinding,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) {
     let proposal = EndpointCapabilityProposal {
         account_id: proof.account_id.clone(),
@@ -389,7 +390,7 @@ async fn seed_exchange(
             algorithms: vec!["Ed25519".into()],
         },
         not_before: now,
-        expires_at: now + Duration::days(10),
+        expires_at: now + jiff::SignedDuration::from_hours(24 * 10),
     };
     let mut repo = factory.create().await.unwrap();
     let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
@@ -445,13 +446,13 @@ async fn seed_exchange(
     repo.save().await.unwrap();
 }
 
-async fn first_fence_wait(delta: Duration, ttl: Duration) {
+async fn first_fence_wait(delta: jiff::SignedDuration, ttl: jiff::SignedDuration) {
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
     let clock = Arc::new(MockClock::new(
-        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     ));
     let (account, binding, commit) = authority_fixture();
     let (pending, proof) = pending_fixture(clock.now(), ttl, &account);
@@ -555,7 +556,7 @@ async fn first_fence_wait(delta: Duration, ttl: Duration) {
             .unwrap();
         assert!(matches!(result, DevicePairingAdmissionReserve::Started(_)));
         repo.save().await.unwrap();
-        clock.advance(Duration::minutes(11));
+        clock.advance(jiff::SignedDuration::from_mins(11));
         let mut repo = factory.create().await.unwrap();
         let result = repo
             .account_handoff()
@@ -582,16 +583,24 @@ async fn first_fence_wait(delta: Duration, ttl: Duration) {
 
 #[tokio::test]
 async fn first_pairing_fence_wait_cannot_extend_witness_but_exact_resume_is_historical() {
-    first_fence_wait(Duration::seconds(31), Duration::minutes(10)).await;
+    first_fence_wait(
+        jiff::SignedDuration::from_secs(31),
+        jiff::SignedDuration::from_mins(10),
+    )
+    .await;
 }
 
 #[tokio::test]
 async fn first_pairing_fence_wait_cannot_extend_pending_even_with_a_live_witness() {
-    first_fence_wait(Duration::seconds(11), Duration::seconds(10)).await;
+    first_fence_wait(
+        jiff::SignedDuration::from_secs(11),
+        jiff::SignedDuration::from_secs(10),
+    )
+    .await;
 }
 
 fn verified_outer(
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
     near_bound: bool,
 ) -> arkret_signatures::dpop::VerifiedDpopProof {
     use arkret_signatures::dpop::{VerifiedDpopClaims, dpop_access_token_hash};
@@ -607,7 +616,7 @@ fn verified_outer(
         jti: "pairing-last-authentication-window".into(),
         htm: "POST".into(),
         htu: "https://station.example/_arkret/gate/account/device-pairings/claim-code".into(),
-        iat: now.timestamp() - if near_bound { 29 } else { 0 },
+        iat: now.as_second() - if near_bound { 29 } else { 0 },
         ath: Some(dpop_access_token_hash(secret.as_str())),
         nonce: None,
     };
@@ -636,10 +645,10 @@ async fn credentials_cannot_outlive_pending_wait(outer_near_bound: bool, first_f
         return;
     };
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
-    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
     let clock = Arc::new(MockClock::new(now));
     let (account, binding, commit) = authority_fixture();
-    let (pending, proof) = pending_fixture(now, Duration::minutes(10), &account);
+    let (pending, proof) = pending_fixture(now, jiff::SignedDuration::from_mins(10), &account);
     seed_pending(&factory, &pending, &proof, now).await;
     if first_fence {
         seed_exchange(&factory, &pending, &proof, &binding, now).await;
@@ -653,9 +662,9 @@ async fn credentials_cannot_outlive_pending_wait(outer_near_bound: bool, first_f
         principal_control_realm_id: fixture_principal_control_realm(),
         credential_expires_at: now
             + if outer_near_bound {
-                Duration::minutes(5)
+                jiff::SignedDuration::from_mins(5)
             } else {
-                Duration::seconds(1)
+                jiff::SignedDuration::from_secs(1)
             },
         outer_dpop_valid_through: crate::services::dpop::verified_proof_valid_through(&verified)
             .unwrap(),
@@ -727,7 +736,7 @@ async fn credentials_cannot_outlive_pending_wait(outer_near_bound: bool, first_f
         result
     });
     wait_on_holder_lock(&mut holder).await;
-    clock.advance(Duration::seconds(2));
+    clock.advance(jiff::SignedDuration::from_secs(2));
     holder.batch_execute("ROLLBACK").await.unwrap();
     let result = tokio::time::timeout(WaitDuration::from_secs(10), &mut waiting)
         .await
@@ -761,7 +770,7 @@ async fn pairing_opaque_credential_cannot_outlive_first_fence_or_claim_row_waits
 
 #[test]
 fn pairing_credentials_keep_outer_inclusive_and_opaque_exclusive_boundaries() {
-    let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
     let proof = verified_outer(now, true);
     let (account, binding, _) = authority_fixture();
     let through = crate::services::dpop::verified_proof_valid_through(&proof).unwrap();
@@ -771,13 +780,16 @@ fn pairing_credentials_keep_outer_inclusive_and_opaque_exclusive_boundaries() {
         device_id: binding.device_id.clone(),
         device_binding: binding,
         principal_control_realm_id: fixture_principal_control_realm(),
-        credential_expires_at: through + Duration::seconds(1),
+        credential_expires_at: through + jiff::SignedDuration::from_secs(1),
         outer_dpop_valid_through: through,
     };
     require_pairing_credentials_current(&authenticated, through).unwrap();
     assert!(
-        require_pairing_credentials_current(&authenticated, through + Duration::nanoseconds(1))
-            .is_err()
+        require_pairing_credentials_current(
+            &authenticated,
+            through + jiff::SignedDuration::from_nanos(1)
+        )
+        .is_err()
     );
     authenticated.credential_expires_at = through;
     assert!(require_pairing_credentials_current(&authenticated, through).is_err());
@@ -790,10 +802,11 @@ async fn pairing_authentication_jti_wait_rolls_back_when_outer_or_opaque_expire(
             return;
         };
         let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
-        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
         let clock = Arc::new(MockClock::new(now));
         let (account, binding, _) = authority_fixture();
-        let (pending, target_proof) = pending_fixture(now, Duration::minutes(10), &account);
+        let (pending, target_proof) =
+            pending_fixture(now, jiff::SignedDuration::from_mins(10), &account);
         seed_pending(&factory, &pending, &target_proof, now).await;
         let proof = verified_outer(now, near_outer);
         let authenticated = AuthenticatedCurrentDevice {
@@ -804,9 +817,9 @@ async fn pairing_authentication_jti_wait_rolls_back_when_outer_or_opaque_expire(
             principal_control_realm_id: fixture_principal_control_realm(),
             credential_expires_at: now
                 + if near_outer {
-                    Duration::minutes(5)
+                    jiff::SignedDuration::from_mins(5)
                 } else {
-                    Duration::seconds(1)
+                    jiff::SignedDuration::from_secs(1)
                 },
             outer_dpop_valid_through: crate::services::dpop::verified_proof_valid_through(&proof)
                 .unwrap(),
@@ -841,7 +854,7 @@ async fn pairing_authentication_jti_wait_rolls_back_when_outer_or_opaque_expire(
             result
         });
         wait_on_holder_lock(&mut holder).await;
-        clock.advance(Duration::seconds(2));
+        clock.advance(jiff::SignedDuration::from_secs(2));
         holder.batch_execute("ROLLBACK").await.unwrap();
         let result = tokio::time::timeout(WaitDuration::from_secs(10), &mut waiting)
             .await

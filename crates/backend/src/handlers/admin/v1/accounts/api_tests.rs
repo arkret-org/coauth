@@ -10,11 +10,11 @@
 #[cfg(test)]
 #[allow(clippy::module_inception)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::RepositoryAccess;
     use coauth_data::user::{UserPasswordRepository, UserRepository};
     use coauth_principal::{ConnectorAdmin, ConnectorProvisionRequest};
     use hyper::{Request, StatusCode};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
     use ulid::Ulid;
@@ -299,7 +299,9 @@ mod tests {
             .await
             .unwrap();
         let unique = unique_test_nonce();
-        state.clock.advance(Duration::seconds(unique as i64));
+        state
+            .clock
+            .advance(SignedDuration::from_secs(unique as i64));
         let token = state.token_with_scope("urn:coauth:admin").await;
         let username = format!("alice{}", Ulid::generate().to_string().to_lowercase());
         let mut rng = ChaChaRng::seed_from_u64(unique);
@@ -370,7 +372,9 @@ mod tests {
         };
         let mut state = TestState::from_pool(pool.clone()).await.unwrap();
         let unique = unique_test_nonce();
-        state.clock.advance(Duration::seconds(unique as i64));
+        state
+            .clock
+            .advance(SignedDuration::from_secs(unique as i64));
         let token = state.token_with_scope("urn:coauth:admin").await;
         let username = format!("alice{}", Ulid::generate().to_string().to_lowercase());
         let mut rng = ChaChaRng::seed_from_u64(unique);

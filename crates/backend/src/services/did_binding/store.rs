@@ -47,11 +47,11 @@
 //! `expires_at`): write access to this table is a trust boundary, exactly as it
 //! is for every other credential table in this schema.
 
+use arkret_canonical::Timestamp;
 use arkret_identity::{
     AcceptedDidBinding, BindingInvalidation, InMemoryVerifiedDidBindingStore,
     VerifiedDidBindingKey, VerifiedDidBindingStore,
 };
-use chrono::{DateTime, Utc};
 use coauth_data::did_binding::{
     VerifiedDidBindingInvalidation, VerifiedDidBindingKeyColumns, VerifiedDidBindingRepository,
     VerifiedDidBindingRow,
@@ -205,7 +205,7 @@ impl DurableVerifiedDidBindingStore {
         &self,
         repo: &mut BoxRepository,
         key: &VerifiedDidBindingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<AcceptedDidBinding>, DidBindingError> {
         let mut repository = repo.verified_did_binding();
         self.load_from_repository(repository.as_mut(), key, now)
@@ -224,7 +224,7 @@ impl DurableVerifiedDidBindingStore {
         &self,
         repository: &mut dyn VerifiedDidBindingRepository<Error = RepositoryError>,
         key: &VerifiedDidBindingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<AcceptedDidBinding>, DidBindingError> {
         let row = repository
             .get(&key_columns(key), now)
@@ -261,7 +261,7 @@ impl DurableVerifiedDidBindingStore {
         &self,
         repo: &mut BoxRepository,
         accepted: &AcceptedDidBinding,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DidBindingError> {
         let row = encode_row(accepted)?;
         repo.verified_did_binding()
@@ -326,7 +326,7 @@ impl VerifiedDidBindingStore for DurableVerifiedDidBindingStore {
     fn get_with_freshness(
         &self,
         key: &VerifiedDidBindingKey,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> (
         Option<AcceptedDidBinding>,
         arkret_identity::BindingFreshness,

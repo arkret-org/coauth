@@ -24,8 +24,8 @@ wasm-bindgen-futures = { workspace = true }
 webauthn-rs-proto = { workspace = true, features = ["wasm"] }
 
 [dependencies]
+arkret-canonical = { workspace = true }
 arkret-locale = { workspace = true, features = ["serde"] }
-chrono = { workspace = true, features = ["wasmbind"] }
 coauth-account-types = { workspace = true }
 glory = { workspace = true }
 sapid = { workspace = true, features = ["files"] }

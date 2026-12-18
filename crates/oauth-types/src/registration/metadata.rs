@@ -1,9 +1,9 @@
 //! The [`ClientMetadata`] struct and its accessor methods.
 
-use chrono::Duration;
 use coauth_iana::jose::{JsonWebEncryptionAlg, JsonWebEncryptionEnc, JsonWebSignatureAlg};
 use coauth_iana::oauth::{OAuthAuthorizationEndpointResponseType, OAuthClientAuthenticationMethod};
 use coauth_jose::jwk::PublicJsonWebKeySet;
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
@@ -256,7 +256,7 @@ pub struct ClientMetadata {
     /// seconds.
     ///
     /// The `max_age` request parameter overrides this default value.
-    pub default_max_age: Option<Duration>,
+    pub default_max_age: Option<SignedDuration>,
 
     /// Whether the `auth_time` Claim in the ID Token is required.
     ///

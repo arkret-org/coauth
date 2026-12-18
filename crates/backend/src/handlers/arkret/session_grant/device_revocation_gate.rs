@@ -1,10 +1,10 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::Hash;
 use arkret_models_identity::SessionGrantDeviceBinding;
 use arkret_wire::{
     AcceptedDevicePossessionProof, AccountDeviceRevocationAdmissionInput, AccountId, DeviceId,
     DeviceRevocationDeniedAction, EventId, StreamCommitId,
 };
-use chrono::{DateTime, Utc};
 use salvo::prelude::{Depot, StatusCode};
 
 use crate::handlers::arkret::ArkretRouteError;
@@ -26,7 +26,7 @@ struct PrivateCurrentDeviceRequest {
     intent_digest: Hash,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     accepted_device_possession_proof: Option<AcceptedDevicePossessionProof>,
-    requested_at: DateTime<Utc>,
+    requested_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
@@ -54,8 +54,8 @@ struct PrivateCurrentDeviceResponse {
     accepted_device_possession_proof_digest: Option<Hash>,
     decision: PrivateCurrentDeviceDecision,
     linearization_seq: u64,
-    linearized_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
+    linearized_at: Timestamp,
+    expires_at: Timestamp,
     #[serde(default)]
     accepted_commit_id: Option<StreamCommitId>,
 }
@@ -64,11 +64,11 @@ struct PrivateCurrentDeviceResponse {
 /// It is never deserialized as an authorization assertion from an API caller.
 pub(crate) struct CurrentDeviceAdmission {
     pub(crate) binding: SessionGrantDeviceBinding,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 }
 
 impl CurrentDeviceAdmission {
-    pub(crate) fn expires_at(&self) -> DateTime<Utc> {
+    pub(crate) fn expires_at(&self) -> Timestamp {
         self.expires_at
     }
 }
@@ -81,7 +81,7 @@ pub(crate) async fn acquire_private_current_device_admission(
     expected_binding: Option<&SessionGrantDeviceBinding>,
     accepted_device_possession_proof: Option<arkret_wire::AcceptedDevicePossessionProof>,
     intent_digest: Hash,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<CurrentDeviceAdmission, ArkretRouteError> {
     let config = depot.arkret_config()?;
     // Human PCR governance is permanently bound to this full Account Station.
@@ -241,7 +241,7 @@ fn validate_private_response(
     channel: &InternalAuthorityChannel<'_>,
     request: &PrivateCurrentDeviceRequest,
     response: &PrivateCurrentDeviceResponse,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), String> {
     if &response.account_id.station_id != channel.destination_service_id()
         || response.account_id != request.account_id
@@ -281,7 +281,7 @@ fn validate_private_response(
     }
     if response.linearization_seq == 0
         || response.expires_at <= response.linearized_at
-        || response.expires_at - response.linearized_at > chrono::Duration::seconds(30)
+        || response.expires_at - response.linearized_at > jiff::SignedDuration::from_secs(30)
         || now >= response.expires_at
     {
         return Err(
@@ -325,8 +325,8 @@ mod tests {
     }
 
     fn allow_response(station_id: &str) -> PrivateCurrentDeviceResponse {
-        let linearized_at = chrono::DateTime::<chrono::Utc>::from_timestamp(1_800_000_000, 0)
-            .expect("test timestamp");
+        let linearized_at =
+            arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).expect("test timestamp");
         PrivateCurrentDeviceResponse {
             account_id: AccountId::new(
                 core_id("ak:did_core:web:alice.example"),
@@ -346,7 +346,7 @@ mod tests {
             decision: PrivateCurrentDeviceDecision::Allow,
             linearization_seq: 1,
             linearized_at,
-            expires_at: linearized_at + chrono::Duration::seconds(30),
+            expires_at: linearized_at + jiff::SignedDuration::from_secs(30),
             accepted_commit_id: Some(
                 StreamCommitId::new(
                     "ak:stream_commit:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",

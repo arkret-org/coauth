@@ -39,7 +39,7 @@ struct RecoveryCompletionGrantIssuanceRow {
     canonical_request: Vec<u8>,
     session_grant_operation_id: uuid::Uuid,
     canonical_outcome: Vec<u8>,
-    issued_at: chrono::DateTime<chrono::Utc>,
+    issued_at: arkret_canonical::Timestamp,
 }
 
 impl TryFrom<RecoveryCompletionGrantIssuanceRow> for RecoveryCompletionGrantIssuance {

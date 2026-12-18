@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::oauth::{OAuthDeviceCodeGrantParams, OAuthDeviceCodeGrantRepository};
 use coauth_data::{BrowserSession, Clock, DeviceCodeGrant, DeviceCodeGrantState, Session, new_id};
 use coauth_oauth_types::scope::Scope;
@@ -38,15 +38,15 @@ struct OAuthDeviceGrantLookup {
     scope: String,
     device_code: String,
     user_code: String,
-    expires_at: DateTime<Utc>,
-    fulfilled_at: Option<DateTime<Utc>>,
-    rejected_at: Option<DateTime<Utc>>,
-    exchanged_at: Option<DateTime<Utc>>,
+    expires_at: Timestamp,
+    fulfilled_at: Option<Timestamp>,
+    rejected_at: Option<Timestamp>,
+    exchanged_at: Option<Timestamp>,
     user_session_id: Option<Uuid>,
     oauth_session_id: Option<Uuid>,
     ip_address: Option<IpNetwork>,
     user_agent: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<OAuthDeviceGrantLookup> for DeviceCodeGrant {
@@ -143,10 +143,10 @@ struct NewDeviceCodeGrant {
     scope: String,
     device_code: String,
     user_code: String,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     ip_address: Option<IpNetwork>,
     user_agent: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]

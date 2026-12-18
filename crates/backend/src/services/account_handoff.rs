@@ -9,7 +9,6 @@ use arkret_models_identity::{
     AccountHandoffBinding, AccountHandoffRequestBody, AccountHandoffResponseBody, Handle,
 };
 use base64ct::{Base64UrlUnpadded, Encoding as _};
-use chrono::Duration;
 use coauth_data::{
     AccountHandoffAuthorizationCheckpoint, AccountHandoffCreation, AccountHandoffCreationAttempt,
     AccountHandoffCreationAttemptCommit, AccountHandoffCreationAttemptReserve,
@@ -17,6 +16,7 @@ use coauth_data::{
     BoxRepository, IdentityCreationLeaseRiskDecision, RepositoryAccess as _, Ulid, new_id,
 };
 use http::StatusCode;
+use jiff::SignedDuration;
 use rand_core::RngCore;
 
 use crate::handlers::arkret::ArkretRouteError;
@@ -40,8 +40,8 @@ pub(crate) fn recovery_candidate_status_allowed(
 
 use crate::handlers::{make_clock, make_rng};
 
-const HANDOFF_TTL: Duration = Duration::minutes(10);
-const IDENTITY_CREATION_LEASE_TTL: Duration = Duration::minutes(15);
+const HANDOFF_TTL: SignedDuration = SignedDuration::from_mins(10);
+const IDENTITY_CREATION_LEASE_TTL: SignedDuration = SignedDuration::from_mins(15);
 
 /// Transaction-neutral result of reserving a creation attempt.
 /// The HTTP adapter commits only a fresh federated reservation before exchange.

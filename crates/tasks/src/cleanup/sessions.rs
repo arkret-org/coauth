@@ -11,7 +11,8 @@ cleanup_time_cursor_job!(
     span = "job.cleanup_finished_oauth_sessions",
     repo = oauth_session,
     method = cleanup_finished,
-    cutoff = |state: &crate::State| state.clock().now() - chrono::Duration::days(30),
+    cutoff =
+        |state: &crate::State| state.clock().now() - jiff::SignedDuration::from_hours((30) * 24),
     timeout_secs = 10 * 60,
     empty = "no finished OAuth sessions to clean up",
     done = "cleaned up finished OAuth sessions",
@@ -22,7 +23,8 @@ cleanup_time_cursor_job!(
     span = "job.cleanup_finished_user_sessions",
     repo = browser_session,
     method = cleanup_finished,
-    cutoff = |state: &crate::State| state.clock().now() - chrono::Duration::days(30),
+    cutoff =
+        |state: &crate::State| state.clock().now() - jiff::SignedDuration::from_hours((30) * 24),
     timeout_secs = 10 * 60,
     empty = "no finished user sessions to clean up",
     done = "cleaned up finished user sessions",
@@ -33,7 +35,8 @@ cleanup_time_cursor_job!(
     span = "job.cleanup_inactive_oauth_session_ips",
     repo = oauth_session,
     method = cleanup_inactive_ips,
-    cutoff = |state: &crate::State| state.clock().now() - chrono::Duration::days(30),
+    cutoff =
+        |state: &crate::State| state.clock().now() - jiff::SignedDuration::from_hours((30) * 24),
     timeout_secs = 10 * 60,
     empty = "no OAuth session IPs to clean up",
     done = "cleaned up inactive OAuth session IPs",
@@ -44,7 +47,8 @@ cleanup_time_cursor_job!(
     span = "job.cleanup_inactive_user_session_ips",
     repo = browser_session,
     method = cleanup_inactive_ips,
-    cutoff = |state: &crate::State| state.clock().now() - chrono::Duration::days(30),
+    cutoff =
+        |state: &crate::State| state.clock().now() - jiff::SignedDuration::from_hours((30) * 24),
     timeout_secs = 10 * 60,
     empty = "no user session IPs to clean up",
     done = "cleaned up inactive user session IPs",
@@ -61,7 +65,7 @@ cleanup_time_cursor_job!(
     span = "job.cleanup_expired_session_grants",
     repo = oauth_session_grant,
     method = cleanup_expired,
-    cutoff = |state: &crate::State| state.clock().now() - chrono::Duration::hours(1),
+    cutoff = |state: &crate::State| state.clock().now() - jiff::SignedDuration::from_hours(1),
     timeout_secs = 10 * 60,
     empty = "no expired session grants to clean up",
     done = "cleaned up expired session grants",

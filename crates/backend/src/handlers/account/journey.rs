@@ -7,7 +7,6 @@
 //! sessions. These stage outcomes do not establish product authentication or
 //! durable account writes; those require the owning business services.
 
-use chrono::Utc;
 use coauth_data::journey::{
     IdentificationField as DomainIdentificationField, JourneySession, JourneySessionStatus,
     PromptField as DomainPromptField, PromptFieldType as DomainPromptFieldType,
@@ -367,7 +366,7 @@ pub async fn start_journey(req: &mut Request) -> Result<Json<JourneyOutcome>, Ro
 
     let plan = JourneyExecutor::plan(journey_def, bindings);
 
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let session_id = new_id(now, &mut *rng);
 
     let session = JourneySession {
@@ -380,7 +379,7 @@ pub async fn start_journey(req: &mut Request) -> Result<Json<JourneyOutcome>, Ro
         user_agent: None,
         created_at: now,
         updated_at: now,
-        expires_at: now + chrono::Duration::hours(1),
+        expires_at: now + jiff::SignedDuration::from_hours(1),
         completed_at: None,
     };
 
@@ -497,7 +496,7 @@ pub async fn respond_journey(
 
     // Update the session context
     session.context = updated_context;
-    session.updated_at = Utc::now();
+    session.updated_at = arkret_canonical::Timestamp::now();
 
     match outcome {
         StageOutcome::Continue => {
@@ -513,7 +512,7 @@ pub async fn respond_journey(
             } else {
                 // Journey is done
                 session.status = JourneySessionStatus::Completed;
-                session.completed_at = Some(Utc::now());
+                session.completed_at = Some(arkret_canonical::Timestamp::now());
 
                 let challenge = DomainStageChallenge::JourneyDone {
                     redirect_to: Some("/account".into()),
@@ -535,7 +534,7 @@ pub async fn respond_journey(
         StageOutcome::Done { redirect_to } => {
             // The stage itself decided the journey is done (e.g. consent denied)
             session.status = JourneySessionStatus::Completed;
-            session.completed_at = Some(Utc::now());
+            session.completed_at = Some(arkret_canonical::Timestamp::now());
 
             let challenge = DomainStageChallenge::JourneyDone { redirect_to };
             session.current_stage_index = plan.stages.len();

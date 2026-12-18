@@ -41,8 +41,8 @@ pub use refresh_token::handle_refresh_token;
 /// long-lived bearer token. This matches the coland-side
 /// `capped_bearer_expiry <= 15min` rule.
 #[must_use]
-pub(crate) fn capped_access_token_ttl(ttl: chrono::Duration) -> chrono::Duration {
-    let ceiling = chrono::Duration::seconds(coauth_config::MAX_ACCESS_TOKEN_TTL_SECS);
+pub(crate) fn capped_access_token_ttl(ttl: jiff::SignedDuration) -> jiff::SignedDuration {
+    let ceiling = jiff::SignedDuration::from_secs(coauth_config::MAX_ACCESS_TOKEN_TTL_SECS);
     ttl.min(ceiling)
 }
 

@@ -33,7 +33,7 @@ async fn test_revoke_token() {
     ))
     .bearer(&token)
     .empty();
-    let before = chrono::Utc::now();
+    let before = arkret_canonical::Timestamp::now();
     let response = state.request(request).await;
     response.assert_status(StatusCode::OK);
     let body: serde_json::Value = response.json();
@@ -75,7 +75,7 @@ async fn test_revoke_already_revoked_token() {
 
     repo.save().await.unwrap();
 
-    state.clock.advance(Duration::try_minutes(1).unwrap());
+    state.clock.advance(jiff::SignedDuration::from_mins(1));
 
     let request = Request::post(format!(
         "/_coauth/admin/user-registration-tokens/{}/revoke",
@@ -272,7 +272,7 @@ async fn test_update_expiry() {
     repo.save().await.unwrap();
 
     // Set an expiry date
-    let new_expiry = state.clock.now() + Duration::days(30);
+    let new_expiry = state.clock.now() + jiff::SignedDuration::from_hours(24 * 30);
     let request = Request::put(format!(
         "/_coauth/admin/user-registration-tokens/{}",
         reg_token.id
@@ -480,7 +480,7 @@ async fn test_update_multiple_fields() {
 
     repo.save().await.unwrap();
 
-    let new_expiry = state.clock.now() + Duration::days(30);
+    let new_expiry = state.clock.now() + jiff::SignedDuration::from_hours(24 * 30);
     let request = Request::put(format!(
         "/_coauth/admin/user-registration-tokens/{}",
         reg_token.id
@@ -539,7 +539,7 @@ async fn test_update_no_fields() {
             &state.clock,
             "test_update_none".to_owned(),
             Some(5),
-            Some(state.clock.now() + Duration::days(30)),
+            Some(state.clock.now() + jiff::SignedDuration::from_hours(24 * 30)),
         )
         .await
         .unwrap();

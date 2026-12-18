@@ -1,7 +1,8 @@
 //! Repository to interact with workers in the job queue
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::Clock;
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use ulid::Ulid;
 
@@ -18,9 +19,9 @@ pub struct ShutdownWorker {
     /// The ID of the worker.
     pub id: Ulid,
     /// When the worker last sent a heartbeat.
-    pub last_seen_at: DateTime<Utc>,
+    pub last_seen_at: Timestamp,
     /// When the worker was marked as shut down.
-    pub shutdown_at: DateTime<Utc>,
+    pub shutdown_at: Timestamp,
 }
 
 repository_impl! {
@@ -66,7 +67,7 @@ repository_impl! {
         async fn shutdown_dead_workers(
             &mut self,
             clock: &dyn Clock,
-            threshold: Duration,
+            threshold: SignedDuration,
         ) -> Result<Vec<ShutdownWorker>, Self::Error>;
 
         /// Remove the leader lease if it is expired, sending a notification to

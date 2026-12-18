@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::pagination::Node;
 use coauth_data::upstream_oauth::{UpstreamOAuthLinkFilter, UpstreamOAuthLinkRepository};
 use coauth_data::{
@@ -39,8 +39,8 @@ struct LinkLookup {
     user_id: Option<Uuid>,
     subject: String,
     human_account_name: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl Node<Ulid> for LinkLookup {
@@ -72,8 +72,8 @@ struct NewLink {
     user_id: Option<Uuid>,
     subject: String,
     human_account_name: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[async_trait]
@@ -203,7 +203,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         // The repository trait doesn't pass a clock for this method;
         // use the wall clock until the trait signature is reworked.
         #[allow(clippy::disallowed_methods)]
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         diesel::update(upstream_oauth_links::table.find(Uuid::from(upstream_oauth_link.id)))
             .set((
                 upstream_oauth_links::user_id.eq(Some(Uuid::from(user.id))),

@@ -6,9 +6,9 @@ use arkret_models_identity::{
     CanonicalSessionPublicJwk, SessionGrantCredentialClass, SessionGrantDeviceBinding,
     SessionGrantHolderBinding, SessionGrantMetadata, SessionGrantProofKind,
 };
-use chrono::Duration;
 use coauth_data::clock::MockClock;
 use coauth_data::{Clock, LocalAccountId, RepositoryAccess as _, RepositoryFactory as _};
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::{RngCore, SeedableRng};
 
@@ -102,8 +102,8 @@ fn request<'a>(
         canonical_intent: intent,
         target_session_grant_id: None,
         grant_not_before: Some(clock.now()),
-        grant_expires_at: Some(clock.now() + Duration::hours(1)),
-        retained_until: clock.now() + Duration::days(7),
+        grant_expires_at: Some(clock.now() + SignedDuration::from_hours(1)),
+        retained_until: clock.now() + jiff::SignedDuration::from_hours((7) * 24),
     }
 }
 async fn reserve(
@@ -385,7 +385,7 @@ async fn exact_pending_replay_conflict_and_evicted_retry_never_draw_new_entropy(
         assert!(matches!(result, SessionGrantReserveOutcome::Conflict(_)));
         repo.cancel().await.unwrap();
     }
-    clock.advance(Duration::days(8));
+    clock.advance(jiff::SignedDuration::from_hours((8) * 24));
     let mut repo = factory.create().await.unwrap();
     let result = repo
         .oauth_session_grant()
@@ -661,8 +661,8 @@ mod admission_deadlines {
                     canonical_intent: intent,
                     target_session_grant_id: Some(&prior.grant_id),
                     grant_not_before: Some(clock.now()),
-                    grant_expires_at: Some(clock.now() + Duration::hours(1)),
-                    retained_until: clock.now() + Duration::days(7),
+                    grant_expires_at: Some(clock.now() + SignedDuration::from_hours(1)),
+                    retained_until: clock.now() + jiff::SignedDuration::from_hours((7) * 24),
                 },
             )
             .await
@@ -729,7 +729,7 @@ mod admission_deadlines {
             }
             let next_clock = Arc::clone(&clock);
             let next_factory = factory.clone();
-            let proof_expires_at = clock.now() + Duration::seconds(10);
+            let proof_expires_at = clock.now() + SignedDuration::from_secs(10);
             let mut waiting = tokio::spawn(async move {
                 let next = metadata(&operation);
                 let secret = operation.reserved_session_grant.as_ref().unwrap();
@@ -783,7 +783,7 @@ mod admission_deadlines {
                     .await
                     .is_err()
             );
-            clock.advance(Duration::seconds(20));
+            clock.advance(SignedDuration::from_secs(20));
             blocker.batch_execute("ROLLBACK").await.unwrap();
             drop(blocker);
             tokio::time::timeout(Wait::from_secs(10), waiting)
@@ -820,10 +820,10 @@ mod admission_deadlines {
         let bytes = arkret_canonical::canonical_json_bytes(&next).unwrap();
         let checkpoint = serde_json::json!({"kind":"accepted-refresh"});
         let local = LocalAccountId::new("allocation-test-account").unwrap();
-        let proof_expires_at = clock.now() + Duration::seconds(5);
+        let proof_expires_at = clock.now() + SignedDuration::from_secs(5);
         for replay in [false, true] {
             if replay {
-                clock.advance(Duration::seconds(10));
+                clock.advance(SignedDuration::from_secs(10));
             }
             let before = snapshot(&pool).await;
             let mut repo = factory.create().await.unwrap();

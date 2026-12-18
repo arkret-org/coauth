@@ -13,10 +13,10 @@
 use arkret_identity::BindingFreshness;
 
 /// A protocol instant is millisecond-precision. `VerifiedDidBinding::new`
-/// floors the freshness window to it, so a raw `Utc::now()` here would leave
-/// the fixture holding sub-millisecond digits the binding cannot round-trip.
-fn protocol_now() -> chrono::DateTime<Utc> {
-    arkret_canonical::canonical::normalize_timestamp_canonical(Utc::now())
+/// floors the freshness window to it, so a raw `arkret_canonical::Timestamp::now()` here would
+/// leave the fixture holding sub-millisecond digits the binding cannot round-trip.
+fn protocol_now() -> arkret_canonical::Timestamp {
+    arkret_canonical::canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now())
 }
 
 use super::*;
@@ -46,9 +46,9 @@ fn accepted_only_requirement() -> FreshnessRequirement {
 }
 
 /// `VerifiedDidBinding::new` floors every freshness instant to the canonical
-/// millisecond precision, so a `Utc::now()`-derived expectation has to be
+/// millisecond precision, so a `arkret_canonical::Timestamp::now()`-derived expectation has to be
 /// floored the same way before it can be compared.
-fn canonical_instant(at: DateTime<Utc>) -> DateTime<Utc> {
+fn canonical_instant(at: Timestamp) -> Timestamp {
     arkret_canonical::canonical::normalize_timestamp_canonical(at)
 }
 
@@ -129,7 +129,7 @@ fn accept(
     purpose: DidBindingPurpose,
     domain: &TrustDomainId,
     policy: &Hash,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> AcceptedDidBinding {
     let accepted = binding_from_resolution(
         resolution,
@@ -423,7 +423,7 @@ fn coauth_transport_dimensions_are_not_evidence_digest_inputs() {
 /// acceptance — through the store key, not through the evidence digest.
 #[test]
 fn the_policy_digest_is_not_nested_inside_the_evidence_receipt() {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let resolution = healthy_resolution("did:webvh:ztest:alice.example");
     let under_one_policy = binding_from_resolution(
         &resolution,
@@ -461,7 +461,7 @@ fn the_policy_digest_is_not_nested_inside_the_evidence_receipt() {
 /// "auditable" mean "recomputable".
 #[test]
 fn the_retained_receipt_recomputes_the_evidence_digest() {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let accepted = stored_acceptance(now);
     assert_eq!(
         &accepted.evidence_receipt().digest().unwrap(),
@@ -660,7 +660,7 @@ fn a_quarantined_resolution_is_stored_but_never_served() {
         is_refreshable(
             &store,
             &accepted.binding().key(),
-            now + HARD_EXPIRY + Duration::seconds(1)
+            now + HARD_EXPIRY + jiff::SignedDuration::from_secs(1)
         ),
         "quarantine lifts at hard expiry so a fresh evaluation can happen"
     );
@@ -671,7 +671,7 @@ fn a_quarantined_resolution_is_stored_but_never_served() {
 fn is_refreshable(
     store: &dyn VerifiedDidBindingStore,
     key: &VerifiedDidBindingKey,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> bool {
     !store.get(key, now).is_some_and(|held| {
         matches!(
@@ -696,7 +696,7 @@ fn stale_is_readable_for_low_risk_but_rejected_by_high_risk_freshness() {
     let key = accepted.binding().key();
 
     // Past `refresh_at`, before `expires_at`.
-    let later = now + HIGH_RISK_MAX_AGE + Duration::seconds(1);
+    let later = now + HIGH_RISK_MAX_AGE + jiff::SignedDuration::from_secs(1);
     let (hit, freshness) = store.get_with_freshness(&key, later);
     let hit = hit.expect("stale entries stay readable");
     assert!(matches!(freshness, BindingFreshness::Stale { .. }));
@@ -726,7 +726,7 @@ fn hard_expiry_makes_the_entry_disappear_for_readers() {
         now,
     );
     let key = accepted.binding().key();
-    let later = now + HARD_EXPIRY + Duration::seconds(1);
+    let later = now + HARD_EXPIRY + jiff::SignedDuration::from_secs(1);
     assert!(accepted_binding(&store, &key, later).is_none());
 }
 
@@ -777,7 +777,7 @@ fn a_fresh_binding_hit_short_circuits_before_the_resolver() {
                 &store,
                 &key,
                 &freshness,
-                now + HIGH_RISK_MAX_AGE - Duration::seconds(1)
+                now + HIGH_RISK_MAX_AGE - jiff::SignedDuration::from_secs(1)
             )
             .is_some()
         );
@@ -788,7 +788,7 @@ fn a_fresh_binding_hit_short_circuits_before_the_resolver() {
                 &store,
                 &key,
                 &freshness,
-                now + HIGH_RISK_MAX_AGE + Duration::seconds(1)
+                now + HIGH_RISK_MAX_AGE + jiff::SignedDuration::from_secs(1)
             )
             .is_none()
         );
@@ -1201,7 +1201,7 @@ fn an_acceptance_stored_under_an_older_policy_digest_misses_without_panicking() 
 // Durable rows: key projection and tamper rejection
 // ------------------------------------------------------------------
 
-fn stored_acceptance(now: DateTime<Utc>) -> AcceptedDidBinding {
+fn stored_acceptance(now: Timestamp) -> AcceptedDidBinding {
     binding_from_resolution(
         &healthy_resolution("did:webvh:ztest:alice.example"),
         trust_domain("auth.production"),

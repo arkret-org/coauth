@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::oauth::OAuthSessionFilter;
 use coauth_data::queue::{
     ExpireInactiveOAuthSessionsJob, ExpireInactiveSessionsJob, ExpireInactiveUserSessionsJob,
@@ -9,14 +9,15 @@ use coauth_data::queue::{
 };
 use coauth_data::user::BrowserSessionFilter;
 use coauth_data::{BoxRepository, Clock};
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 
 use crate::State;
 use crate::new_queue::{JobContext, JobError, RunnableJob};
 
 const SESSION_BATCH_SIZE: usize = 100;
-const INITIAL_DEVICE_SYNC_DELAY: Duration = Duration::minutes(1);
-const DEVICE_SYNC_SPACING: Duration = Duration::seconds(10);
+const INITIAL_DEVICE_SYNC_DELAY: SignedDuration = SignedDuration::from_mins(1);
+const DEVICE_SYNC_SPACING: SignedDuration = SignedDuration::from_secs(10);
 
 async fn schedule_job_now<J: InsertableJob>(
     repo: &mut BoxRepository,
@@ -52,7 +53,7 @@ async fn schedule_job_later<J: InsertableJob>(
     repo: &mut BoxRepository,
     rng: &mut ChaChaRng,
     clock: &dyn Clock,
-    when: DateTime<Utc>,
+    when: Timestamp,
     job: J,
 ) -> Result<(), JobError> {
     repo.queue_job()
@@ -65,7 +66,7 @@ async fn enqueue_expiration_children(
     state: &State,
     repo: &mut BoxRepository,
     rng: &mut ChaChaRng,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<bool, JobError> {
     let Some(config) = state.site_config().session_expiration.as_ref() else {
         return Ok(false);
@@ -99,7 +100,7 @@ async fn enqueue_expiration_children(
     Ok(scheduled_any)
 }
 
-fn oauth_inactivity_filter(threshold: DateTime<Utc>) -> OAuthSessionFilter<'static> {
+fn oauth_inactivity_filter(threshold: Timestamp) -> OAuthSessionFilter<'static> {
     OAuthSessionFilter::new()
         .with_last_active_before(threshold)
         .for_any_user()
@@ -107,7 +108,7 @@ fn oauth_inactivity_filter(threshold: DateTime<Utc>) -> OAuthSessionFilter<'stat
         .active_only()
 }
 
-fn browser_inactivity_filter(threshold: DateTime<Utc>) -> BrowserSessionFilter<'static> {
+fn browser_inactivity_filter(threshold: Timestamp) -> BrowserSessionFilter<'static> {
     BrowserSessionFilter::new()
         .with_last_active_before(threshold)
         .active_only()

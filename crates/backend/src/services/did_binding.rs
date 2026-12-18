@@ -57,6 +57,7 @@
 
 use std::sync::Arc;
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{Did, Hash, TrustDomainId};
 use arkret_identity::{
     AcceptedDidBinding, BindingInvalidation, DidBindingEvidenceReceipt, DidBindingPurpose,
@@ -66,10 +67,10 @@ use arkret_identity::{
 };
 use arkret_models_identity::W3cDidDocument;
 use arkret_wire::DidFreshnessProfileId;
-use chrono::{DateTime, Duration, Utc};
 use coauth_config::ArkretConfig;
 use coauth_data::{BoxRepository, UrlBuilder};
 use coauth_keyring::Keyring;
+use jiff::SignedDuration;
 
 use crate::services::did_resolver::{
     DidResolution, DidResolutionIdentityFactRejection, DidResolutionSource, DidResolveError,
@@ -107,7 +108,7 @@ const BINDING_STORE_CAPACITY: usize = 4096;
 /// not two. In practice it means "resolve once per operation" while still
 /// de-duplicating the two or three lookups a single multi-step request flow
 /// performs against the same DID.
-pub const HIGH_RISK_MAX_AGE: Duration = Duration::minutes(5);
+pub const HIGH_RISK_MAX_AGE: SignedDuration = SignedDuration::from_mins(5);
 
 /// Freshness demanded by controller / agent-pairing authority paths
 /// (`key_pair.rs`).
@@ -122,7 +123,7 @@ pub const HIGH_RISK_MAX_AGE: Duration = Duration::minutes(5);
 /// deactivation invalidate the entry explicitly via
 /// [`invalidate_did_bindings`]. Extending the window therefore trades network
 /// calls, not key freshness.
-pub const CONTROLLER_MAX_AGE: Duration = Duration::minutes(15);
+pub const CONTROLLER_MAX_AGE: SignedDuration = SignedDuration::from_mins(15);
 
 /// Hard-expiry offset for every accepted binding.
 ///
@@ -131,7 +132,7 @@ pub const CONTROLLER_MAX_AGE: Duration = Duration::minutes(15);
 /// which the entry stops existing for readers entirely. 24 hours bounds how
 /// long a rotated or revoked key could still back a low-risk read if no
 /// explicit invalidation ever reached this deployment.
-pub const HARD_EXPIRY: Duration = Duration::hours(24);
+pub const HARD_EXPIRY: SignedDuration = SignedDuration::from_hours(24);
 
 /// The profile every high-risk authority write references
 /// ([`DidFreshnessProfileId::CurrentExternalClaimV1`], see [`HIGH_RISK_MAX_AGE`]).
@@ -510,7 +511,7 @@ pub fn binding_from_resolution(
     policy_digest: Hash,
     verification_method: Option<arkret_wire::DidUrl>,
     freshness: &FreshnessProfile,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<AcceptedDidBinding, DidBindingError> {
     enforce_purpose_did_method(resolution.document.id.as_str(), purpose)?;
     if let Err(reason) = is_storable(resolution) {
@@ -618,7 +619,7 @@ impl CoauthBindingRequest<'_> {
 pub fn accepted_binding(
     store: &dyn VerifiedDidBindingStore,
     key: &VerifiedDidBindingKey,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Option<AcceptedDidBinding> {
     store
         .get(key, now)
@@ -639,7 +640,7 @@ pub fn reusable_binding(
     store: &dyn VerifiedDidBindingStore,
     key: &VerifiedDidBindingKey,
     freshness: &FreshnessRequirement,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Option<AcceptedDidBinding> {
     store
         .get(key, now)
@@ -671,7 +672,7 @@ pub async fn resolve_and_accept_binding(
     did_resolver: &dyn DidResolverService,
     store: &DurableVerifiedDidBindingStore,
     request: &CoauthBindingRequest<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<AcceptedDidBinding, DidBindingError> {
     enforce_purpose_did_method(request.did, request.purpose)?;
     let key = request.key()?;
@@ -777,7 +778,7 @@ pub async fn authority_document(
     did: &str,
     purpose: DidBindingPurpose,
     freshness: FreshnessProfile,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<AuthorityDocument, DidBindingError> {
     let request = CoauthBindingRequest {
         did,
@@ -820,7 +821,7 @@ pub async fn accept_authority_resolution(
     did: &str,
     purpose: DidBindingPurpose,
     freshness: FreshnessProfile,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<AuthorityDocument, DidBindingError> {
     enforce_purpose_did_method(did, purpose)?;
     if resolution.document.id.as_str() != did {
@@ -911,7 +912,7 @@ pub async fn ordinary_read_document(
     store: &DurableVerifiedDidBindingStore,
     did: &str,
     purpose: DidBindingPurpose,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<AuthorityDocument, DidBindingError> {
     enforce_purpose_did_method(did, purpose)?;
     let key = VerifiedDidBindingKey {
@@ -969,7 +970,7 @@ pub async fn accept_for_additional_purpose(
     store: &DurableVerifiedDidBindingStore,
     source: &AcceptedDidBinding,
     purpose: DidBindingPurpose,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), DidBindingError> {
     let Some(accepted) = mirrored_acceptance(source, purpose)? else {
         return Ok(());

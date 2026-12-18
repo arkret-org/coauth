@@ -40,7 +40,8 @@ where
                 target_session_grant_id: None,
                 grant_not_before: Some(material.not_before_timestamp),
                 grant_expires_at: Some(material.expires_at_timestamp),
-                retained_until: material.expires_at_timestamp + chrono::Duration::days(7),
+                retained_until: material.expires_at_timestamp
+                    + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;

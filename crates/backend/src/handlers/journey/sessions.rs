@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock};
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::journey::JourneySession;
 use tokio::sync::{Mutex, RwLock, RwLockReadGuard};
 use ulid::Ulid;
@@ -21,7 +21,7 @@ pub(crate) struct JourneyState {
 
 #[derive(Clone)]
 struct Entry {
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     state: Arc<Mutex<JourneyState>>,
 }
 
@@ -46,7 +46,7 @@ impl JourneySessions {
 
     pub async fn insert(&self, plan: JourneyPlan, session: JourneySession) {
         let mut entries = self.entries.write().await;
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         entries.retain(|_, entry| entry.expires_at > now);
         if entries.len() >= self.capacity {
             let mut expiries = entries
@@ -72,7 +72,7 @@ impl JourneySessions {
         let mut entries = self.entries.write().await;
         let entry = entries.get(&id)?;
         // Terminal sessions have the same bounded lifetime as active sessions.
-        if entry.expires_at <= Utc::now() {
+        if entry.expires_at <= arkret_canonical::Timestamp::now() {
             entries.remove(&id);
             return None;
         }
@@ -87,7 +87,9 @@ impl JourneySessions {
     pub async fn admit(&self, lease: &SessionLease) -> Option<Admission<'_>> {
         let entries = self.entries.read().await;
         let entry = entries.get(&lease.id)?;
-        if entry.expires_at <= Utc::now() || !Arc::ptr_eq(&entry.state, &lease.state) {
+        if entry.expires_at <= arkret_canonical::Timestamp::now()
+            || !Arc::ptr_eq(&entry.state, &lease.state)
+        {
             return None;
         }
         Some(Admission { _entries: entries })

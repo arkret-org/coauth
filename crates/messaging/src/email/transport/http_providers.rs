@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
-use chrono::Utc;
 use coauth_email_types::Mailbox;
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -126,7 +125,7 @@ impl EmailProvider for PaloudInternalProvider {
                 .filter(|value| !value.trim().is_empty()),
         };
         let body = serde_json::to_vec(&payload)?;
-        let timestamp = Utc::now().timestamp();
+        let timestamp = arkret_canonical::Timestamp::now().as_second();
         let nonce = paloud_internal_nonce(timestamp);
         let signature = sign_paloud_internal_request(
             &self.secret,

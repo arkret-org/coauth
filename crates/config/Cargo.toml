@@ -22,6 +22,7 @@ docker = []
 test-support = []
 
 [dependencies]
+arkret-canonical = { workspace = true }
 anyhow = { workspace = true }
 # Arkret v1 SDK — lightweight typed-identifier validators. Used for the
 # `ak:trust_domain:<scope>` wire-form check (`is_trust_domain`) so the
@@ -31,7 +32,7 @@ arkret-identifiers = { workspace = true }
 arkret-keystore = { workspace = true, features = ["keystore-macos", "keystore-linux", "keystore-windows", "keystore-encrypted-file"] }
 base64 = { workspace = true }
 camino = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-email-types = { workspace = true }
 coauth-iana = { workspace = true }
 coauth-jose = { workspace = true }

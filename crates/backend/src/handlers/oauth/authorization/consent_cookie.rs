@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{BrowserSession, Clock};
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
@@ -23,16 +24,16 @@ struct Consent {
 /// editable login/approval parameters. A hint never authenticates a browser.
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(crate) struct AuthenticationRequirements {
-    pub(crate) required_auth_after: Option<DateTime<Utc>>,
+    pub(crate) required_auth_after: Option<Timestamp>,
     pub(crate) subject_hint: Option<String>,
 }
 
 impl AuthenticationRequirements {
     pub(crate) fn satisfied_by(
         &self,
-        authenticated_at: Option<DateTime<Utc>>,
+        authenticated_at: Option<Timestamp>,
         subject: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> bool {
         self.subject_hint
             .as_deref()
@@ -49,12 +50,12 @@ pub(crate) struct PendingConsents(BTreeMap<Ulid, Consent>);
 impl TimedCookie for PendingConsents {
     const COOKIE_NAME: &'static str = "oauth-authorization-consents";
 
-    fn max_age() -> Duration {
+    fn max_age() -> SignedDuration {
         // Covers the existing registration continuation's one-hour lifetime.
-        Duration::hours(1)
+        SignedDuration::from_hours(1)
     }
 
-    fn expire(mut self, now: DateTime<Utc>) -> Self {
+    fn expire(mut self, now: Timestamp) -> Self {
         self.0
             .retain(|id, _| !ulid_is_expired(*id, now, Self::max_age()));
         self
@@ -137,20 +138,20 @@ mod tests {
 
     #[test]
     fn authentication_constraints_require_a_real_fresh_matching_subject() {
-        let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
         let constraints = AuthenticationRequirements {
-            required_auth_after: Some(now - Duration::seconds(10)),
+            required_auth_after: Some(now - SignedDuration::from_secs(10)),
             subject_hint: Some("did:web:alice.example".to_owned()),
         };
         assert!(constraints.satisfied_by(Some(now), "did:web:alice.example", now));
         assert!(!constraints.satisfied_by(None, "did:web:alice.example", now));
         assert!(!constraints.satisfied_by(
-            Some(now - Duration::seconds(11)),
+            Some(now - SignedDuration::from_secs(11)),
             "did:web:alice.example",
             now
         ));
         assert!(!constraints.satisfied_by(
-            Some(now + Duration::seconds(1)),
+            Some(now + SignedDuration::from_secs(1)),
             "did:web:alice.example",
             now
         ));

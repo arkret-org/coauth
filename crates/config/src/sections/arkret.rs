@@ -2,7 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use arkret_identifiers::{Did, DidCoreId};
 use camino::Utf8PathBuf;
-use chrono::Duration;
+use jiff::SignedDuration;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -27,11 +27,11 @@ const TRUST_DOMAIN_PREFIX: &str = "ak:trust_domain:";
 const SESSION_GRANT_TTL_MICROS: i64 = 8 * 60 * 60 * 1_000_000;
 const SESSION_GRANT_TTL_MIN_SECONDS: i64 = 60;
 const SESSION_GRANT_TTL_MAX_SECONDS: i64 = 86_400;
-fn default_session_grant_ttl() -> Duration {
-    Duration::microseconds(SESSION_GRANT_TTL_MICROS)
+fn default_session_grant_ttl() -> SignedDuration {
+    SignedDuration::from_micros(SESSION_GRANT_TTL_MICROS)
 }
 
-fn session_grant_ttl_is_default(ttl: &Duration) -> bool {
+fn session_grant_ttl_is_default(ttl: &SignedDuration) -> bool {
     *ttl == default_session_grant_ttl()
 }
 
@@ -266,8 +266,8 @@ pub struct ArkretConfig {
         default = "default_session_grant_ttl",
         skip_serializing_if = "session_grant_ttl_is_default"
     )]
-    #[serde_as(as = "serde_with::DurationSeconds<i64>")]
-    pub session_grant_ttl: Duration,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds")]
+    pub session_grant_ttl: SignedDuration,
 
     /// Audience string expected by Arkret admin integrations.
     ///
@@ -347,8 +347,8 @@ pub struct ArkretConfig {
     /// `reauthentication_required` and zero writes.
     #[schemars(with = "Option<u64>", range(min = 1, max = 86400))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[serde_as(as = "Option<serde_with::DurationSeconds<i64>>")]
-    pub erasure_request_max_auth_age: Option<Duration>,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds::option")]
+    pub erasure_request_max_auth_age: Option<SignedDuration>,
 
     /// Runtime-only PQ-hybrid TLS deployment probe outcome
     /// (`ARKRET_PQ_TLS_DEPLOYMENT_PROBE` or live startup probe).
@@ -549,8 +549,14 @@ impl ConfigurationSection for ArkretConfig {
         &self,
         _figment: &figment::Figment,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-        let min_ttl = Duration::try_seconds(SESSION_GRANT_TTL_MIN_SECONDS).unwrap();
-        let max_ttl = Duration::try_seconds(SESSION_GRANT_TTL_MAX_SECONDS).unwrap();
+        let min_ttl = Some(jiff::SignedDuration::from_secs(
+            SESSION_GRANT_TTL_MIN_SECONDS,
+        ))
+        .unwrap();
+        let max_ttl = Some(jiff::SignedDuration::from_secs(
+            SESSION_GRANT_TTL_MAX_SECONDS,
+        ))
+        .unwrap();
         if self.session_grant_ttl < min_ttl || self.session_grant_ttl > max_ttl {
             return Err(std::io::Error::other(
                 "arkret.session_grant_ttl must be between 60 and 86400 seconds",
@@ -832,7 +838,9 @@ mod tests {
         // multi-day) and the [60s, 24h] configurable range.
         assert_eq!(
             ArkretConfig::default().session_grant_ttl,
-            Duration::try_hours(8).unwrap()
+            jiff::SignedDuration::from_secs(8)
+                .checked_mul(3600)
+                .unwrap()
         );
     }
 
@@ -841,7 +849,10 @@ mod tests {
         let config: ArkretConfig =
             serde_json::from_value(serde_json::json!({ "session_grant_ttl": 900 })).unwrap();
 
-        assert_eq!(config.session_grant_ttl, Duration::try_minutes(15).unwrap());
+        assert_eq!(
+            config.session_grant_ttl,
+            jiff::SignedDuration::from_secs(15).checked_mul(60).unwrap()
+        );
     }
 
     #[test]
@@ -1255,7 +1266,7 @@ mod tests {
     fn session_grant_ttl_rejects_out_of_range_values() {
         let figment = figment::Figment::new();
         let config = ArkretConfig {
-            session_grant_ttl: Duration::try_seconds(30).unwrap(),
+            session_grant_ttl: Some(jiff::SignedDuration::from_secs(30)).unwrap(),
             ..ArkretConfig::default()
         };
         assert!(config.validate(&figment).is_err());

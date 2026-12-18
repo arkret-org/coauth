@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::audit::{
     AccountSecurityEvent, AdminOperation, AdminOperationFilter, AdminOperationLog, AuditRepository,
     NewAccountSecurityEvent, NewAdminOperationLog, SecurityEventType,
@@ -46,7 +46,7 @@ struct AdminOperationLogRow {
     ip_address: Option<IpNetwork>,
     user_agent: Option<String>,
     audit_signature: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<AdminOperationLogRow> for AdminOperationLog {
@@ -81,7 +81,7 @@ struct AccountSecurityEventRow {
     metadata: serde_json::Value,
     ip_address: Option<IpNetwork>,
     user_agent: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<AccountSecurityEventRow> for AccountSecurityEvent {
@@ -120,7 +120,7 @@ struct InsertableAdminOperationLog {
     ip_address: Option<IpNetwork>,
     user_agent: Option<String>,
     audit_signature: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -132,7 +132,7 @@ struct InsertableAccountSecurityEvent {
     metadata: serde_json::Value,
     ip_address: Option<IpNetwork>,
     user_agent: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 // ---------------------------------------------------------------------------

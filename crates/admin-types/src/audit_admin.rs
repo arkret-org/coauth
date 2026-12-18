@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,7 +30,7 @@ pub struct AuditEntry {
     /// Supplementary audit context. `resource_kind` identifies the audited
     /// resource but does not select or validate this annotation's shape.
     pub details: Option<serde_json::Value>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub signature_status: AuditSignatureStatus,
 }
 

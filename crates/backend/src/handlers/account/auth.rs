@@ -39,7 +39,7 @@ pub(crate) struct DpopSessionBinding {
     pub jkt: String,
     pub public_jwk: arkret_signatures::jwk::JsonWebKey,
     /// Inclusive upper bound from the actual verified HTTP proof's iat.
-    pub valid_through: chrono::DateTime<chrono::Utc>,
+    pub valid_through: arkret_canonical::Timestamp,
 }
 
 /// Extract a DPoP proof from the "kickoff" request — i.e. the initial
@@ -63,7 +63,7 @@ pub(crate) async fn extract_dpop_binding_for_kickoff(
     let verifier = depot
         .dpop_verifier()
         .map_err(|error| DpopError::VerifierUnavailable(error.to_string()))?;
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let htm = req.method().as_str().to_ascii_uppercase();
     let public_base_url = url_builder.http_base();
     let htu = dpop_htu(&public_base_url, req);
@@ -87,7 +87,7 @@ pub(crate) fn extract_dpop_binding_for_kickoff_without_replay(
     let Some(header) = dpop_header_from_request(req) else {
         return Ok(None);
     };
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let htm = req.method().as_str().to_ascii_uppercase();
     let htu = dpop_htu(&url_builder.http_base(), req);
     let result =

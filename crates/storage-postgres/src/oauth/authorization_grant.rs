@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::oauth::OAuthAuthorizationGrantRepository;
 use coauth_data::{
     AuthorizationCode, AuthorizationGrant, AuthorizationGrantStage, Client, Clock, Pkce, Session,
@@ -39,9 +39,9 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 #[diesel(table_name = oauth_authorization_grants)]
 struct GrantLookup {
     id: Uuid,
-    cancelled_at: Option<DateTime<Utc>>,
-    fulfilled_at: Option<DateTime<Utc>>,
-    exchanged_at: Option<DateTime<Utc>>,
+    cancelled_at: Option<Timestamp>,
+    fulfilled_at: Option<Timestamp>,
+    exchanged_at: Option<Timestamp>,
     scope: String,
     state: Option<String>,
     nonce: Option<String>,
@@ -56,7 +56,7 @@ struct GrantLookup {
     locale: Option<String>,
     oauth_client_id: Uuid,
     oauth_session_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<GrantLookup> for AuthorizationGrant {
@@ -181,7 +181,7 @@ struct NewAuthorizationGrant {
     authorization_code: Option<String>,
     login_hint: Option<String>,
     locale: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]

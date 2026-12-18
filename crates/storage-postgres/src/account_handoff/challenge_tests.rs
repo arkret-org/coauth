@@ -40,9 +40,9 @@ async fn seed(
         cnf_jkt: "h".repeat(43),
         account_handoff_grant: "g".repeat(40),
         issued_at: now,
-        expires_at: now + Duration::seconds(30),
+        expires_at: now + jiff::SignedDuration::from_secs(30),
         lease_id: "l".repeat(24),
-        lease_expires_at: now + Duration::seconds(20),
+        lease_expires_at: now + jiff::SignedDuration::from_secs(20),
     };
     assert!(matches!(
         repo.account_handoff()
@@ -84,7 +84,7 @@ async fn seed(
         trust_domain: arkret_identifiers::TrustDomainId::new("ak:trust_domain:example.com")
             .unwrap(),
         handoff_grant_id: handoff.id,
-        challenge_ttl: Duration::seconds(300),
+        challenge_ttl: jiff::SignedDuration::from_secs(300),
     };
     (handoff, challenge)
 }
@@ -145,7 +145,7 @@ async fn registration_admission(
 
 fn pairing_fixture(
     tag: u64,
-    now: DateTime<Utc>,
+    now: Timestamp,
     account_id: &arkret_wire::AccountId,
 ) -> (
     NewDevicePairingPendingRecord,
@@ -180,7 +180,7 @@ fn pairing_fixture(
     let pairing_code = DevicePairingCode::new(format!("AAAAAA{:02}", tag + 22)).unwrap();
     let client_nonce = DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap();
     let server_nonce = DevicePairingNonce::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap();
-    let expires_at = now + Duration::minutes(10);
+    let expires_at = now + jiff::SignedDuration::from_mins(10);
     let stage_outcome = DevicePairingCreateResponseBody {
         state: arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim,
         device_pairing_request_id: request_id.clone(),
@@ -244,7 +244,7 @@ fn pairing_fixture(
             gate_audience_uri: stage_outcome.gate_audience_uri,
             server_nonce,
             expires_at,
-            retained_until: expires_at + Duration::hours(24),
+            retained_until: expires_at + jiff::SignedDuration::from_hours(24),
             created_at: now,
         },
         proof,
@@ -499,7 +499,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
                 target_proof: &first_proof,
                 request_digest: &first_digest,
                 canonical_outcome: first_outcome,
-                now: now + Duration::hours(1),
+                now: now + jiff::SignedDuration::from_hours(1),
             })
             .await
             .unwrap(),
@@ -576,9 +576,9 @@ struct PairingAbuseStateRow {
     #[diesel(sql_type = Text)]
     state: String,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    code_consumed_at: Option<DateTime<Utc>>,
+    code_consumed_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    abuse_locked_at: Option<DateTime<Utc>>,
+    abuse_locked_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<SmallInt>)]
     failure_count: Option<i16>,
 }
@@ -913,7 +913,10 @@ async fn challenge_issuance_is_independent_and_same_binding_reauthentication_reu
         IdentityBindingChallengeIssue::Issued(record) => record,
         other => panic!("{other:?}"),
     };
-    assert_eq!(first.expires_at - first.issued_at, Duration::seconds(300));
+    assert_eq!(
+        first.expires_at - first.issued_at,
+        jiff::SignedDuration::from_secs(300)
+    );
     assert!(first.expires_at > handoff.expires_at);
     assert!(first.expires_at > handoff.lease_expires_at);
     let mut storage = PgAccountHandoffRepository::new(&mut *conn);
@@ -1009,7 +1012,7 @@ async fn challenge_issuance_is_independent_and_same_binding_reauthentication_reu
     handoff.request_digest = hash('b');
     handoff.account_handoff_grant = "s".repeat(40);
     handoff.issued_at = coauth_data::clock::SystemClock::default().now();
-    handoff.expires_at = handoff.issued_at + Duration::minutes(5);
+    handoff.expires_at = handoff.issued_at + jiff::SignedDuration::from_mins(5);
     handoff.lease_expires_at = handoff.expires_at;
     handoff.lease_id = "m".repeat(24);
     conn.batch_execute("BEGIN").await.unwrap();
@@ -1100,9 +1103,9 @@ async fn challenge_terminal_states_and_invalid_canonical_window_are_distinct() {
     let (handoff, input) = seed(&pool).await;
     let mut conn = pool.get().await.unwrap();
     for ttl in [
-        Duration::zero(),
-        Duration::nanoseconds(1),
-        Duration::seconds(301),
+        jiff::SignedDuration::ZERO,
+        jiff::SignedDuration::from_nanos(1),
+        jiff::SignedDuration::from_secs(301),
     ] {
         let mut invalid = input.clone();
         invalid.challenge_ttl = ttl;
@@ -1257,7 +1260,7 @@ async fn challenge_hour_budget_uses_durable_holder_scope_and_exact_window_bounda
         .await
         .unwrap();
     for n in 0..12 {
-        let at = now - Duration::minutes(55 - n * 5);
+        let at = now - jiff::SignedDuration::from_mins(55 - n * 5);
         assert_eq!(
             storage
                 .consume_holder_quota(
@@ -1281,7 +1284,7 @@ async fn challenge_hour_budget_uses_durable_holder_scope_and_exact_window_bounda
             "ak:did_core:webvh:zbudget",
             "holder",
             "challenge_issuance",
-            now + Duration::minutes(1),
+            now + jiff::SignedDuration::from_mins(1),
         )
         .await
         .unwrap();
@@ -1294,7 +1297,7 @@ async fn challenge_hour_budget_uses_durable_holder_scope_and_exact_window_bounda
                 "ak:did_core:webvh:zbudget",
                 "holder",
                 "challenge_issuance",
-                now + Duration::minutes(1)
+                now + jiff::SignedDuration::from_mins(1)
             )
             .await
             .unwrap(),
@@ -1308,7 +1311,7 @@ async fn challenge_hour_budget_uses_durable_holder_scope_and_exact_window_bounda
                 "ak:did_core:webvh:zbudget",
                 "holder",
                 "renewal",
-                now + Duration::minutes(1)
+                now + jiff::SignedDuration::from_mins(1)
             )
             .await
             .unwrap(),
@@ -1322,7 +1325,7 @@ async fn challenge_hour_budget_uses_durable_holder_scope_and_exact_window_bounda
                 "ak:did_core:webvh:zbudget",
                 "holder",
                 "challenge_issuance",
-                now + Duration::minutes(5)
+                now + jiff::SignedDuration::from_mins(5)
             )
             .await
             .unwrap(),

@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{BrowserSession, Client, Clock, Session, User};
 use coauth_oauth_types::scope::Scope;
 use rand_core::RngCore;
@@ -50,7 +50,7 @@ pub struct OAuthSessionFilter<'a> {
     client_kind: Option<ClientKind>,
     state: Option<OAuthSessionState>,
     scope: Option<&'a Scope>,
-    last_active_before: Option<DateTime<Utc>>,
+    last_active_before: Option<Timestamp>,
 }
 
 impl<'a> OAuthSessionFilter<'a> {
@@ -162,7 +162,7 @@ impl<'a> OAuthSessionFilter<'a> {
 
     /// Only return sessions with a last active time before the given time
     #[must_use]
-    pub fn with_last_active_before(mut self, last_active_before: DateTime<Utc>) -> Self {
+    pub fn with_last_active_before(mut self, last_active_before: Timestamp) -> Self {
         self.last_active_before = Some(last_active_before);
         self
     }
@@ -171,7 +171,7 @@ impl<'a> OAuthSessionFilter<'a> {
     ///
     /// Returns [`None`] if no client filter was set
     #[must_use]
-    pub fn last_active_before(&self) -> Option<DateTime<Utc>> {
+    pub fn last_active_before(&self) -> Option<Timestamp> {
         self.last_active_before
     }
 
@@ -347,7 +347,7 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn record_batch_activity(
             &mut self,
-            activity: Vec<(Ulid, DateTime<Utc>, Option<IpAddr>)>,
+            activity: Vec<(Ulid, Timestamp, Option<IpAddr>)>,
         ) -> Result<(), Self::Error>;
 
         /// Record the user agent of a [`Session`]
@@ -392,10 +392,10 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn cleanup_finished(
             &mut self,
-            since: Option<DateTime<Utc>>,
-            until: DateTime<Utc>,
+            since: Option<Timestamp>,
+            until: Timestamp,
             limit: usize,
-        ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error>;
+        ) -> Result<(usize, Option<Timestamp>), Self::Error>;
 
         /// Clear IP addresses from sessions inactive since the threshold
         ///
@@ -415,10 +415,10 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn cleanup_inactive_ips(
             &mut self,
-            since: Option<DateTime<Utc>>,
-            threshold: DateTime<Utc>,
+            since: Option<Timestamp>,
+            threshold: Timestamp,
             limit: usize,
-        ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error>;
+        ) -> Result<(usize, Option<Timestamp>), Self::Error>;
     }
 
     defaults {

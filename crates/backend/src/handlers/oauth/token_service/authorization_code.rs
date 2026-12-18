@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use chrono::Duration;
 use coauth_config::ArkretConfig;
 use coauth_data::{
     AuthorizationGrant, AuthorizationGrantStage, BoxRepository, BrowserSession, Client, Clock,
@@ -14,6 +13,7 @@ use coauth_oauth_types::requests::{AccessTokenResponse, AuthorizationCodeGrant, 
 use coauth_oauth_types::scope;
 use coauth_principal::ConnectorAdmin;
 use coauth_templates::{DeviceNameContext, TemplateContext as _, Templates};
+use jiff::SignedDuration;
 use tracing::{debug, error, warn};
 use ulid::Ulid;
 
@@ -117,7 +117,8 @@ pub(crate) async fn validate_authorization_code(
             return Err(AuthorizationCodeExchangeError::AlreadyExchanged {
                 grant_id: authz_grant.id,
                 session_id,
-                beyond_reuse_window: now - exchanged_at > Duration::microseconds(20 * 1000 * 1000),
+                beyond_reuse_window: now - exchanged_at
+                    > SignedDuration::from_micros(20 * 1000 * 1000),
             });
         }
         AuthorizationGrantStage::Pending => {
@@ -132,7 +133,7 @@ pub(crate) async fn validate_authorization_code(
             session_id,
             fulfilled_at,
         } => {
-            if now - fulfilled_at > Duration::microseconds(10 * 60 * 1000 * 1000) {
+            if now - fulfilled_at > SignedDuration::from_micros(10 * 60 * 1000 * 1000) {
                 warn!(
                     oauth_client.id = %client.id,
                     authorization_grant.id = %authz_grant.id,

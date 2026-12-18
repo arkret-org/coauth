@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use chrono::Duration;
 use coauth_config::{ArkretConfig, RateLimitingConfig};
 use coauth_data::clock::MockClock;
 use coauth_data::personal::session::PersonalSessionOwner;
@@ -32,6 +31,7 @@ use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
 use headers::{Authorization, ContentType, HeaderMapExt, HeaderValue};
 use hyper::header::{CONTENT_TYPE, COOKIE, SET_COOKIE};
 use hyper::{Request, Response, StatusCode};
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::SeedableRng;
 use salvo::prelude::*;
@@ -166,7 +166,7 @@ fn workspace_root() -> camino::Utf8PathBuf {
 
 pub fn test_site_config() -> SiteConfig {
     SiteConfig {
-        access_token_ttl: Duration::try_minutes(5).unwrap(),
+        access_token_ttl: jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap(),
         server_name: "example.com".to_owned(),
         policy_uri: Some("https://example.com/policy".parse().unwrap()),
         tos_uri: Some("https://example.com/tos".parse().unwrap()),
@@ -205,15 +205,15 @@ pub fn test_site_config() -> SiteConfig {
 /// Panics when `value` is not an RFC 3339 string or predates `since`.
 pub(crate) fn assert_stamped_since(
     value: &serde_json::Value,
-    since: chrono::DateTime<chrono::Utc>,
+    since: arkret_canonical::Timestamp,
     field: &str,
 ) {
     let text = value
         .as_str()
         .unwrap_or_else(|| panic!("{field} must carry an instant, got {value}"));
-    let stamped = chrono::DateTime::parse_from_rfc3339(text)
-        .unwrap_or_else(|error| panic!("{field} must be RFC 3339: {error}"))
-        .with_timezone(&chrono::Utc);
+    let stamped = text
+        .parse::<arkret_canonical::Timestamp>()
+        .unwrap_or_else(|error| panic!("{field} must be RFC 3339: {error}"));
     assert!(
         stamped >= since,
         "{field} must be stamped at request time, got {stamped} before {since}"
@@ -281,7 +281,7 @@ fn stabilize_text(
     text: &str,
     placeholders: &mut std::collections::HashMap<String, String>,
 ) -> String {
-    if chrono::DateTime::parse_from_rfc3339(text).is_ok() {
+    if text.parse::<arkret_canonical::Timestamp>().is_ok() {
         return placeholder_for(text, "timestamp", placeholders);
     }
 
@@ -930,7 +930,7 @@ impl TestState {
             &binding,
             arkret_models_kernel::objects::account_status::AccountStatus::Active,
             None,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             &self.account_status_issuer_context(),
         )
         .await
@@ -943,7 +943,7 @@ impl TestState {
     /// Configure a real service inception and independently verified history.
     /// All Account and registered peer coordinates derive from that original.
     pub fn configure_status_issuer_webvh(&mut self) -> arkret_wire::DidCoreId {
-        self.clock = Arc::new(MockClock::new(chrono::Utc::now()));
+        self.clock = Arc::new(MockClock::new(arkret_canonical::Timestamp::now()));
         let endpoint: url::Url = format!("https://status-issuer-{}.example/", unique_test_nonce())
             .parse()
             .unwrap();
@@ -972,7 +972,7 @@ impl TestState {
         prepared: &arkret_signatures::webvh::PreparedInception,
         endpoint: url::Url,
     ) -> arkret_wire::DidCoreId {
-        self.clock = Arc::new(MockClock::new(chrono::Utc::now()));
+        self.clock = Arc::new(MockClock::new(arkret_canonical::Timestamp::now()));
         self.arkret_config.runtime_owning_station_identity =
             coauth_config::RuntimeOwningStationIdentity::fixture(&prepared.did);
         self.arkret_config.stations[0].endpoint = endpoint.clone();

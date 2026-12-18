@@ -26,9 +26,9 @@
 //! intent is durably recorded, not that physical erasure completed —
 //! completion is observed through the account-status read surface and the
 //! erasure receipt rail.
-use arkret_models_kernel::objects::account_status::AccountStatus;
+use arkret_canonical::Timestamp;
 use arkret_models_identity::{AccountRequestErasureRequestBody, AccountRequestErasureResponseBody};
-use chrono::{DateTime, Utc};
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use coauth_config::ArkretConfig;
 use coauth_data::queue::{
     AccountProjectionRewriteJob, DeactivateUserJob, QueueJobRepositoryExt as _,
@@ -194,7 +194,7 @@ pub(crate) async fn accept_erasure_request(
     keyring: &Keyring,
     station: &dyn ConnectorAdmin,
     user: &User,
-    last_authenticated_at: Option<DateTime<Utc>>,
+    last_authenticated_at: Option<Timestamp>,
     body: &AccountRequestErasureRequestBody,
     issuer_context: &crate::services::account_status_publication::AccountStatusIssuerContext,
 ) -> Result<Vec<u8>, ArkretRouteError> {
@@ -381,7 +381,7 @@ async fn current_erasure_caller(
     clock: &dyn Clock,
     arkret_config: &ArkretConfig,
     user: &User,
-    last_authenticated_at: Option<DateTime<Utc>>,
+    last_authenticated_at: Option<Timestamp>,
 ) -> Result<User, ArkretRouteError> {
     let current_user = repo
         .user()
@@ -396,9 +396,8 @@ async fn current_erasure_caller(
     let fresh = arkret_config
         .erasure_request_max_auth_age
         .is_some_and(|max_age| {
-            last_authenticated_at.is_some_and(|authenticated_at| {
-                now.signed_duration_since(authenticated_at) <= max_age
-            })
+            last_authenticated_at
+                .is_some_and(|authenticated_at| now.duration_since(authenticated_at) <= max_age)
         });
     if !fresh {
         return Err(ArkretRouteError::coded(
@@ -415,7 +414,7 @@ async fn replay_or_pending(
     clock: &dyn Clock,
     arkret_config: &ArkretConfig,
     user: &User,
-    last_authenticated_at: Option<DateTime<Utc>>,
+    last_authenticated_at: Option<Timestamp>,
     request_digest: &str,
     existing: Option<coauth_data::UserErasureRequest>,
 ) -> Result<Vec<u8>, ArkretRouteError> {
@@ -486,9 +485,9 @@ fn already_pending() -> ArkretRouteError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Utc};
     use coauth_data::SystemClock;
     use hyper::Request;
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
     use ulid::Ulid;
@@ -517,7 +516,7 @@ mod tests {
 
     fn fresh_config(state: &TestState) -> ArkretConfig {
         let mut config = state.arkret_config.clone();
-        config.erasure_request_max_auth_age = Duration::try_minutes(10);
+        config.erasure_request_max_auth_age = jiff::SignedDuration::from_secs(10).checked_mul(60);
         config
     }
 
@@ -574,7 +573,7 @@ mod tests {
             &binding,
             status,
             None,
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
             &state.account_status_issuer_context(),
         )
         .await
@@ -599,7 +598,7 @@ mod tests {
         state: &TestState,
         config: &ArkretConfig,
         user: &User,
-        last_authenticated_at: Option<chrono::DateTime<Utc>>,
+        last_authenticated_at: Option<arkret_canonical::Timestamp>,
         body: &AccountRequestErasureRequestBody,
     ) -> Result<Vec<u8>, ArkretRouteError> {
         let mut repo = state.repository().await.unwrap();
@@ -666,9 +665,15 @@ mod tests {
         // No `erasure_request_max_auth_age` configured: even a
         // just-authenticated session fails closed (§8.1: zero writes).
         let body = request_body();
-        let error = call(&state, &state.arkret_config, &user, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &state.arkret_config,
+            &user,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&error, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
         assert_zero_writes(&state, &user, body.request_id.as_str()).await;
     }
@@ -686,7 +691,12 @@ mod tests {
         let config = fresh_config(&state);
 
         let body = request_body();
-        let stale = Some(Utc::now() - Duration::try_hours(2).unwrap());
+        let stale = Some(
+            arkret_canonical::Timestamp::now()
+                - jiff::SignedDuration::from_secs(2)
+                    .checked_mul(3600)
+                    .unwrap(),
+        );
         let error = call(&state, &config, &user, stale, &body)
             .await
             .unwrap_err();
@@ -711,9 +721,15 @@ mod tests {
         let config = fresh_config(&state);
 
         let body = request_body();
-        let first = call(&state, &config, &user, Some(Utc::now()), &body)
-            .await
-            .unwrap();
+        let first = call(
+            &state,
+            &config,
+            &user,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap();
         let outcome: serde_json::Value = serde_json::from_slice(&first).unwrap();
         assert_acceptance_outcome(&outcome);
         assert_eq!(outcome["request_id"], body.request_id.as_str());
@@ -755,14 +771,26 @@ mod tests {
         repo.cancel().await.ok();
 
         assert_eq!(intent.canonical_outcome, first);
-        let error = call(&state, &config, &reloaded, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &config,
+            &reloaded,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
         // A stale captured Active user cannot bypass the current issuer gate.
-        let error = call(&state, &config, &user, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &config,
+            &user,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
         let mut repo = state.repository().await.unwrap();
         let retained = repo
@@ -794,7 +822,7 @@ mod tests {
             &state,
             &config,
             &reloaded,
-            Some(Utc::now()),
+            Some(arkret_canonical::Timestamp::now()),
             &request_body(),
         )
         .await
@@ -824,24 +852,36 @@ mod tests {
                 user_id: user.id,
                 request_digest: "sha256:different-canonical-bytes".to_owned(),
                 canonical_outcome: b"{}".to_vec(),
-                recorded_at: Utc::now(),
+                recorded_at: arkret_canonical::Timestamp::now(),
                 withdrawal_window_ends_at: None,
             })
             .await
             .unwrap();
         repo.save().await.unwrap();
 
-        let error = call(&state, &config, &user, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &config,
+            &user,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&error, arkret_wire::ErrorCode::DUPLICATE_CONFLICT);
 
         // Another account replaying a foreign request_id is also a conflict,
         // never a cross-account replay of the stored outcome.
         let other = seed_account(&state).await;
-        let error = call(&state, &config, &other, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &config,
+            &other,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&error, arkret_wire::ErrorCode::DUPLICATE_CONFLICT);
     }
 
@@ -858,7 +898,7 @@ mod tests {
         let config = fresh_config(&state);
         let body = request_body();
         let clock = SystemClock::default();
-        let authenticated_at = Some(Utc::now());
+        let authenticated_at = Some(arkret_canonical::Timestamp::now());
         let mut earlier_transaction = state.repository().await.unwrap();
         let captured_active = current_erasure_caller(
             &mut earlier_transaction,
@@ -923,7 +963,8 @@ mod tests {
             .unwrap();
         let user = seed_account(&state).await;
         let body = request_body();
-        let recorded_at = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+        let recorded_at =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let mut repo = state.repository().await.unwrap();
         let binding = repo
             .principal_did()
@@ -954,21 +995,35 @@ mod tests {
             &state,
             &fresh_config(&state),
             &user,
-            Some(Utc::now()),
+            Some(arkret_canonical::Timestamp::now()),
             &body,
         )
         .await
         .unwrap();
         assert_eq!(replay, original);
-        for authentication in [None, Some(Utc::now() - Duration::try_hours(2).unwrap())] {
+        for authentication in [
+            None,
+            Some(
+                arkret_canonical::Timestamp::now()
+                    - jiff::SignedDuration::from_secs(2)
+                        .checked_mul(3600)
+                        .unwrap(),
+            ),
+        ] {
             let refused = call(&state, &fresh_config(&state), &user, authentication, &body)
                 .await
                 .unwrap_err();
             assert_coded(&refused, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
         }
-        let refused = call(&state, &state.arkret_config, &user, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let refused = call(
+            &state,
+            &state.arkret_config,
+            &user,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&refused, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
         let mut repo = state.repository().await.unwrap();
         let retained = repo
@@ -1004,7 +1059,7 @@ mod tests {
                 user_id: user.id,
                 request_digest: live.canonical_request_digest().unwrap().to_string(),
                 canonical_outcome: b"{}".to_vec(),
-                recorded_at: Utc::now(),
+                recorded_at: arkret_canonical::Timestamp::now(),
                 withdrawal_window_ends_at: None,
             })
             .await
@@ -1012,9 +1067,15 @@ mod tests {
         repo.save().await.unwrap();
 
         let second = request_body();
-        let error = call(&state, &config, &user, Some(Utc::now()), &second)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &config,
+            &user,
+            Some(arkret_canonical::Timestamp::now()),
+            &second,
+        )
+        .await
+        .unwrap_err();
         match &error {
             ArkretRouteError::CodedDetailed { code, details, .. } => {
                 assert_eq!(*code, arkret_wire::ErrorCode::FAILED_PRECONDITION);
@@ -1049,7 +1110,7 @@ mod tests {
             &state,
             &config,
             &suspended,
-            Some(Utc::now()),
+            Some(arkret_canonical::Timestamp::now()),
             &request_body(),
         )
         .await
@@ -1060,9 +1121,15 @@ mod tests {
         // soft_logged_out: admitted.
         let user = seed_account(&state).await;
         let soft = force_status(&state, &user, AccountStatus::SoftLoggedOut).await;
-        let accepted = call(&state, &config, &soft, Some(Utc::now()), &request_body())
-            .await
-            .unwrap();
+        let accepted = call(
+            &state,
+            &config,
+            &soft,
+            Some(arkret_canonical::Timestamp::now()),
+            &request_body(),
+        )
+        .await
+        .unwrap();
         let outcome: serde_json::Value = serde_json::from_slice(&accepted).unwrap();
         assert_acceptance_outcome(&outcome);
 
@@ -1071,9 +1138,15 @@ mod tests {
         let user = seed_account(&state).await;
         let locked = force_status(&state, &user, AccountStatus::Locked).await;
         let body = request_body();
-        let error = call(&state, &config, &locked, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &config,
+            &locked,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_LOCKED);
         assert_zero_writes(&state, &locked, body.request_id.as_str()).await;
 
@@ -1081,9 +1154,15 @@ mod tests {
         let user = seed_account(&state).await;
         let deactivated = force_status(&state, &user, AccountStatus::Deactivated).await;
         let body = request_body();
-        let error = call(&state, &config, &deactivated, Some(Utc::now()), &body)
-            .await
-            .unwrap_err();
+        let error = call(
+            &state,
+            &config,
+            &deactivated,
+            Some(arkret_canonical::Timestamp::now()),
+            &body,
+        )
+        .await
+        .unwrap_err();
         assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED);
         assert_zero_writes(&state, &deactivated, body.request_id.as_str()).await;
     }
@@ -1097,7 +1176,8 @@ mod tests {
         let mut state = TestState::from_pool_with_station(pool.clone())
             .await
             .unwrap();
-        state.arkret_config.erasure_request_max_auth_age = Duration::try_minutes(10);
+        state.arkret_config.erasure_request_max_auth_age =
+            jiff::SignedDuration::from_secs(10).checked_mul(60);
 
         let mut repo = state.repository().await.unwrap();
         let clock = SystemClock::default();

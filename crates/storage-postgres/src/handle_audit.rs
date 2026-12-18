@@ -1,8 +1,8 @@
 //! PostgreSQL implementation of the append-only [`HandleAuditRepository`].
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::audit::{
     HandleAuditEvent, HandleAuditEventType, HandleAuditRepository, NewHandleAuditEvent,
 };
@@ -50,7 +50,7 @@ struct HandleAuditRow {
     claim_digest: Option<String>,
     details: serde_json::Value,
     actor_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<HandleAuditRow> for HandleAuditEvent {
@@ -92,7 +92,7 @@ struct InsertableHandleAudit {
     claim_digest: Option<String>,
     details: serde_json::Value,
     actor_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 fn event_type_to_db(event_type: &HandleAuditEventType) -> String {

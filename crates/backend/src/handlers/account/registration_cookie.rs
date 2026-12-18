@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{Clock, UserRegistration};
+use jiff::SignedDuration;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
@@ -13,7 +14,7 @@ use crate::salvo_utils::cookies::{CookieExpiration, CookieJar};
 static COOKIE_NAME: &str = "user-registration-sessions";
 
 /// Sessions expire after an hour
-static SESSION_MAX_TIME: Duration = Duration::hours(1);
+static SESSION_MAX_TIME: SignedDuration = SignedDuration::from_hours(1);
 
 /// The content of the cookie, which stores a list of user registration IDs
 #[derive(Serialize, Deserialize, Default, Debug)]
@@ -55,12 +56,12 @@ impl UserRegistrationSessions {
         }
     }
 
-    fn expire(mut self, now: DateTime<Utc>) -> Self {
+    fn expire(mut self, now: Timestamp) -> Self {
         self.0.retain(|id| {
             let Ok(ts) = id.timestamp_ms().try_into() else {
                 return false;
             };
-            let Some(when) = DateTime::from_timestamp_millis(ts) else {
+            let Some(when) = arkret_canonical::Timestamp::from_millisecond(ts).ok() else {
                 return false;
             };
             now - when < SESSION_MAX_TIME

@@ -1,13 +1,14 @@
 //! A module containing the PostgreSQL implementation of the
 //! [`QueueJobRepository`].
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::queue::{AbandonedJob, Job, QueueJobRepository, Worker};
 use coauth_data::{Clock, new_id};
 use diesel::prelude::*;
 use diesel::sql_types::{Array, BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
 use horme::RunQueryDsl;
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use ulid::Ulid;
 use uuid::Uuid;
@@ -89,9 +90,9 @@ struct AbandonedJobResult {
     #[diesel(sql_type = DieselUuid)]
     started_by: Uuid,
     #[diesel(sql_type = Timestamptz)]
-    started_at: DateTime<Utc>,
+    started_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    worker_shutdown_at: DateTime<Utc>,
+    worker_shutdown_at: Timestamp,
 }
 
 impl TryFrom<AbandonedJobResult> for AbandonedJob {
@@ -126,7 +127,7 @@ struct NewJob {
     queue_name: String,
     payload: serde_json::Value,
     metadata: serde_json::Value,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Insertable row for scheduling a job at a later time.
@@ -137,10 +138,10 @@ struct NewScheduledJob {
     queue_name: String,
     payload: serde_json::Value,
     metadata: serde_json::Value,
-    scheduled_at: Option<DateTime<Utc>>,
+    scheduled_at: Option<Timestamp>,
     schedule_name: Option<String>,
     status: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -203,7 +204,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         queue_name: &str,
         payload: serde_json::Value,
         metadata: serde_json::Value,
-        scheduled_at: DateTime<Utc>,
+        scheduled_at: Timestamp,
         schedule_name: Option<&str>,
     ) -> Result<(), Self::Error> {
         let created_at = clock.now();
@@ -369,7 +370,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         rng: &mut (dyn RngCore + Send),
         clock: &dyn Clock,
         id: Ulid,
-        delay: Duration,
+        delay: SignedDuration,
     ) -> Result<(), Self::Error> {
         let now = clock.now();
         let scheduled_at = now + delay;
@@ -552,9 +553,9 @@ struct UuidRow {
 mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use chrono::Duration;
     use coauth_data::clock::MockClock;
     use coauth_data::{RepositoryAccess as _, RepositoryFactory as _};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
 
@@ -605,11 +606,11 @@ mod tests {
             .unwrap();
         let job = reserved.into_iter().next().expect("reserved one job");
 
-        clock.advance(Duration::minutes(3));
+        clock.advance(SignedDuration::from_mins(3));
 
         let dead_workers = repo
             .queue_worker()
-            .shutdown_dead_workers(&clock, Duration::minutes(2))
+            .shutdown_dead_workers(&clock, SignedDuration::from_mins(2))
             .await
             .unwrap();
         assert_eq!(dead_workers.len(), 1);
@@ -627,7 +628,7 @@ mod tests {
         assert_eq!(abandoned_jobs[0].started_by, worker.id);
 
         repo.queue_job()
-            .retry(&mut rng, &clock, job.id, Duration::zero())
+            .retry(&mut rng, &clock, job.id, SignedDuration::ZERO)
             .await
             .unwrap();
         assert_eq!(

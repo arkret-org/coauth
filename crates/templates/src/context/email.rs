@@ -3,10 +3,10 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 
-use chrono::Duration;
 use coauth_data::{
     BrowserSession, User, UserEmailAuthenticationCode, UserRecoverySession, UserRegistration,
 };
+use jiff::SignedDuration;
 use rand_core::RngCore as Rng;
 use serde::Serialize;
 
@@ -48,7 +48,7 @@ impl EmailRecoveryContext {
 
 impl TemplateContext for EmailRecoveryContext {
     fn sample<R: Rng>(
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
         rng: &mut R,
         _locales: &[coauth_i18n::Locale],
     ) -> BTreeMap<SampleIdentifier, Self> {
@@ -119,7 +119,7 @@ impl EmailVerificationContext {
 
 impl TemplateContext for EmailVerificationContext {
     fn sample<R: Rng>(
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
         rng: &mut R,
         _locales: &[coauth_i18n::Locale],
     ) -> BTreeMap<SampleIdentifier, Self> {
@@ -131,8 +131,10 @@ impl TemplateContext for EmailVerificationContext {
                         id: coauth_data::new_id(now, rng),
                         user_email_authentication_id: coauth_data::new_id(now, rng),
                         code: "123456".to_owned(),
-                        created_at: now - Duration::try_minutes(5).unwrap(),
-                        expires_at: now + Duration::try_minutes(25).unwrap(),
+                        created_at: now
+                            - jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap(),
+                        expires_at: now
+                            + jiff::SignedDuration::from_secs(25).checked_mul(60).unwrap(),
                     };
 
                     Self {

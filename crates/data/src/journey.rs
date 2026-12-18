@@ -16,7 +16,7 @@
 //! object; it is now "journey" precisely so the two cannot be conflated. Do
 //! not reintroduce `strand` as a name for anything in this module.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -71,9 +71,9 @@ pub struct JourneyDefinition {
     /// looks for templates under this key instead of the default.
     pub template_override: Option<String>,
     /// Timestamp when this definition was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Timestamp when this definition was last modified.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 // ---------------------------------------------------------------------------
@@ -206,7 +206,7 @@ pub struct JourneyStageBinding {
     /// evaluates this to decide whether the stage should run.
     pub policy_expression: Option<Value>,
     /// Timestamp when this binding was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 // ---------------------------------------------------------------------------
@@ -235,13 +235,13 @@ pub struct JourneySession {
     /// User agent string of the user's browser/client.
     pub user_agent: Option<String>,
     /// Timestamp when this session was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Timestamp when this session was last updated.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
     /// Timestamp when this session expires.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     /// Timestamp when the session reached a terminal status, if any.
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
 }
 
 /// Journey session lifecycle status.

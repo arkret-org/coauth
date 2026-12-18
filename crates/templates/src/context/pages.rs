@@ -45,7 +45,7 @@ impl AppContext {
 
 impl TemplateContext for AppContext {
     fn sample<R: Rng>(
-        _now: chrono::DateTime<chrono::Utc>,
+        _now: arkret_canonical::Timestamp,
         _rng: &mut R,
         _locales: &[coauth_i18n::Locale],
     ) -> BTreeMap<SampleIdentifier, Self> {
@@ -136,7 +136,7 @@ impl ErrorContext {
 
 impl TemplateContext for ErrorContext {
     fn sample<R: Rng>(
-        _now: chrono::DateTime<chrono::Utc>,
+        _now: arkret_canonical::Timestamp,
         _rng: &mut R,
         _locales: &[coauth_i18n::Locale],
     ) -> BTreeMap<SampleIdentifier, Self> {

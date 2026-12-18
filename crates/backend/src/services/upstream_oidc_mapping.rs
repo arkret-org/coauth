@@ -25,9 +25,10 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_jose::jwk::PublicJsonWebKeySet;
+use jiff::SignedDuration;
 use serde_json::Value;
 use thiserror::Error;
 
@@ -35,7 +36,7 @@ use crate::oidc_client::requests::jose::{JwtVerificationData, verify_signed_jwt}
 
 /// Maximum tolerated absolute clock skew between token timestamps and
 /// local clock (5 minutes).
-pub const MAX_TOKEN_CLOCK_SKEW: Duration = Duration::minutes(5);
+pub const MAX_TOKEN_CLOCK_SKEW: SignedDuration = SignedDuration::from_mins(5);
 
 /// Mapping rule: which raw upstream claim feeds which canonical Arkret field.
 ///
@@ -159,7 +160,7 @@ pub fn map_upstream_id_token(
     issuer: &str,
     id_token: &str,
     policy_set: &TrustedIssuerPolicySet,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<MappedUpstreamIdentity, MappingError> {
     let policy = policy_set
         .find(issuer)
@@ -185,8 +186,8 @@ pub fn map_upstream_id_token(
 
     // exp / iat skew checks (5min window).
     if let Some(exp) = claims.get("exp").and_then(Value::as_i64) {
-        let now_ts = now.timestamp();
-        if exp + MAX_TOKEN_CLOCK_SKEW.num_seconds() < now_ts {
+        let now_ts = now.as_second();
+        if exp + MAX_TOKEN_CLOCK_SKEW.as_secs() < now_ts {
             return Err(MappingError::ClockSkew {
                 field: "exp",
                 token: exp,
@@ -197,8 +198,8 @@ pub fn map_upstream_id_token(
         return Err(MappingError::MissingClaim("exp"));
     }
     if let Some(iat) = claims.get("iat").and_then(Value::as_i64) {
-        let now_ts = now.timestamp();
-        if iat - MAX_TOKEN_CLOCK_SKEW.num_seconds() > now_ts {
+        let now_ts = now.as_second();
+        if iat - MAX_TOKEN_CLOCK_SKEW.as_secs() > now_ts {
             return Err(MappingError::ClockSkew {
                 field: "iat",
                 token: iat,
@@ -260,7 +261,7 @@ mod tests {
             "https://example.com",
             "irrelevant",
             &TrustedIssuerPolicySet::default(),
-            Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .expect_err("must fail with empty policy set");
         assert!(matches!(err, MappingError::UntrustedIssuer(_)));

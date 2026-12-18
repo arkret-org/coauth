@@ -1,13 +1,14 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::Hash;
 use arkret_models_identity::{
     Handle, HandleClaim as HandleClaimPayload, HandleClaimCore, HandleClaimKind, HandleClaimStatus,
     HandleClaimVariant, HandleVisibility, handle_claim_proof_signing_bytes,
 };
 use arkret_wire::{Audience, PayloadProof, PayloadProofPurpose, SchemaId};
-use chrono::{DateTime, Duration, Utc};
 use coauth_config::ArkretConfig;
 use coauth_data::{Clock, UrlBuilder, User};
 use coauth_keyring::Keyring;
+use jiff::SignedDuration;
 
 use super::*;
 use crate::arkret_key_bridge::{SdkSigningKey, sdk_signing_key_from_seed_bytes};
@@ -20,7 +21,7 @@ use crate::services::station_trust::{owning_station_did_for, owning_station_id_f
 pub struct HandleClaimMaterial {
     pub payload: HandleClaimPayload,
     pub claim_digest: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// TTL applied to handle claim JWTs. Short by design — claims are meant
@@ -77,7 +78,10 @@ pub(crate) fn issue_handle_claim(
     aliases.retain(|s| seen.insert(s.clone()));
 
     let now = clock.now();
-    let expires_at = now + Duration::try_minutes(HANDLE_CLAIM_TTL_MINUTES).unwrap();
+    let expires_at = now
+        + jiff::SignedDuration::from_secs(HANDLE_CLAIM_TTL_MINUTES)
+            .checked_mul(60)
+            .unwrap();
 
     let claim = match claim_kind {
         HandleClaimKind::HandleBinding => HandleClaimVariant::HandleBinding,
@@ -142,7 +146,7 @@ pub(crate) fn issue_handle_claim(
             &signing_key,
         )?,
     ];
-    let cache_expires_at = now + Duration::try_minutes(5).unwrap();
+    let cache_expires_at = now + jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap();
     let mut final_payload = HandleClaimPayload {
         schema: SchemaId::HANDLE_CLAIM_V1.to_owned(),
         claim: core,
@@ -180,7 +184,7 @@ pub(crate) fn issue_handle_claim(
 fn handle_claim_proof(
     payload_digest: Hash,
     proof_purpose: PayloadProofPurpose,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     audience: Option<&str>,
     verification_method: arkret_wire::DidUrl,
     signing_key: &SdkSigningKey,

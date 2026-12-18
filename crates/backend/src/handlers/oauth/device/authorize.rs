@@ -1,10 +1,10 @@
-use chrono::Duration;
 use coauth_data::oauth::OAuthDeviceCodeGrantParams;
 use coauth_oauth_types::errors::{ClientError, ClientErrorCode};
 use coauth_oauth_types::requests::{
     DeviceAuthorizationRequest, DeviceAuthorizationResponse, GrantType,
 };
 use coauth_oauth_types::scope::ScopeToken;
+use jiff::SignedDuration;
 use rand::distributions::{Alphanumeric, DistString};
 use salvo::Extractible;
 use salvo::prelude::*;
@@ -164,7 +164,7 @@ async fn handle_post(
         // TODO: Is this really how we do empty scopes?
         .unwrap_or(std::iter::empty::<ScopeToken>().collect());
 
-    let expires_in = Duration::microseconds(20 * 60 * 1000 * 1000);
+    let expires_in = SignedDuration::from_micros(20 * 60 * 1000 * 1000);
 
     let ip_address = activity_tracker.ip();
 
@@ -202,7 +202,7 @@ async fn handle_post(
         verification_uri: url_builder.device_code_link(),
         verification_uri_complete: Some(url_builder.device_code_link_full(device_code.user_code)),
         expires_in,
-        interval: Some(Duration::microseconds(5 * 1000 * 1000)),
+        interval: Some(SignedDuration::from_micros(5 * 1000 * 1000)),
     };
 
     Ok(response)

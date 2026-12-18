@@ -13,7 +13,7 @@ publish.workspace = true
 [dependencies]
 arkret-canonical = { workspace = true }
 base64ct = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-iana = { workspace = true }
 digest = { workspace = true }
 ecdsa = { workspace = true }

@@ -1,10 +1,10 @@
 //! A module containing the PostgreSQL implementation of the user-related
 //! repositories
 
+use arkret_canonical::Timestamp;
 use arkret_locale::UiLocale;
 use arkret_models_kernel::objects::account_status::AccountStatus;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::user::{UserFilter, UserRepository};
 use coauth_data::{Clock, Pagination, User, UserPatch, UserProfilePatch, new_id};
 use diesel::prelude::*;
@@ -82,7 +82,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         status
     }
 
-    fn apply_status_timestamps(user: &mut User, now: DateTime<Utc>) {
+    fn apply_status_timestamps(user: &mut User, now: Timestamp) {
         match user.status {
             AccountStatus::Active | AccountStatus::SoftLoggedOut | AccountStatus::Suspended => {
                 user.locked_at = None;
@@ -131,11 +131,11 @@ macro_rules! select_user_columns {
 pub(crate) struct UserRow {
     id: Uuid,
     localpart: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
     status: String,
-    locked_at: Option<DateTime<Utc>>,
-    deactivated_at: Option<DateTime<Utc>>,
+    locked_at: Option<Timestamp>,
+    deactivated_at: Option<Timestamp>,
     can_request_admin: bool,
     display_name: Option<String>,
     avatar_url: Option<String>,
@@ -185,8 +185,8 @@ impl TryFrom<UserRow> for User {
 struct NewUser {
     id: Uuid,
     localpart: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[async_trait]
@@ -465,13 +465,13 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         user.locked_at = None;
         #[allow(clippy::disallowed_methods)] // trait signature doesn't expose a Clock
         {
-            user.updated_at = Utc::now();
+            user.updated_at = arkret_canonical::Timestamp::now();
         }
 
         let rows_affected = diesel::update(users::table.find(Uuid::from(user.id)))
             .set((
                 users::status.eq(user.status.as_str()),
-                users::locked_at.eq(None::<DateTime<Utc>>),
+                users::locked_at.eq(None::<Timestamp>),
                 users::updated_at.eq(user.updated_at),
             ))
             .execute(self.conn)
@@ -509,7 +509,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         user.can_request_admin = can_request_admin;
         #[allow(clippy::disallowed_methods)] // trait signature doesn't expose a Clock
         {
-            user.updated_at = Utc::now();
+            user.updated_at = arkret_canonical::Timestamp::now();
         }
 
         let rows_affected = diesel::update(users::table.find(Uuid::from(user.id)))

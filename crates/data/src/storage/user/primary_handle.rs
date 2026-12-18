@@ -1,6 +1,6 @@
 //! Versioned holder preference repository for DID `metadata.primary_handle`.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{
     Clock, NewUserPrimaryHandlePreference, UserPrimaryHandlePreference, VerifiedUserHandleClaim,
 };
@@ -25,7 +25,7 @@ repository_impl! {
         async fn at(
             &mut self,
             user_id: Ulid,
-            evaluated_at: DateTime<Utc>,
+            evaluated_at: Timestamp,
         ) -> Result<Option<UserPrimaryHandlePreference>, Self::Error>;
 
         /// Find active verified claim evidence for `handle` owned by `user_id`.
@@ -33,7 +33,7 @@ repository_impl! {
             &mut self,
             user_id: Ulid,
             handle: &str,
-            evaluated_at: DateTime<Utc>,
+            evaluated_at: Timestamp,
         ) -> Result<Option<VerifiedUserHandleClaim>, Self::Error>;
 
         /// Replace the current preference with a new version.

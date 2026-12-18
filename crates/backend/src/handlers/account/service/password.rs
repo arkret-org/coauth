@@ -326,7 +326,7 @@ mod tests {
         }
 
         // Exact 63-byte password succeeds and commits.
-        clock.advance(chrono::Duration::seconds(5));
+        clock.advance(jiff::SignedDuration::from_secs(5));
         let pw63 = "k".repeat(62) + "9";
         change_password(
             repo_factory.create().await.unwrap(),

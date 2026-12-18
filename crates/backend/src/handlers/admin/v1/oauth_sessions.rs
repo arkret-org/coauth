@@ -356,9 +356,9 @@ pub async fn list_sessions(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::RepositoryAccess as _;
     use hyper::{Request, StatusCode};
+    use jiff::SignedDuration;
     use ulid::Ulid;
 
     use crate::handlers::test_utils::{
@@ -377,7 +377,7 @@ mod tests {
         let request = Request::post(format!("/_coauth/admin/oauth-sessions/{session_id}/finish"))
             .bearer(&token)
             .empty();
-        let before = chrono::Utc::now();
+        let before = arkret_canonical::Timestamp::now();
         let response = state.request(request).await;
         response.assert_status(StatusCode::OK);
         let body: serde_json::Value = response.json();
@@ -423,7 +423,9 @@ mod tests {
         repo.save().await.unwrap();
 
         // Move the clock forward
-        state.clock.advance(Duration::try_minutes(1).unwrap());
+        state
+            .clock
+            .advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
         let request = Request::post(format!(
             "/_coauth/admin/oauth-sessions/{}/finish",

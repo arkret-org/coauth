@@ -8,7 +8,7 @@ mod worker;
 
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::personal::session::PersonalSession;
 use coauth_data::{BoxRepositoryFactory, BrowserSession, Clock, Session};
 use tokio_util::sync::CancellationToken;
@@ -42,7 +42,7 @@ enum ActivityMessage {
     Record {
         kind: SessionKind,
         id: Ulid,
-        date_time: DateTime<Utc>,
+        date_time: Timestamp,
         ip: Option<IpAddr>,
     },
     Flush(tokio::sync::oneshot::Sender<()>),

@@ -229,9 +229,9 @@ pub async fn list_sessions(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use hyper::{Request, StatusCode};
     use insta::assert_json_snapshot;
+    use jiff::SignedDuration;
 
     use crate::handlers::test_utils::{
         RequestBuilderExt, ResponseExt, TestState, assert_stamped_since, setup, stable_json,
@@ -267,7 +267,7 @@ mod tests {
         ))
         .bearer(&token)
         .empty();
-        let before = chrono::Utc::now();
+        let before = arkret_canonical::Timestamp::now();
         let response = state.request(request).await;
         response.assert_status(StatusCode::OK);
         let body: serde_json::Value = response.json();
@@ -313,7 +313,9 @@ mod tests {
         repo.save().await.unwrap();
 
         // Move the clock forward
-        state.clock.advance(Duration::try_minutes(1).unwrap());
+        state
+            .clock
+            .advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
         let request = Request::post(format!(
             "/_coauth/admin/user-sessions/{}/finish",
@@ -424,7 +426,7 @@ mod tests {
             .add(&mut rng, &state.clock, "alice".to_owned())
             .await
             .unwrap();
-        state.clock.advance(Duration::minutes(1));
+        state.clock.advance(SignedDuration::from_mins(1));
 
         let bob = repo
             .user()
@@ -442,7 +444,7 @@ mod tests {
             .add(&mut rng, &state.clock, &bob, None)
             .await
             .unwrap();
-        state.clock.advance(Duration::minutes(1));
+        state.clock.advance(SignedDuration::from_mins(1));
         repo.browser_session()
             .finish(&state.clock, session)
             .await

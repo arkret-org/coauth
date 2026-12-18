@@ -1,6 +1,6 @@
+use arkret_canonical::Timestamp;
 use arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody;
 use arkret_wire::Hash;
-use chrono::{DateTime, Utc};
 use coauth_data::{BrowserSession, Session, User, UserRecoverySession};
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
@@ -507,7 +507,7 @@ impl InsertableJob for ExpireInactiveSessionsJob {
 /// Expire inactive OAuth sessions
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct ExpireInactiveOAuthSessionsJob {
-    threshold: DateTime<Utc>,
+    threshold: Timestamp,
     after: Option<Ulid>,
 }
 
@@ -518,7 +518,7 @@ impl ExpireInactiveOAuthSessionsJob {
     ///
     /// * `threshold` - The threshold to expire sessions at
     #[must_use]
-    pub fn new(threshold: DateTime<Utc>) -> Self {
+    pub fn new(threshold: Timestamp) -> Self {
         Self {
             threshold,
             after: None,
@@ -527,7 +527,7 @@ impl ExpireInactiveOAuthSessionsJob {
 
     /// Get the threshold to expire sessions at
     #[must_use]
-    pub fn threshold(&self) -> DateTime<Utc> {
+    pub fn threshold(&self) -> Timestamp {
         self.threshold
     }
 
@@ -564,7 +564,7 @@ impl InsertableJob for ExpireInactiveOAuthSessionsJob {
 /// Expire inactive user sessions
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ExpireInactiveUserSessionsJob {
-    threshold: DateTime<Utc>,
+    threshold: Timestamp,
     after: Option<Ulid>,
 }
 
@@ -575,7 +575,7 @@ impl ExpireInactiveUserSessionsJob {
     ///
     /// * `threshold` - The threshold to expire sessions at
     #[must_use]
-    pub fn new(threshold: DateTime<Utc>) -> Self {
+    pub fn new(threshold: Timestamp) -> Self {
         Self {
             threshold,
             after: None,
@@ -584,7 +584,7 @@ impl ExpireInactiveUserSessionsJob {
 
     /// Get the threshold to expire sessions at
     #[must_use]
-    pub fn threshold(&self) -> DateTime<Utc> {
+    pub fn threshold(&self) -> Timestamp {
         self.threshold
     }
 

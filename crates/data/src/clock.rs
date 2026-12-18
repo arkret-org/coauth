@@ -7,26 +7,26 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 
 /// A source of "current" timestamps.
 ///
 /// Implementors must be safe to share across threads.
 pub trait Clock: Send + Sync {
     /// Return the current instant as a UTC datetime.
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> Timestamp;
 }
 
 // Delegate through `Arc` so that cloned handles share the same clock.
 impl<C: Clock + Send + ?Sized> Clock for Arc<C> {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         (**self).now()
     }
 }
 
 // Delegate through `Box` so that trait-object holders can call `now()`.
 impl<C: Clock + ?Sized> Clock for Box<C> {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         (**self).now()
     }
 }
@@ -38,9 +38,9 @@ pub struct SystemClock {
 }
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         #[allow(clippy::disallowed_methods)]
-        Utc::now()
+        arkret_canonical::Timestamp::now()
     }
 }
 
@@ -57,7 +57,7 @@ pub struct MockClock {
 impl Default for MockClock {
     /// Creates a mock clock pinned to 2022-01-16 14:40:00 UTC.
     fn default() -> Self {
-        let dt = chrono::TimeZone::with_ymd_and_hms(&Utc, 2022, 1, 16, 14, 40, 0).unwrap();
+        let dt = arkret_canonical::Timestamp::from_utc_calendar(2022, 1, 16, 14, 40, 0).unwrap();
         Self::new(dt)
     }
 }
@@ -65,9 +65,9 @@ impl Default for MockClock {
 impl MockClock {
     /// Build a mock clock starting at `start`.
     #[must_use]
-    pub fn new(start: DateTime<Utc>) -> Self {
+    pub fn new(start: Timestamp) -> Self {
         Self {
-            epoch_secs: AtomicI64::new(start.timestamp()),
+            epoch_secs: AtomicI64::new(start.as_second()),
         }
     }
 
@@ -75,22 +75,22 @@ impl MockClock {
     ///
     /// Negative durations are technically accepted by the underlying atomic
     /// add, but callers should treat this as moving time forward only.
-    pub fn advance(&self, delta: chrono::Duration) {
+    pub fn advance(&self, delta: jiff::SignedDuration) {
         self.epoch_secs
-            .fetch_add(delta.num_seconds(), Ordering::Relaxed);
+            .fetch_add(delta.as_secs(), Ordering::Relaxed);
     }
 }
 
 impl Clock for MockClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> Timestamp {
         let ts = self.epoch_secs.load(Ordering::Relaxed);
-        DateTime::from_timestamp(ts, 0).expect("stored timestamp is always valid")
+        arkret_canonical::Timestamp::from_parts(ts, 0).expect("stored timestamp is always valid")
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -111,7 +111,7 @@ mod tests {
         let clk = MockClock::default();
         let before = clk.now();
 
-        let step = Duration::seconds(10);
+        let step = SignedDuration::from_secs(10);
         clk.advance(step);
 
         let after = clk.now();

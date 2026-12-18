@@ -11,13 +11,14 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+arkret-canonical = { workspace = true }
 # Serialization & encoding
 # Data structures & utilities
 
 # Workspace crates
 arkret-identifiers = { workspace = true }
 base64ct = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-iana = { workspace = true }
 coauth-jose = { workspace = true }
 language-tags = { workspace = true }

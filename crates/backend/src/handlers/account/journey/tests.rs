@@ -1,5 +1,5 @@
-use chrono::Duration;
 use coauth_data::journey::JourneySessionStatus;
+use jiff::SignedDuration;
 use rand_core::SeedableRng as _;
 use salvo::test::{ResponseExt as _, TestClient};
 use serde_json::json;
@@ -10,8 +10,11 @@ async fn insert_session(status: JourneySessionStatus, expired: bool) -> Ulid {
     let mut rng = rand_chacha::ChaChaRng::seed_from_u64(906);
     let (definition, bindings) = crate::handlers::journey::default_recovery_journey(&mut rng);
     let plan = JourneyExecutor::plan(definition, bindings);
-    let id = coauth_data::new_id(Utc::now(), &mut rand_chacha::ChaChaRng::from_entropy());
-    let now = Utc::now();
+    let id = coauth_data::new_id(
+        arkret_canonical::Timestamp::now(),
+        &mut rand_chacha::ChaChaRng::from_entropy(),
+    );
+    let now = arkret_canonical::Timestamp::now();
     let session = JourneySession {
         id,
         journey_id: plan.journey.id,
@@ -24,9 +27,9 @@ async fn insert_session(status: JourneySessionStatus, expired: bool) -> Ulid {
         updated_at: now,
         expires_at: now
             + if expired {
-                Duration::seconds(-1)
+                SignedDuration::from_secs(-1)
             } else {
-                Duration::hours(1)
+                SignedDuration::from_hours(1)
             },
         completed_at: None,
     };

@@ -1,15 +1,15 @@
 //! Canonical account-first identity creation and binding.
+use arkret_models_identity::{
+    AccountBindingKind, AccountBindingReceipt, AccountBindingState, AccountHandoffAllowedOperation,
+    DidOperationSubmitResponseBody, DidOperationSubmitStatus, IdentityCreationLeaseState,
+    IdentityCreationOperationStatus, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
+};
 use arkret_models_kernel::account_operations::{
     AccountRegisterRequestBody, AccountRegisterResponseBody,
 };
 use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_kernel::principal_operations::PcrGenesisAdmissionInput;
 use arkret_models_kernel::session_grants::SessionGrantResponseBody;
-use arkret_models_identity::{
-    AccountBindingKind, AccountBindingReceipt, AccountBindingState, AccountHandoffAllowedOperation,
-    DidOperationSubmitResponseBody, DidOperationSubmitStatus, IdentityCreationLeaseState,
-    IdentityCreationOperationStatus, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
-};
 use coauth_data::RepositoryAccess as _;
 use coauth_data::account_handoff::{
     IdentityCreationBindingCommit, IdentityCreationRegisterReplay,
@@ -58,7 +58,7 @@ pub async fn account_register_endpoint(
     let mut replay_repo = depot.repo().await?;
     let mut grant = replay_repo
         .account_handoff()
-        .get_by_token(&handoff_token, chrono::Utc::now())
+        .get_by_token(&handoff_token, arkret_canonical::Timestamp::now())
         .await?
         .ok_or_else(|| {
             ArkretRouteError::coded(
@@ -214,7 +214,7 @@ pub async fn account_register_endpoint(
             origin: proof.origin.clone(),
             trust_domain: proof.trust_domain.clone(),
             handoff_grant_id: grant.id,
-            challenge_ttl: chrono::Duration::seconds(300),
+            challenge_ttl: jiff::SignedDuration::from_secs(300),
         };
         // This row and the first dispatch fence commit in a single transaction.
         // Replays use the frozen row and never extend an expired lease.
@@ -809,7 +809,7 @@ pub async fn account_register_endpoint(
                 target_session_grant_id: None,
                 grant_not_before: Some(now),
                 grant_expires_at: Some(now + depot.arkret_config()?.session_grant_ttl),
-                retained_until: now + chrono::Duration::days(7),
+                retained_until: now + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;
@@ -1156,7 +1156,7 @@ fn verify_founding_generation(
     event: &arkret_wire::Event,
     anchor: &arkret_models_identity::PrincipalRegistrationAnchor,
     account: &arkret_wire::AccountId,
-    at: chrono::DateTime<chrono::Utc>,
+    at: arkret_canonical::Timestamp,
 ) -> arkret_wire::Result<()> {
     use arkret_wire::{
         EndpointAuthBundle, EndpointAuthorityMethod, EndpointGenerationEntry, WireError,

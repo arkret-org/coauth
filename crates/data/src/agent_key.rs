@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::Ulid;
@@ -40,20 +40,20 @@ pub struct AgentKeyAuthorization {
     /// Audience values the key proof must match.
     pub audience: Vec<String>,
     /// Authorization issuance timestamp.
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
     /// Optional authorization expiry. `None` means the authorization never
     /// expires by time and stays valid until revoked (key-management §3.6.1).
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// Pairing request id consumed to produce this authorization.
     pub pairing_request_id: String,
     /// `sha256:<hex>` digest the pairing proof was bound to.
     pub request_canonical_digest: String,
     /// Timestamp when the authorization was revoked.
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     /// Reason recorded when the authorization was revoked.
     pub revoked_reason: Option<String>,
     /// Timestamp when full-hash collision evidence quarantined this Event id.
-    pub quarantined_at: Option<DateTime<Utc>>,
+    pub quarantined_at: Option<Timestamp>,
     /// Internal quarantine discriminator. Protocol responses use
     /// `witness_disagreement`.
     pub quarantine_reason: Option<String>,
@@ -68,11 +68,11 @@ pub struct AgentKeyAuthorization {
     /// Current fan-out attempt count.
     pub coland_fanout_attempt: i32,
     /// Next retry timestamp, if a retry is scheduled.
-    pub coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    pub coland_fanout_next_retry_at: Option<Timestamp>,
     /// Terminal failure reason, if fan-out entered dead-letter state.
     pub coland_fanout_dead_letter_reason: Option<String>,
     /// Row creation timestamp.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Row update timestamp.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }

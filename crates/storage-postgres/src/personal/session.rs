@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::pagination::Node;
 use coauth_data::personal::session::{PersonalSession, PersonalSessionOwner, SessionState};
 use coauth_data::personal::{
@@ -45,10 +45,10 @@ struct PersonalSessionRow {
     actor_user_id: Uuid,
     human_name: String,
     scope_list: Vec<String>,
-    revoked_at: Option<DateTime<Utc>>,
-    last_active_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
+    last_active_at: Option<Timestamp>,
     last_active_ip: Option<ipnetwork::IpNetwork>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl Node<Ulid> for PersonalSessionRow {
@@ -111,14 +111,14 @@ struct PersonalSessionAndAccessTokenRow {
     actor_user_id: Uuid,
     human_name: String,
     scope_list: Vec<String>,
-    created_at: DateTime<Utc>,
-    revoked_at: Option<DateTime<Utc>>,
-    last_active_at: Option<DateTime<Utc>>,
+    created_at: Timestamp,
+    revoked_at: Option<Timestamp>,
+    last_active_at: Option<Timestamp>,
     last_active_ip: Option<ipnetwork::IpNetwork>,
     // personal_access_tokens fields (nullable because LEFT JOIN)
     personal_access_token_id: Option<Uuid>,
-    token_created_at: Option<DateTime<Utc>>,
-    token_expires_at: Option<DateTime<Utc>>,
+    token_created_at: Option<Timestamp>,
+    token_expires_at: Option<Timestamp>,
 }
 
 impl Node<Ulid> for PersonalSessionAndAccessTokenRow {
@@ -175,7 +175,7 @@ struct NewPersonalSession {
     actor_user_id: Uuid,
     human_name: String,
     scope_list: Vec<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Build the tuple of columns selected from the LEFT JOIN of
@@ -591,7 +591,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     #[tracing::instrument(name = "db.personal_session.record_batch_activity", skip_all, err)]
     async fn record_batch_activity(
         &mut self,
-        mut activities: Vec<(Ulid, DateTime<Utc>, Option<IpAddr>)>,
+        mut activities: Vec<(Ulid, Timestamp, Option<IpAddr>)>,
     ) -> Result<(), Self::Error> {
         // Sort the activity by ID, so that when batching the updates, Postgres
         // locks the rows in a stable order, preventing deadlocks

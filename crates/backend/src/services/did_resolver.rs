@@ -140,7 +140,7 @@ pub async fn resolve_verified_webvh_service_document_at(
     _http_client: &reqwest::Client,
     egress: &ResolverEgressPolicy,
     did: &arkret_identifiers::Did,
-    decided_at: chrono::DateTime<chrono::Utc>,
+    decided_at: arkret_canonical::Timestamp,
 ) -> Result<W3cDidDocument, DidResolveError> {
     let verified = resolve_verified_webvh_service_history(egress, did).await?;
     verified_webvh_document_at(did, &verified, decided_at)
@@ -154,7 +154,7 @@ pub async fn resolve_verified_webvh_service_document_at_from_current(
     egress: &ResolverEgressPolicy,
     current_did: &arkret_identifiers::Did,
     original_did: &arkret_identifiers::Did,
-    decided_at: chrono::DateTime<chrono::Utc>,
+    decided_at: arkret_canonical::Timestamp,
 ) -> Result<W3cDidDocument, DidResolveError> {
     if arkret_wire::project_did_to_core_id(current_did)
         .map_err(|error| DidResolveError::InvalidDid(error.to_string()))?
@@ -226,7 +226,7 @@ fn verify_historical_webvh_service_chain(
 fn verified_webvh_document_at(
     did: &arkret_identifiers::Did,
     verified: &arkret_identity::VerifiedDidWebvhLog,
-    decided_at: chrono::DateTime<chrono::Utc>,
+    decided_at: arkret_canonical::Timestamp,
 ) -> Result<W3cDidDocument, DidResolveError> {
     let state = verified
         .entries
@@ -904,7 +904,7 @@ fn did_plc_document_url(did: &str) -> Result<Url, DidResolveError> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone as _, Utc};
+
     use rand_chacha_10::ChaCha20Rng;
     use rand_core_10::SeedableRng as _;
 
@@ -1210,8 +1210,10 @@ mod tests {
         let did =
             arkret_identifiers::Did::new("did:webvh:z6mkfixture:principal.example".to_owned())
                 .unwrap();
-        let old_time = Utc.with_ymd_and_hms(2026, 8, 8, 10, 0, 0).unwrap();
-        let rotated_time = Utc.with_ymd_and_hms(2026, 8, 8, 11, 0, 0).unwrap();
+        let old_time =
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 8, 10, 0, 0).unwrap();
+        let rotated_time =
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 8, 11, 0, 0).unwrap();
         let document = |key: &str| {
             serde_json::json!({
                 "id": did,
@@ -1247,9 +1249,12 @@ mod tests {
             active_update_keys: Vec::new(),
         };
 
-        let old =
-            verified_webvh_document_at(&did, &verified, old_time + chrono::Duration::minutes(30))
-                .unwrap();
+        let old = verified_webvh_document_at(
+            &did,
+            &verified,
+            old_time + jiff::SignedDuration::from_mins(30),
+        )
+        .unwrap();
         assert!(crate::handlers::arkret::has_assertion_method(
             &old,
             &format!("{did}#old"),
@@ -1263,7 +1268,7 @@ mod tests {
             verified_webvh_document_at(
                 &did,
                 &verified,
-                old_time - chrono::Duration::milliseconds(1)
+                old_time - jiff::SignedDuration::from_millis(1)
             )
             .is_err()
         );
@@ -1279,7 +1284,10 @@ mod tests {
                 principal_endpoint: &endpoint,
                 local_id: "service",
                 also_known_as: &[],
-                version_created_at: Utc.with_ymd_and_hms(2026, 8, 18, 0, 0, 0).unwrap(),
+                version_created_at: arkret_canonical::Timestamp::from_utc_calendar(
+                    2026, 8, 18, 0, 0, 0,
+                )
+                .unwrap(),
                 did_key_fragment: Some("account-authority"),
             },
         )
@@ -1295,7 +1303,7 @@ mod tests {
         let document = verified_webvh_document_at(
             &did,
             &verified,
-            Utc.with_ymd_and_hms(2026, 8, 18, 0, 0, 1).unwrap(),
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 18, 0, 0, 1).unwrap(),
         )
         .unwrap();
 

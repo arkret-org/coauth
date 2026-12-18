@@ -1,12 +1,12 @@
 //! PostgreSQL implementation of the organization principal control +
 //! organization delegation repository.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{Did, DidCoreId};
 use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
 };
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::organization_control::{
     NewOrganizationDelegation, NewOrganizationPrincipalControl, OrganizationBootstrapAuthorization,
     OrganizationControlRepository, OrganizationDelegation, OrganizationDelegationStatus,
@@ -52,8 +52,8 @@ struct ControlRow {
     bootstrap_delegation_ref: Option<String>,
     executed_by: Option<DidCoreId>,
     bootstrap_proof_digest: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl TryFrom<ControlRow> for OrganizationPrincipalControl {
@@ -129,8 +129,8 @@ struct InsertableControl {
     bootstrap_delegation_ref: Option<String>,
     executed_by: Option<DidCoreId>,
     bootstrap_proof_digest: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 // ── organization_delegations ─────────────────────────────────────
@@ -147,12 +147,12 @@ struct DelegationRow {
     covered_relationships: Vec<String>,
     covered_control_scopes: Vec<String>,
     status: String,
-    valid_from: DateTime<Utc>,
-    valid_until: Option<DateTime<Utc>>,
+    valid_from: Timestamp,
+    valid_until: Option<Timestamp>,
     created_by: DidCoreId,
-    revoked_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    revoked_at: Option<Timestamp>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl TryFrom<DelegationRow> for OrganizationDelegation {
@@ -211,11 +211,11 @@ struct InsertableDelegation {
     covered_relationships: Vec<String>,
     covered_control_scopes: Vec<String>,
     status: String,
-    valid_from: DateTime<Utc>,
-    valid_until: Option<DateTime<Utc>>,
+    valid_from: Timestamp,
+    valid_until: Option<Timestamp>,
     created_by: DidCoreId,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 // ── SDK enum <-> wire-string helpers ─────────────────────────────
@@ -501,7 +501,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         clock: &dyn Clock,
         organization_id: &DidCoreId,
         delegation_ref: &str,
-        valid_until: Option<DateTime<Utc>>,
+        valid_until: Option<Timestamp>,
     ) -> Result<Option<OrganizationDelegation>, Self::Error> {
         let now = clock.now();
         diesel::update(
@@ -594,11 +594,7 @@ mod tests {
         }
     }
 
-    fn delegation(
-        org: &str,
-        reference: &str,
-        valid_from: DateTime<Utc>,
-    ) -> NewOrganizationDelegation {
+    fn delegation(org: &str, reference: &str, valid_from: Timestamp) -> NewOrganizationDelegation {
         NewOrganizationDelegation {
             delegation_ref: reference.to_owned(),
             organization_id: arkret_identifiers::project_did_to_core_id(

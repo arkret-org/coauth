@@ -24,7 +24,7 @@
 //! public, abuse-gated RFC 7591 endpoint at `/oauth/registration` is
 //! still served by [`crate::handlers::oauth::registration`].
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::audit::AdminOperation;
 use coauth_data::oauth::{LOOPBACK_HOSTS, OAuthClientRepository};
 use coauth_iana::oauth::OAuthClientAuthenticationMethod;
@@ -105,7 +105,7 @@ pub struct AdminClientRegistrationOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_secret: Option<String>,
     /// Time the client id was issued (Unix seconds).
-    pub client_id_issued_at: DateTime<Utc>,
+    pub client_id_issued_at: Timestamp,
     /// `0` to indicate non-expiring secret per RFC 7591 §3.2.1.
     pub client_secret_expires_at: i64,
     /// Echo of the persisted metadata.
@@ -325,7 +325,10 @@ pub async fn register(
     let response = AdminClientRegistrationOutcome {
         client_id: client.client_id.clone(),
         client_secret,
-        client_id_issued_at: client.id.datetime().into(),
+        client_id_issued_at: arkret_canonical::Timestamp::from_jiff(
+            jiff::Timestamp::try_from(client.id.datetime())
+                .expect("generated client identifier time is valid"),
+        ),
         client_secret_expires_at: 0,
         client_name: body.client_name,
         redirect_uris: redirect_uris.iter().map(ToString::to_string).collect(),

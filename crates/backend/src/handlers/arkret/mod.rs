@@ -1141,7 +1141,7 @@ pub async fn debug_issue_dpop_grant(
                 target_session_grant_id: None,
                 grant_not_before: Some(not_before),
                 grant_expires_at: Some(expires_at),
-                retained_until: expires_at + chrono::Duration::days(7),
+                retained_until: expires_at + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;

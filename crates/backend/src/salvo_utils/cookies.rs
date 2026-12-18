@@ -2,9 +2,10 @@
 
 use std::sync::LazyLock;
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::Clock;
 use cookie::{Cookie, CookieJar as RawCookieJar, Key, SameSite};
+use jiff::SignedDuration;
 use salvo::extract::{Extractible, Metadata};
 use salvo::prelude::*;
 use serde::Serialize;
@@ -117,7 +118,7 @@ impl CookieOption {
 /// behaviour stable across clock -ew. Use [`ExpiresAt`](Self::ExpiresAt)
 /// when you want a hard cut-off resolved against an injected
 /// [`Clock`](coauth_data::Clock) — that variant accepts a
-/// `DateTime<Utc>` so callers can drive expiration from a `MockClock` in
+/// `Timestamp` so callers can drive expiration from a `MockClock` in
 /// tests.
 #[derive(Debug, Clone, Copy)]
 pub enum CookieExpiration {
@@ -126,10 +127,10 @@ pub enum CookieExpiration {
 
     /// Relative `Max-Age` attribute. Negative durations are clamped to zero
     /// (which makes the cookie expire immediately).
-    MaxAge(Duration),
+    MaxAge(SignedDuration),
 
     /// Absolute `Expires` attribute (clock-injected by the caller).
-    ExpiresAt(DateTime<Utc>),
+    ExpiresAt(Timestamp),
 }
 
 impl CookieExpiration {
@@ -138,7 +139,7 @@ impl CookieExpiration {
     /// does not have a clock in scope (e.g. synchronous extension traits).
     #[must_use]
     pub fn permanent_max_age() -> Self {
-        Self::MaxAge(Duration::days(365 * 10))
+        Self::MaxAge(jiff::SignedDuration::from_hours((365 * 10) * 24))
     }
 }
 
@@ -175,17 +176,18 @@ impl CookieJar {
                 // Browser-session cookie: leave both Expires and Max-Age unset.
             }
             CookieExpiration::MaxAge(duration) => {
-                // `time::Duration::seconds` accepts negatives but browsers
-                // treat any past-Max-Age as "expire now"; clamp explicitly.
-                let secs = duration.num_seconds().max(0);
-                cookie.set_max_age(time::Duration::seconds(secs));
+                let seconds = duration.as_secs().max(0) as u64;
+                let age = std::time::Duration::from_secs(seconds)
+                    .try_into()
+                    .expect("signed duration seconds fit the cookie duration");
+                cookie.set_max_age(Some(age));
             }
             CookieExpiration::ExpiresAt(when) => {
-                // `cookie::Cookie` uses `time::OffsetDateTime`; convert via
-                // a Unix timestamp so we don't depend on `chrono`'s `time`
-                // interop feature.
-                if let Ok(odt) = time::OffsetDateTime::from_unix_timestamp(when.timestamp()) {
-                    cookie.set_expires(odt);
+                if let Some(instant) = jiff::Timestamp::from_second(when.as_second())
+                    .ok()
+                    .and_then(|timestamp| std::time::SystemTime::try_from(timestamp).ok())
+                {
+                    cookie.set_expires(cookie::Expiration::DateTime(instant.into()));
                 }
             }
         }
@@ -281,11 +283,11 @@ impl CookieJar {
 /// `now`. Malformed ULIDs (whose timestamp overflows `i64`) are treated as
 /// expired.
 #[must_use]
-pub fn ulid_is_expired(id: Ulid, now: DateTime<Utc>, max_age: Duration) -> bool {
+pub fn ulid_is_expired(id: Ulid, now: Timestamp, max_age: SignedDuration) -> bool {
     let Ok(ts) = id.timestamp_ms().try_into() else {
         return true;
     };
-    let Some(when) = DateTime::from_timestamp_millis(ts) else {
+    let Some(when) = arkret_canonical::Timestamp::from_millisecond(ts).ok() else {
         return true;
     };
     now - when > max_age
@@ -306,12 +308,12 @@ pub trait TimedCookie: Sized + Default + Serialize + DeserializeOwned {
     ///
     /// Implementers decide how to derive a timestamp from each entry (usually
     /// via a ULID field, see [`ulid_is_expired`]).
-    fn expire(self, now: DateTime<Utc>) -> Self;
+    fn expire(self, now: Timestamp) -> Self;
 
     /// Maximum wall-clock age for any entry in the cookie. Defined as a
-    /// method rather than an associated constant because `chrono::Duration`
+    /// method rather than an associated constant because `jiff::SignedDuration`
     /// has no const constructors.
-    fn max_age() -> Duration;
+    fn max_age() -> SignedDuration;
 
     /// Load and deserialize the cookie, returning `Self::default()` on miss
     /// or decode error. Decode errors are logged at `warn` level.
@@ -365,7 +367,7 @@ mod tests {
         let jar = manager.cookie_jar().save(
             "passkey-binding",
             &"opaque",
-            CookieExpiration::MaxAge(Duration::minutes(10)),
+            CookieExpiration::MaxAge(SignedDuration::from_mins(10)),
         );
         let cookie = jar.pending_cookies().first().unwrap();
 
@@ -375,7 +377,7 @@ mod tests {
         assert_eq!(cookie.path(), Some("/coauth/"));
         assert_eq!(
             cookie.max_age(),
-            Some(time::Duration::seconds(Duration::minutes(10).num_seconds()))
+            Some(std::time::Duration::from_secs(600).try_into().unwrap())
         );
     }
 

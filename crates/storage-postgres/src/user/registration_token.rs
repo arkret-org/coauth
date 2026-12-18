@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::pagination::Node;
 use coauth_data::user::{UserRegistrationTokenFilter, UserRegistrationTokenRepository};
 use coauth_data::{Clock, Page, Pagination, UserRegistrationToken, new_id};
@@ -38,10 +38,10 @@ struct UserRegistrationTokenRow {
     token: String,
     usage_limit: Option<i32>,
     times_used: i32,
-    last_used_at: Option<DateTime<Utc>>,
-    expires_at: Option<DateTime<Utc>>,
-    revoked_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    last_used_at: Option<Timestamp>,
+    expires_at: Option<Timestamp>,
+    revoked_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl Node<Ulid> for UserRegistrationTokenRow {
@@ -94,8 +94,8 @@ struct NewUserRegistrationToken {
     id: Uuid,
     token: String,
     usage_limit: Option<i32>,
-    expires_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    expires_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 /// Apply [`UserRegistrationTokenFilter`] to a boxed query.
@@ -290,7 +290,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         clock: &dyn Clock,
         token: String,
         usage_limit: Option<u32>,
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<Timestamp>,
     ) -> Result<UserRegistrationToken, Self::Error> {
         let created_at = clock.now();
         let id = new_id(created_at, rng);
@@ -404,7 +404,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     ) -> Result<UserRegistrationToken, Self::Error> {
         let rows_affected =
             diesel::update(user_registration_tokens::table.find(Uuid::from(token.id)))
-                .set(user_registration_tokens::revoked_at.eq(None::<DateTime<Utc>>))
+                .set(user_registration_tokens::revoked_at.eq(None::<Timestamp>))
                 .execute(self.conn)
                 .await?;
 
@@ -426,7 +426,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn set_expiry(
         &mut self,
         mut token: UserRegistrationToken,
-        expires_at: Option<DateTime<Utc>>,
+        expires_at: Option<Timestamp>,
     ) -> Result<UserRegistrationToken, Self::Error> {
         let rows_affected =
             diesel::update(user_registration_tokens::table.find(Uuid::from(token.id)))
@@ -479,10 +479,10 @@ struct TimesUsedRow {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::clock::MockClock;
     use coauth_data::user::UserRegistrationTokenFilter;
     use coauth_data::{Clock as _, Pagination, RepositoryAccess as _, RepositoryFactory as _};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
 
@@ -563,7 +563,7 @@ mod tests {
         assert!(token.expires_at.is_none());
 
         // Set an expiration
-        let future_time = clock.now() + Duration::days(30);
+        let future_time = clock.now() + jiff::SignedDuration::from_hours((30) * 24);
         let updated_token = repo
             .user_registration_token()
             .set_expiry(token, Some(future_time))
@@ -672,7 +672,7 @@ mod tests {
             .unwrap();
 
         // 3. A token that is expired
-        let past_time = clock.now() - Duration::days(1);
+        let past_time = clock.now() - jiff::SignedDuration::from_hours((1) * 24);
         let token3 = repo
             .user_registration_token()
             .add(&mut rng, &clock, "token3".to_owned(), None, Some(past_time))

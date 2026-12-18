@@ -225,14 +225,14 @@ mod opaque_tests {
             &mut rng,
             "chain",
             now,
-            now + chrono::Duration::minutes(5),
+            now + jiff::SignedDuration::from_mins(5),
         )
         .unwrap();
         let b = SessionGrantIssuanceSeed::allocate(
             &mut rng,
             "chain",
             now,
-            now + chrono::Duration::minutes(5),
+            now + jiff::SignedDuration::from_mins(5),
         )
         .unwrap();
         assert_ne!(a.session_grant, b.session_grant);

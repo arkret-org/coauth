@@ -54,7 +54,7 @@ bcrypt = { workspace = true }
 bytes = { workspace = true }
 camino = { workspace = true }
 cedar-policy = { workspace = true, optional = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-account-types = { workspace = true }
 coauth-admin-types = { workspace = true }
 coauth-config = { workspace = true }
@@ -132,7 +132,6 @@ socket2 = { workspace = true }
 arkret-deployment-contracts = { workspace = true }
 subtle = { workspace = true }
 thiserror = { workspace = true }
-time = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio-util = { workspace = true }

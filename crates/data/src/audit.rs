@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -29,7 +29,7 @@ pub struct AdminOperationLog {
     /// User-agent string of the admin's client.
     pub user_agent: Option<String>,
     /// When the operation occurred.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Optional detached signature over the canonical-JSON row transcript,
     /// produced with the coauth service signing key. `None` is valid for
     /// rollout/fail-open deployments; readers surface that as `unsigned`
@@ -102,7 +102,7 @@ pub struct AccountSecurityEvent {
     /// User-agent string associated with the event.
     pub user_agent: Option<String>,
     /// When the event occurred.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// A single immutable handle-history event. Companion type to
@@ -140,7 +140,7 @@ pub struct HandleAuditEvent {
     /// Actor (admin / system component) that triggered the event, if any.
     pub actor_id: Option<Ulid>,
     /// When the event occurred.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Types of security events.

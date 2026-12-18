@@ -387,7 +387,7 @@ mod lockout_wiring_tests {
         repo.save().await.unwrap();
 
         // Advance clock so PgUserPasswordRepository::active selects the rehashed row.
-        state.clock.advance(chrono::Duration::seconds(10));
+        state.clock.advance(jiff::SignedDuration::from_secs(10));
         state.password_manager = PasswordManager::with_legacy(
             0,
             crate::handlers::passwords::Hasher::argon2id(Some(Zeroizing::new(b"new-pep".to_vec()))),
@@ -483,7 +483,7 @@ mod postgres_contract_tests {
             .unwrap();
         repo.save().await.unwrap();
 
-        clock.advance(chrono::Duration::seconds(5));
+        clock.advance(jiff::SignedDuration::from_secs(5));
         let migrated_pm =
             PasswordManager::with_legacy(0, active_argon.clone(), vec![legacy_bcrypt]);
 
@@ -584,7 +584,7 @@ mod postgres_contract_tests {
             .unwrap();
         repo.save().await.unwrap();
 
-        clock.advance(chrono::Duration::seconds(5));
+        clock.advance(jiff::SignedDuration::from_secs(5));
         let rollback_pm =
             PasswordManager::with_legacy(0, Hasher::bcrypt(Some(4), None), vec![active_argon]);
         let rollback_outcome = login_with_password(

@@ -1,10 +1,10 @@
 //! Organization principal control + organization delegation repository.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{Did, DidCoreId, EventId, StreamCommitId};
 use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
 };
-use chrono::{DateTime, Utc};
 use coauth_data::Clock;
 use coauth_data::organization_control::{
     OrganizationBootstrapAuthorization, OrganizationDelegation, OrganizationPrincipalControl,
@@ -77,9 +77,9 @@ pub struct NewOrganizationDelegation {
     /// Control scopes the delegation is allowed to cover.
     pub covered_control_scopes: Vec<RealmOrganizationControlScope>,
     /// Start of the delegation validity window.
-    pub valid_from: DateTime<Utc>,
+    pub valid_from: Timestamp,
     /// Optional end of the delegation validity window.
-    pub valid_until: Option<DateTime<Utc>>,
+    pub valid_until: Option<Timestamp>,
     /// Admin / service principal that recorded the delegation.
     pub created_by: DidCoreId,
 }
@@ -152,7 +152,7 @@ repository_impl! {
             clock: &dyn Clock,
             organization_id: &DidCoreId,
             delegation_ref: &str,
-            valid_until: Option<DateTime<Utc>>,
+            valid_until: Option<Timestamp>,
         ) -> Result<Option<OrganizationDelegation>, Self::Error>;
     }
 }

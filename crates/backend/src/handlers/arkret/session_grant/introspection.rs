@@ -1,10 +1,10 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
+use arkret_models_identity::SessionGrantAdminIntrospectionStatus;
 use arkret_models_kernel::session_grants::{
     SessionGrantHolderProof, SessionGrantHolderProofClaims, SessionGrantValidationInput,
     SessionGrantValidationMetadata, SessionGrantValidationResponseBody,
 };
-use arkret_models_identity::SessionGrantAdminIntrospectionStatus;
-use chrono::{DateTime, Utc};
 use coauth_data::user::PrincipalDidRepository as _;
 use coauth_data::{BrowserSession, SessionGrant, User};
 use coauth_jose::jwk::{PublicJsonWebKey, PublicJsonWebKeySet};
@@ -42,7 +42,7 @@ fn introspection_grant_record(
 pub(crate) fn introspection_status(
     grant: &SessionGrant,
     user: Option<&User>,
-    now: DateTime<Utc>,
+    now: Timestamp,
     audience_id: Option<&str>,
     recovery_policy: Option<&coauth_config::ArkretConfig>,
 ) -> SessionGrantAdminIntrospectionStatus {
@@ -106,7 +106,7 @@ pub(crate) fn introspection_status(
 fn verify_session_grant_introspection_proof(
     grant: &SessionGrant,
     proof: &SessionGrantHolderProof,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> SessionGrantAdminIntrospectionStatus {
     if proof.challenge.trim().is_empty() || proof.proof_jwt.trim().is_empty() {
         return SessionGrantAdminIntrospectionStatus::InvalidProof;

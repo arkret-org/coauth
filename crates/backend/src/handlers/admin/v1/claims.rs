@@ -1,6 +1,6 @@
 //! Arkret claim and attestation administration endpoints.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::RepositoryAccess;
 use coauth_data::audit::AdminOperation;
 use salvo::prelude::*;
@@ -83,13 +83,13 @@ pub struct ClaimRecord {
     status: ClaimStatus,
 
     /// When the claim was issued.
-    issued_at: DateTime<Utc>,
+    issued_at: Timestamp,
 
     /// When the claim expires.
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
 
     /// When the claim was revoked.
-    revoked_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
 
     /// Operator-supplied revocation reason.
     revoked_reason: Option<String>,
@@ -139,7 +139,7 @@ pub struct IssueClaimRequestBody {
     payload: serde_json::Value,
 
     /// Optional expiry.
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]

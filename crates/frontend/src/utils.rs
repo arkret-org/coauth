@@ -1,22 +1,22 @@
 /// Format a relative time string from a datetime string.
 pub fn format_last_active(datetime: &str) -> String {
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(datetime) {
-        let now = chrono::Utc::now();
-        let duration = now.signed_duration_since(dt);
+    if let Ok(dt) = datetime.parse::<arkret_canonical::Timestamp>() {
+        let now = arkret_canonical::Timestamp::now();
+        let duration = now.duration_since(dt);
 
-        if duration.num_minutes() < 3 {
+        if duration.as_mins() < 3 {
             return crate::translations::t("ui-active-now");
         }
-        if duration.num_hours() < 1 {
-            let mins = duration.num_minutes();
+        if duration.as_hours() < 1 {
+            let mins = duration.as_mins();
             return crate::translations::t_count("ui-minutes-ago", mins as u64);
         }
-        if duration.num_hours() < 24 {
-            let hours = duration.num_hours();
+        if duration.as_hours() < 24 {
+            let hours = duration.as_hours();
             return crate::translations::t_count("ui-hours-ago", hours as u64);
         }
-        if duration.num_days() < 90 {
-            let days = duration.num_days();
+        if (duration.as_hours() / 24) < 90 {
+            let days = (duration.as_hours() / 24);
             return crate::translations::t_count("ui-days-ago", days as u64);
         }
         return crate::translations::t("ui-inactive-90-days");
@@ -26,9 +26,10 @@ pub fn format_last_active(datetime: &str) -> String {
 
 /// Format a datetime string to a readable date.
 pub fn format_date(datetime: &str) -> String {
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(datetime) {
+    if let Ok(dt) = datetime.parse::<arkret_canonical::Timestamp>() {
         return dt
-            .format(&crate::translations::t("ui-date-format"))
+            .utc_datetime()
+            .strftime(&crate::translations::t("ui-date-format"))
             .to_string();
     }
     datetime.to_owned()

@@ -5,7 +5,6 @@
 //! single-use, server-side ceremony; caller-supplied account hints are never
 //! trusted at finish time.
 
-use chrono::Duration;
 use coauth_account_types::passkey::{
     PasskeyAccountHint, PasskeyAuthFinishOutcome, PasskeyAuthFinishRequestBody,
     PasskeyAuthStartOutcome, PasskeyListOutcome, PasskeyMutationOutcome,
@@ -17,6 +16,7 @@ use coauth_data::user::BrowserSessionRepository;
 use coauth_data::{
     Authentication, AuthenticationMethod, BoxRepository, Clock, RepositoryAccess, User,
 };
+use jiff::SignedDuration;
 use salvo::prelude::*;
 use ulid::Ulid;
 use webauthn_rs::prelude::{PublicKeyCredential, RegisterPublicKeyCredential};
@@ -32,7 +32,7 @@ use crate::services::webauthn::WebauthnError;
 use crate::{AppError, JsonResult};
 
 const BROWSER_BINDING_COOKIE: &str = "coauth-passkey-browser-binding";
-const RECENT_AUTH_MAX_AGE: Duration = Duration::minutes(10);
+const RECENT_AUTH_MAX_AGE: SignedDuration = SignedDuration::from_mins(10);
 
 fn map_webauthn_error(err: WebauthnError) -> AppError {
     match err {
@@ -122,7 +122,7 @@ async fn active_session(
 async fn recently_authenticated_session(
     req: &Request,
     depot: &Depot,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<(BoxRepository, coauth_data::BrowserSession), AppError> {
     let (mut repo, session) = active_session(req, depot).await?;
     let authentication = repo
@@ -138,10 +138,10 @@ async fn recently_authenticated_session(
 
 fn is_recent_authentication(
     authentication: &Authentication,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> bool {
-    let age = now.signed_duration_since(authentication.created_at);
-    (Duration::zero()..=RECENT_AUTH_MAX_AGE).contains(&age)
+    let age = now.duration_since(authentication.created_at);
+    (SignedDuration::ZERO..=RECENT_AUTH_MAX_AGE).contains(&age)
         && matches!(
             &authentication.authentication_method,
             AuthenticationMethod::Password { .. }
@@ -379,7 +379,7 @@ pub async fn auth_start(
     let cookie_jar = depot.cookie_jar(req).map_err(AppError::from)?.save(
         BROWSER_BINDING_COOKIE,
         &binding,
-        CookieExpiration::MaxAge(Duration::minutes(10)),
+        CookieExpiration::MaxAge(SignedDuration::from_mins(10)),
     );
     cookie_jar.finalize(
         res,
@@ -487,7 +487,7 @@ mod tests {
 
     fn authentication(
         authentication_method: AuthenticationMethod,
-        created_at: chrono::DateTime<chrono::Utc>,
+        created_at: arkret_canonical::Timestamp,
     ) -> Authentication {
         Authentication {
             id: Ulid::generate(),
@@ -498,7 +498,7 @@ mod tests {
 
     #[test]
     fn recent_authentication_accepts_supported_factors_inside_window() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         for authentication_method in [
             AuthenticationMethod::Password {
                 user_password_id: Ulid::generate(),
@@ -511,7 +511,7 @@ mod tests {
             },
         ] {
             assert!(is_recent_authentication(
-                &authentication(authentication_method, now - Duration::minutes(5)),
+                &authentication(authentication_method, now - SignedDuration::from_mins(5)),
                 now
             ));
         }
@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn recent_authentication_rejects_unknown_stale_and_future_records() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         assert!(!is_recent_authentication(
             &authentication(AuthenticationMethod::Unknown, now),
             now
@@ -529,7 +529,7 @@ mod tests {
                 AuthenticationMethod::Password {
                     user_password_id: Ulid::generate(),
                 },
-                now - RECENT_AUTH_MAX_AGE - Duration::milliseconds(1),
+                now - RECENT_AUTH_MAX_AGE - SignedDuration::from_millis(1),
             ),
             now
         ));
@@ -538,7 +538,7 @@ mod tests {
                 AuthenticationMethod::Password {
                     user_password_id: Ulid::generate(),
                 },
-                now + Duration::milliseconds(1),
+                now + SignedDuration::from_millis(1),
             ),
             now
         ));
@@ -599,8 +599,8 @@ pub async fn list(req: &mut Request, depot: &Depot) -> JsonResult<PasskeyListOut
                 backup_eligible: record.backup_eligible,
                 backup_state: record.backup_state,
                 user_verified: record.user_verified,
-                created_at: record.created_at.to_rfc3339(),
-                last_used_at: record.last_used_at.map(|value| value.to_rfc3339()),
+                created_at: record.created_at.format_rfc3339(false),
+                last_used_at: record.last_used_at.map(|value| value.format_rfc3339(false)),
             })
             .collect(),
     }))

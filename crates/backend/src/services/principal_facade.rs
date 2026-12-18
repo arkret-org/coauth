@@ -351,7 +351,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
             resolver.as_ref(),
             binding_store.as_ref(),
             &package,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .await?;
         Ok(Some(package))

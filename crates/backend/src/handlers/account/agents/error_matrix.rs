@@ -3,7 +3,7 @@
 //! The wire-level rejection codes and the fail-closed enforcement guards for
 //! the `ak.gate.account.command.pair_agent_key.v1` operation and the agent branch
 //! of `ak.gate.account.session_grant.command.issue.v1`.
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 
 use crate::AppError;
 
@@ -214,7 +214,8 @@ pub(super) fn agent_runtime_scope_rejection(
 // TODO(R3.1): plumb a deployment-config override
 // (`arkret.agent_runtime.revocation_freshness_window_seconds`) so SREs
 // can dial this in for tighter / looser windows.
-pub const PAUSED_REVOCATION_FRESHNESS_WINDOW: chrono::Duration = chrono::Duration::seconds(30);
+pub const PAUSED_REVOCATION_FRESHNESS_WINDOW: jiff::SignedDuration =
+    jiff::SignedDuration::from_secs(30);
 
 /// AUTH-1: fail-closed DID match. Returns
 /// [`AgentAuthRejection::VerificationMethodPrincipalMismatch`] when the
@@ -283,8 +284,8 @@ pub fn enforce_agent_lifecycle_gate(
 /// Returns `Ok(())` once the window has elapsed (token rejection is then
 /// the responsibility of the underlying revocation-list lookup).
 pub fn enforce_paused_revocation_freshness(
-    paused_at: DateTime<Utc>,
-    now: DateTime<Utc>,
+    paused_at: Timestamp,
+    now: Timestamp,
 ) -> Result<(), AgentAuthRejection> {
     if now < paused_at + PAUSED_REVOCATION_FRESHNESS_WINDOW {
         return Err(AgentAuthRejection::AgentPaused);

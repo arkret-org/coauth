@@ -1,8 +1,8 @@
 //! A module containing the PostgreSQL implementation of the policy data
 //! storage.
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::policy_data::PolicyDataRepository;
 use coauth_data::{Clock, PolicyData, PolicyDataDocument, new_id};
 use diesel::prelude::*;
@@ -36,7 +36,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 struct PolicyDataRow {
     id: Uuid,
     data: Value,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl From<PolicyDataRow> for PolicyData {
@@ -55,7 +55,7 @@ impl From<PolicyDataRow> for PolicyData {
 struct NewPolicyData {
     id: Uuid,
     data: Value,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -170,7 +170,7 @@ mod tests {
         assert_eq!(policy_data1, data_fetched1);
 
         // Set some new data
-        clock.advance(chrono::Duration::seconds(1));
+        clock.advance(jiff::SignedDuration::from_secs(1));
         let value2 = json!({"foo": "bar"});
         let policy_data2 = repo
             .policy_data()

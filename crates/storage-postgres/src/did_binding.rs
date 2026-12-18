@@ -20,8 +20,8 @@
 //! [`upsert`]: VerifiedDidBindingRepository::upsert
 //! [`prune_expired`]: VerifiedDidBindingRepository::prune_expired
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::did_binding::{
     VerifiedDidBindingInvalidation, VerifiedDidBindingKeyColumns, VerifiedDidBindingRepository,
     VerifiedDidBindingRow,
@@ -71,7 +71,7 @@ struct VerifiedDidBindingRecord {
     policy_digest: String,
     verification_method: String,
     history_head: Option<String>,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
     accepted: serde_json::Value,
 }
 
@@ -101,10 +101,10 @@ struct InsertableVerifiedDidBinding {
     policy_digest: String,
     verification_method: String,
     history_head: Option<String>,
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
     accepted: serde_json::Value,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[async_trait]
@@ -117,7 +117,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn get(
         &mut self,
         key: &VerifiedDidBindingKeyColumns,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<VerifiedDidBindingRow>, Self::Error> {
         let record = verified_did_bindings::table
             .filter(verified_did_bindings::did.eq(&key.did))
@@ -146,7 +146,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn upsert(
         &mut self,
         row: VerifiedDidBindingRow,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), Self::Error> {
         // Lazy prune, same pattern as the DPoP replay window: the table stays
         // bounded without a background job, and correctness does not depend on
@@ -253,7 +253,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     }
 
     #[tracing::instrument(name = "db.verified_did_binding.prune_expired", skip_all, err)]
-    async fn prune_expired(&mut self, now: DateTime<Utc>) -> Result<usize, Self::Error> {
+    async fn prune_expired(&mut self, now: Timestamp) -> Result<usize, Self::Error> {
         Ok(diesel::delete(
             verified_did_bindings::table.filter(verified_did_bindings::expires_at.lt(now)),
         )
@@ -268,8 +268,8 @@ mod tests {
     // fixture time has to be the wall clock rather than a `MockClock`.
     #![allow(clippy::disallowed_methods)]
 
-    use chrono::Duration;
     use coauth_data::{RepositoryAccess as _, RepositoryFactory as _};
+    use jiff::SignedDuration;
 
     use super::*;
     use crate::PgRepositoryFactory;
@@ -284,7 +284,7 @@ mod tests {
         }
     }
 
-    fn row(label: &str, expires_at: Option<DateTime<Utc>>) -> VerifiedDidBindingRow {
+    fn row(label: &str, expires_at: Option<Timestamp>) -> VerifiedDidBindingRow {
         VerifiedDidBindingRow {
             key: key(label),
             history_head: Some(format!("sha256:{}", "cd".repeat(32))),
@@ -310,11 +310,11 @@ mod tests {
             .create()
             .await
             .unwrap();
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let label = unique_label("roundtrip");
 
         repo.verified_did_binding()
-            .upsert(row(&label, Some(now + Duration::hours(24))), now)
+            .upsert(row(&label, Some(now + SignedDuration::from_hours(24))), now)
             .await
             .unwrap();
         let stored = repo
@@ -327,7 +327,7 @@ mod tests {
         assert_eq!(stored.accepted, serde_json::json!({"label": label}));
 
         // Same key, new payload -> replace, not duplicate.
-        let mut updated = row(&label, Some(now + Duration::hours(24)));
+        let mut updated = row(&label, Some(now + SignedDuration::from_hours(24)));
         updated.accepted = serde_json::json!({"label": label, "generation": 2});
         repo.verified_did_binding()
             .upsert(updated, now)
@@ -376,14 +376,14 @@ mod tests {
             .create()
             .await
             .unwrap();
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let label = unique_label("expired");
 
         repo.verified_did_binding()
-            .upsert(row(&label, Some(now + Duration::minutes(5))), now)
+            .upsert(row(&label, Some(now + SignedDuration::from_mins(5))), now)
             .await
             .unwrap();
-        let later = now + Duration::minutes(6);
+        let later = now + SignedDuration::from_mins(6);
         assert!(
             repo.verified_did_binding()
                 .get(&key(&label), later)
@@ -411,11 +411,11 @@ mod tests {
             .create()
             .await
             .unwrap();
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let label = unique_label("empty-selector");
 
         repo.verified_did_binding()
-            .upsert(row(&label, Some(now + Duration::hours(24))), now)
+            .upsert(row(&label, Some(now + SignedDuration::from_hours(24))), now)
             .await
             .unwrap();
         assert_eq!(

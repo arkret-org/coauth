@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::oauth::{OAuthSessionFilter, OAuthSessionRepository};
 use coauth_data::pagination::Node;
 use coauth_data::{
@@ -42,12 +42,12 @@ struct OAuthSessionLookup {
     user_session_id: Option<Uuid>,
     oauth_client_id: Uuid,
     scope_list: Vec<String>,
-    finished_at: Option<DateTime<Utc>>,
+    finished_at: Option<Timestamp>,
     user_agent: Option<String>,
-    last_active_at: Option<DateTime<Utc>>,
+    last_active_at: Option<Timestamp>,
     last_active_ip: Option<IpNetwork>,
     human_name: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl Node<Ulid> for OAuthSessionLookup {
@@ -103,7 +103,7 @@ struct NewOAuthSession {
     user_session_id: Option<Uuid>,
     oauth_client_id: Uuid,
     scope_list: Vec<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Result row for cleanup CTE queries using raw SQL
@@ -112,7 +112,7 @@ struct CleanupResult {
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     count: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>)]
-    last_ts: Option<DateTime<Utc>>,
+    last_ts: Option<Timestamp>,
 }
 
 /// Macro to apply the common [`OAuthSessionFilter`] conditions to a diesel
@@ -373,7 +373,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     #[tracing::instrument(name = "db.oauth_session.record_batch_activity", skip_all, err)]
     async fn record_batch_activity(
         &mut self,
-        mut activities: Vec<(Ulid, DateTime<Utc>, Option<IpAddr>)>,
+        mut activities: Vec<(Ulid, Timestamp, Option<IpAddr>)>,
     ) -> Result<(), Self::Error> {
         // Sort the activity by ID, so that when batching the updates, Postgres
         // locks the rows in a stable order, preventing deadlocks
@@ -482,10 +482,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     )]
     async fn cleanup_finished(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        until: DateTime<Utc>,
+        since: Option<Timestamp>,
+        until: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let res: CleanupResult = diesel::sql_query(
             r"
                 WITH
@@ -536,10 +536,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     )]
     async fn cleanup_inactive_ips(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        threshold: DateTime<Utc>,
+        since: Option<Timestamp>,
+        threshold: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let res: CleanupResult = diesel::sql_query(
             r"
                 WITH to_update AS (

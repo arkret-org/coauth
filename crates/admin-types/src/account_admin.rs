@@ -15,8 +15,8 @@
 //! projection the backend emits and must be carried by every consumer of
 //! this shape.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Lifecycle bucket for a coauth account. Wire format is the canonical
@@ -125,19 +125,19 @@ pub struct AdminAccountAttributes {
 
     /// When the account was created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
 
     /// When the account was last updated.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub updated_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<Timestamp>,
 
     /// When the account was locked, if applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub locked_at: Option<DateTime<Utc>>,
+    pub locked_at: Option<Timestamp>,
 
     /// When the account was deactivated, if applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deactivated_at: Option<DateTime<Utc>>,
+    pub deactivated_at: Option<Timestamp>,
 
     /// Whether the account can request coauth admin privileges.
     #[serde(default)]

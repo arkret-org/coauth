@@ -472,7 +472,7 @@ fn overview_for_user(scope: &Scope, user: coauth_account_types::ViewerUser) -> V
                 session
                     .last_active_at
                     .as_deref()
-                    .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok()),
+                    .and_then(|value| value.parse::<arkret_canonical::Timestamp>().ok()),
             )
         });
         let mut recent = vec![];

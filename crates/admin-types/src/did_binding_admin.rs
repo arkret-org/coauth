@@ -15,7 +15,7 @@
 //! enums make any drift in the lifecycle vocab a compile error rather than
 //! a stringly-typed `format!` collapse on the UI side.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 
 /// Binding purpose. Wire format is `"primary"` / `"recovery"` /
@@ -267,11 +267,11 @@ pub struct AdminAccountDidBinding {
 
     /// When the binding was created.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_at: Option<DateTime<Utc>>,
+    pub created_at: Option<Timestamp>,
 
     /// When the resolver/control proof was last verified, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_verified_at: Option<DateTime<Utc>>,
+    pub last_verified_at: Option<Timestamp>,
 
     /// Resolver receipt or operation identifier, when delegated publication
     /// exists.
@@ -280,7 +280,7 @@ pub struct AdminAccountDidBinding {
 
     /// When the binding was revoked, if applicable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 /// Top-of-response meta block.

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::Clock;
 use coauth_data::audit::{
     AccountSecurityEvent, AdminOperation, AdminOperationLog, SecurityEventType,
@@ -191,13 +191,13 @@ pub struct AdminOperationFilter {
     /// Only return operations targeting this specific resource id.
     pub resource_id: Option<Ulid>,
     /// Only return operations created after this time.
-    pub created_after: Option<DateTime<Utc>>,
+    pub created_after: Option<Timestamp>,
     /// Only return operations created before this time.
-    pub created_before: Option<DateTime<Utc>>,
+    pub created_before: Option<Timestamp>,
     /// Maximum number of results to return.
     limit: Option<u16>,
     /// Exclusive boundary in descending (created_at, id) order.
-    pub before: Option<(DateTime<Utc>, Ulid)>,
+    pub before: Option<(Timestamp, Ulid)>,
 }
 
 impl AdminOperationFilter {
@@ -235,14 +235,14 @@ impl AdminOperationFilter {
 
     /// Filter by created-after timestamp.
     #[must_use]
-    pub fn created_after(mut self, after: DateTime<Utc>) -> Self {
+    pub fn created_after(mut self, after: Timestamp) -> Self {
         self.created_after = Some(after);
         self
     }
 
     /// Filter by created-before timestamp.
     #[must_use]
-    pub fn created_before(mut self, before: DateTime<Utc>) -> Self {
+    pub fn created_before(mut self, before: Timestamp) -> Self {
         self.created_before = Some(before);
         self
     }

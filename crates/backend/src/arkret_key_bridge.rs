@@ -11,8 +11,8 @@ pub type SdkVerifyingKey = ed25519_dalek::VerifyingKey;
 
 /// Returned when 32 bytes are not a canonical compressed Ed25519 point.
 ///
-/// The parsing error is deliberately opaque: call sites map this onto their own protocol-level error and must
-/// not branch on the underlying `SignatureError`.
+/// The parsing error is deliberately opaque: call sites map this onto their own protocol-level
+/// error and must not branch on the underlying `SignatureError`.
 #[derive(Debug, thiserror::Error)]
 #[error("value is not a canonical Ed25519 public key")]
 pub struct MalformedEd25519PublicKey;
@@ -20,7 +20,8 @@ pub struct MalformedEd25519PublicKey;
 /// Builds an SDK signing key from a raw 32-byte Ed25519 seed.
 ///
 /// The seed comes from `coauth_keyring::Keyring::account_authority_seed`, or
-/// from a fixed test seed. An Ed25519 seed is opaque bytes of the fixed seed length, so this direction cannot fail.
+/// from a fixed test seed. An Ed25519 seed is opaque bytes of the fixed seed length, so this
+/// direction cannot fail.
 #[must_use]
 pub fn sdk_signing_key_from_seed_bytes(seed: &[u8; 32]) -> SdkSigningKey {
     SdkSigningKey::from_bytes(seed)
@@ -217,8 +218,10 @@ mod tests {
         let parts: Vec<_> = expected.split('.').collect();
         let detached = arkret_signatures::sign_ed25519_detached_jws(&sdk_key, &canonical).unwrap();
         assert_eq!(detached, format!("{}..{}", parts[0], parts[2]));
-        jwt.verify::<_, coauth_jose::jwa::Signature>(&coauth_jose::jwa::AsymmetricVerifyingKey::from(jose_key.verifying_key()))
-            .unwrap();
+        jwt.verify::<_, coauth_jose::jwa::Signature>(
+            &coauth_jose::jwa::AsymmetricVerifyingKey::from(jose_key.verifying_key()),
+        )
+        .unwrap();
         let signature = arkret_canonical::base64url_decode(parts[2]).unwrap();
         let signature = ed25519_dalek::Signature::from_slice(&signature).unwrap();
         let transcript = format!("{}.{}", parts[0], parts[1]);
@@ -237,7 +240,9 @@ mod tests {
         ).unwrap();
         assert!(
             altered
-                .verify::<_, coauth_jose::jwa::Signature>(&coauth_jose::jwa::AsymmetricVerifyingKey::from(jose_key.verifying_key()))
+                .verify::<_, coauth_jose::jwa::Signature>(
+                    &coauth_jose::jwa::AsymmetricVerifyingKey::from(jose_key.verifying_key())
+                )
                 .is_err()
         );
     }

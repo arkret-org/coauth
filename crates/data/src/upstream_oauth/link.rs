@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
@@ -10,9 +10,9 @@ pub struct UpstreamOAuthLink {
     pub subject: String,
     /// coauth extension: human-readable account name from upstream
     pub human_account_name: Option<String>,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// coauth extension: tracks when the link was last updated
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// coauth extension: a patch object for updating upstream OAuth link fields.

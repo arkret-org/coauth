@@ -1,13 +1,14 @@
 //! A module containing the PostgreSQL implementation of the
 //! [`QueueWorkerRepository`].
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::queue::{QueueWorkerRepository, ShutdownWorker, Worker};
 use coauth_data::{Clock, new_id};
 use diesel::prelude::*;
 use diesel::sql_types::{Nullable, Timestamptz, Uuid as DieselUuid};
 use horme::{OptionalExtension, RunQueryDsl};
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use uuid::Uuid;
 
@@ -35,8 +36,8 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 #[diesel(table_name = queue_workers)]
 struct NewWorker {
     id: Uuid,
-    registered_at: DateTime<Utc>,
-    last_seen_at: DateTime<Utc>,
+    registered_at: Timestamp,
+    last_seen_at: Timestamp,
 }
 
 #[derive(Debug, QueryableByName)]
@@ -44,11 +45,11 @@ struct WorkerStateRow {
     #[diesel(sql_type = DieselUuid)]
     id: Uuid,
     #[diesel(sql_type = Timestamptz)]
-    registered_at: DateTime<Utc>,
+    registered_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    last_seen_at: DateTime<Utc>,
+    last_seen_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    shutdown_at: Option<DateTime<Utc>>,
+    shutdown_at: Option<Timestamp>,
 }
 
 #[derive(Debug, QueryableByName)]
@@ -56,9 +57,9 @@ struct ShutdownWorkerRow {
     #[diesel(sql_type = DieselUuid)]
     id: Uuid,
     #[diesel(sql_type = Timestamptz)]
-    last_seen_at: DateTime<Utc>,
+    last_seen_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    shutdown_at: DateTime<Utc>,
+    shutdown_at: Timestamp,
 }
 
 impl From<ShutdownWorkerRow> for ShutdownWorker {
@@ -98,7 +99,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             Ok(Some(state)) => {
                 let shutdown_at = state
                     .shutdown_at
-                    .map_or_else(|| "null".to_owned(), |ts| ts.to_rfc3339());
+                    .map_or_else(|| "null".to_owned(), |ts| ts.format_rfc3339(false));
                 tracing::error!(
                     worker.id = %worker.id,
                     stored_worker.id = %state.id,
@@ -238,7 +239,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn shutdown_dead_workers(
         &mut self,
         clock: &dyn Clock,
-        threshold: Duration,
+        threshold: SignedDuration,
     ) -> Result<Vec<ShutdownWorker>, Self::Error> {
         // Here the threshold is usually set to a few minutes, so we don't need to use
         // the database time, as we can assume worker clocks have less than a minute

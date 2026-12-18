@@ -80,7 +80,7 @@ pub struct RemoveAccountDidBindingRequestBody {
 
     /// Timestamp covered by `approval_proof`.
     #[serde(default)]
-    approval_approved_at: Option<chrono::DateTime<chrono::Utc>>,
+    approval_approved_at: Option<arkret_canonical::Timestamp>,
 
     /// One-time nonce covered by `approval_proof` to prevent replay.
     #[serde(default)]

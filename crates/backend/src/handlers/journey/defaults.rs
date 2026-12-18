@@ -4,7 +4,6 @@
 //! They can be used directly or as templates for custom journeys stored in the
 //! database.
 
-use chrono::Utc;
 use coauth_data::journey::{
     IdentificationField, JourneyDefinition, JourneyDesignation, JourneyStageBinding, StageKind,
 };
@@ -16,7 +15,7 @@ use coauth_data::new_id;
 pub fn default_registration_journey(
     rng: &mut (dyn rand_core::RngCore + Send),
 ) -> (JourneyDefinition, Vec<JourneyStageBinding>) {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let journey_id = new_id(now, rng);
 
     let journey = JourneyDefinition {
@@ -68,7 +67,7 @@ pub fn default_registration_journey(
 pub fn default_recovery_journey(
     rng: &mut (dyn rand_core::RngCore + Send),
 ) -> (JourneyDefinition, Vec<JourneyStageBinding>) {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let journey_id = new_id(now, rng);
 
     let journey = JourneyDefinition {
@@ -130,7 +129,7 @@ pub fn default_recovery_journey(
 pub fn default_password_change_journey(
     rng: &mut (dyn rand_core::RngCore + Send),
 ) -> (JourneyDefinition, Vec<JourneyStageBinding>) {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let journey_id = new_id(now, rng);
 
     let journey = JourneyDefinition {
@@ -164,7 +163,7 @@ pub fn default_password_change_journey(
 pub fn default_authentication_journey(
     rng: &mut (dyn rand_core::RngCore + Send),
 ) -> (JourneyDefinition, Vec<JourneyStageBinding>) {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let journey_id = new_id(now, rng);
 
     let journey = JourneyDefinition {
@@ -199,7 +198,7 @@ pub fn default_authentication_journey(
 pub fn default_authorization_journey(
     rng: &mut (dyn rand_core::RngCore + Send),
 ) -> (JourneyDefinition, Vec<JourneyStageBinding>) {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let journey_id = new_id(now, rng);
 
     let journey = JourneyDefinition {
@@ -233,7 +232,7 @@ pub fn default_authorization_journey(
 pub fn default_enrollment_journey(
     rng: &mut (dyn rand_core::RngCore + Send),
 ) -> (JourneyDefinition, Vec<JourneyStageBinding>) {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let journey_id = new_id(now, rng);
 
     let journey = JourneyDefinition {

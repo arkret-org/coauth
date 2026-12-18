@@ -20,7 +20,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Duration;
 use coauth_data::{
     AccessToken, Authentication, AuthorizationGrant, BrowserSession, Client, Clock, RefreshToken,
     RepositoryAccess, Session, TokenType, UrlBuilder,
@@ -30,6 +29,7 @@ use coauth_jose::claims::{self, hash_token};
 use coauth_jose::constraints::Constrainable;
 use coauth_jose::jwt::{JsonWebSignatureHeader, Jwt};
 use coauth_keyring::Keyring;
+use jiff::SignedDuration;
 use thiserror::Error;
 
 use crate::handlers::arkret;
@@ -97,7 +97,12 @@ pub(crate) fn generate_id_token(
     }
     claims::AUD.insert(&mut claims, client.client_id.clone())?;
     claims::IAT.insert(&mut claims, now)?;
-    claims::EXP.insert(&mut claims, now + Duration::try_hours(1).unwrap())?;
+    claims::EXP.insert(
+        &mut claims,
+        now + jiff::SignedDuration::from_secs(1)
+            .checked_mul(3600)
+            .unwrap(),
+    )?;
 
     if let Some(session) = session {
         claims.insert(
@@ -152,7 +157,7 @@ pub(crate) async fn generate_token_pair<R: RepositoryAccess>(
     clock: &impl Clock,
     repo: &mut R,
     session: &Session,
-    ttl: Duration,
+    ttl: SignedDuration,
 ) -> Result<(AccessToken, RefreshToken), R::Error> {
     let access_token_str = TokenType::AccessToken.generate(rng);
     let refresh_token_str = TokenType::RefreshToken.generate(rng);
@@ -174,12 +179,12 @@ pub(crate) async fn generate_token_pair<R: RepositoryAccess>(
 mod tests {
     use std::collections::HashMap;
 
-    use chrono::Duration;
     use coauth_data::clock::MockClock;
     use coauth_data::{AccessTokenState, AuthenticationMethod};
     use coauth_jose::claims::hash_token;
     use coauth_jose::jwt::Jwt;
     use coauth_keyring::{JsonWebKey, JsonWebKeySet, PrivateKey};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
     use serde_json::Value;
@@ -226,12 +231,12 @@ mod tests {
             session_id: Ulid::generate(),
             access_token: "access-token-value".to_owned(),
             created_at: now,
-            expires_at: Some(now + Duration::try_minutes(5).unwrap()),
+            expires_at: Some(now + jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap()),
             first_used_at: None,
         };
         let authentication = Authentication {
             id: Ulid::generate(),
-            created_at: now - Duration::try_minutes(2).unwrap(),
+            created_at: now - jiff::SignedDuration::from_secs(2).checked_mul(60).unwrap(),
             authentication_method: AuthenticationMethod::Unknown,
         };
         let (keyring, kid) = keyring_for_alg(&alg);
@@ -284,7 +289,7 @@ mod tests {
         );
         assert_eq!(
             payload.get("auth_time").and_then(Value::as_i64),
-            Some(authentication.created_at.timestamp())
+            Some(authentication.created_at.as_second())
         );
 
         let expected_at_hash = hash_token(&alg, &access_token.access_token).unwrap();

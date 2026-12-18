@@ -1,10 +1,10 @@
 use arkret_identifiers::{DeviceId, SessionGrantId};
 use arkret_models_kernel::account_lifecycle::SessionRevokeRequestBody;
-use chrono::Duration;
 use coauth_data::{
     NewSessionGrantOperation, RepositoryAccess, SessionGrant, SessionGrantProofAuthorization,
     SessionGrantReserveOutcome, SessionGrantRevokeOutcome, SessionGrantRevokeSelector,
 };
+use jiff::SignedDuration;
 use salvo::prelude::*;
 use sha2::Digest as _;
 
@@ -301,7 +301,7 @@ pub async fn revoke_session_grant_endpoint(
     );
     let proof_expires_at = std::cmp::min(
         current_grant.expires_at,
-        now + Duration::seconds(SESSION_REVOKE_PROOF_MAX_WINDOW_SECS),
+        now + SignedDuration::from_secs(SESSION_REVOKE_PROOF_MAX_WINDOW_SECS),
     );
     let reserved = repo
         .oauth_session_grant()
@@ -320,7 +320,7 @@ pub async fn revoke_session_grant_endpoint(
                 target_session_grant_id: target_session_grant_id.as_ref(),
                 grant_not_before: None,
                 grant_expires_at: None,
-                retained_until: proof_expires_at + Duration::days(7),
+                retained_until: proof_expires_at + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;
@@ -498,12 +498,12 @@ pub async fn revoke_session_grant_endpoint(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, Utc};
     use coauth_config::{ArkretConfig, DeploymentProfileConfig, PrincipalMethodConfig};
     use coauth_iana::jose::{JsonWebKeyOperation, JsonWebKeyUse};
     use coauth_jose::jwk::JsonWebKeyPublicParameters;
     use coauth_keyring::PrivateKey;
     use coauth_oauth_types::scope::Scope;
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
 
@@ -521,7 +521,7 @@ mod tests {
     }
 
     fn agent_session_grant(controller_principal_id: &str) -> SessionGrant {
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut session_rng = ChaChaRng::seed_from_u64(0x4e18);
         let session_key = PrivateKey::generate_ed25519(&mut session_rng);
         let session_public_key = serde_json::to_string(
@@ -536,7 +536,7 @@ mod tests {
             arkret_identifiers::SessionGrantSecret::from_bytes([0x51; 32]),
             "agent-revoke-test-session",
             now,
-            now + Duration::minutes(15),
+            now + SignedDuration::from_mins(15),
         )
         .unwrap();
         let material = mint_agent_session_grant(
@@ -584,7 +584,7 @@ mod tests {
             session_public_key: material.session_public_key,
             credential_class: material.credential_class,
             created_at: now,
-            expires_at: now + Duration::minutes(15),
+            expires_at: now + SignedDuration::from_mins(15),
             lifecycle_state: coauth_data::SessionGrantLifecycleState::Active,
             revoked_at: None,
             superseded_at: None,

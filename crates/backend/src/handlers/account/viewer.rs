@@ -470,9 +470,9 @@ pub async fn get_viewer_overview(
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::user::{BrowserSessionRepository as _, UserRepository as _};
     use hyper::{Request, StatusCode};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
     use ulid::Ulid;
@@ -492,7 +492,9 @@ mod tests {
             .await
             .unwrap();
         let unique = unique_test_nonce();
-        state.clock.advance(Duration::seconds(unique as i64));
+        state
+            .clock
+            .advance(SignedDuration::from_secs(unique as i64));
         let mut rng = ChaChaRng::seed_from_u64(unique);
         let mut repo = state.repository().await.unwrap();
         let username = format!("unbound{}", Ulid::generate().to_string().to_lowercase());
@@ -552,7 +554,9 @@ mod tests {
             .await
             .unwrap();
         let unique = unique_test_nonce();
-        state.clock.advance(Duration::seconds(unique as i64));
+        state
+            .clock
+            .advance(SignedDuration::from_secs(unique as i64));
         let mut rng = ChaChaRng::seed_from_u64(unique);
         let mut repo = state.repository().await.unwrap();
         let username = format!("viewer{}", Ulid::generate().to_string().to_lowercase());
@@ -620,7 +624,9 @@ mod tests {
             .await
             .unwrap();
         let unique = unique_test_nonce();
-        state.clock.advance(Duration::seconds(unique as i64));
+        state
+            .clock
+            .advance(SignedDuration::from_secs(unique as i64));
         let mut rng = ChaChaRng::seed_from_u64(unique);
         let mut repo = state.repository().await.unwrap();
         let username = format!("viewer{}", Ulid::generate().to_string().to_lowercase());

@@ -11,7 +11,6 @@ use arkret_models_identity::{
 };
 use arkret_signatures::proof::{PublicKeyMaterial, verify_detached_ed25519_signature};
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
 use coauth_config::ArkretConfig;
 use coauth_data::{
     BoxRepository, DidBindingChallengeInput, DidBindingChallengeIssue, RepositoryAccess as _,
@@ -22,6 +21,7 @@ use diesel::sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz};
 use diesel_async::RunQueryDsl as _;
 use ed25519_dalek::Signer as _;
 use hyper::{Request, StatusCode};
+use jiff::SignedDuration;
 
 use crate::handlers::arkret::W3cDidDocument;
 use crate::handlers::test_utils::{RequestBuilderExt as _, ResponseExt as _, TestState, setup};
@@ -101,7 +101,7 @@ impl FixedBindingResolver {
 #[derive(diesel::QueryableByName)]
 struct ChallengeState {
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    consumed_at: Option<chrono::DateTime<Utc>>,
+    consumed_at: Option<arkret_canonical::Timestamp>,
 }
 #[derive(diesel::QueryableByName)]
 struct CountRow {
@@ -213,8 +213,8 @@ async fn exercise_handler(
             "the ordinary control must match no reserved rule"
         );
     }
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
-    let expires = now + Duration::minutes(5);
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let expires = now + SignedDuration::from_mins(5);
     let input = DidBindingChallengeInput {
         request_id: RequestId::new(request_id).unwrap(),
         request_digest: request_digest.clone(),

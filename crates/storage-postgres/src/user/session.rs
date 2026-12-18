@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::pagination::Node;
 use coauth_data::user::{BrowserSessionFilter, BrowserSessionRepository};
 use coauth_data::{
@@ -42,11 +42,11 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 struct UserSessionRow {
     id: Uuid,
     user_id: Uuid,
-    finished_at: Option<DateTime<Utc>>,
+    finished_at: Option<Timestamp>,
     user_agent: Option<String>,
-    last_active_at: Option<DateTime<Utc>>,
+    last_active_at: Option<Timestamp>,
     last_active_ip: Option<ipnetwork::IpNetwork>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 macro_rules! select_user_columns {
@@ -110,7 +110,7 @@ struct AuthenticationLookup {
     user_password_id: Option<Uuid>,
     upstream_oauth_authorization_session_id: Option<Uuid>,
     webauthn_credential_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<AuthenticationLookup> for Authentication {
@@ -155,7 +155,7 @@ struct NewUserSession {
     id: Uuid,
     user_id: Uuid,
     user_agent: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Insertable row for creating a new session authentication (password)
@@ -165,7 +165,7 @@ struct NewSessionAuthenticationPassword {
     id: Uuid,
     user_session_id: Uuid,
     user_password_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Insertable row for creating a new session authentication (upstream)
@@ -175,7 +175,7 @@ struct NewSessionAuthenticationUpstream {
     id: Uuid,
     user_session_id: Uuid,
     upstream_oauth_authorization_session_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -184,7 +184,7 @@ struct NewSessionAuthenticationPasskey {
     id: Uuid,
     user_session_id: Uuid,
     webauthn_credential_id: Option<Uuid>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Result row for cleanup/batch queries using raw SQL
@@ -193,7 +193,7 @@ struct CleanupResult {
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     count: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>)]
-    last_ts: Option<DateTime<Utc>>,
+    last_ts: Option<Timestamp>,
 }
 
 /// Apply the common [`BrowserSessionFilter`] conditions to any diesel
@@ -647,7 +647,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     #[tracing::instrument(name = "db.browser_session.record_batch_activity", skip_all, err)]
     async fn record_batch_activity(
         &mut self,
-        mut activities: Vec<(Ulid, DateTime<Utc>, Option<IpAddr>)>,
+        mut activities: Vec<(Ulid, Timestamp, Option<IpAddr>)>,
     ) -> Result<(), Self::Error> {
         // Sort the activity by ID, so that when batching the updates, Postgres
         // locks the rows in a stable order, preventing deadlocks
@@ -702,10 +702,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     )]
     async fn cleanup_finished(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        until: DateTime<Utc>,
+        since: Option<Timestamp>,
+        until: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let res: CleanupResult = diesel::sql_query(
             r"
                 WITH
@@ -766,10 +766,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     )]
     async fn cleanup_inactive_ips(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        threshold: DateTime<Utc>,
+        since: Option<Timestamp>,
+        threshold: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let res: CleanupResult = diesel::sql_query(
             r"
                 WITH to_update AS (

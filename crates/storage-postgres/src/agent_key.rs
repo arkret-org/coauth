@@ -1,8 +1,8 @@
 //! PostgreSQL implementation of the agent key authorization + agent-key-proof
 //! replay repository.
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::accountability::AccountabilityGrantFanoutState;
 use coauth_data::agent_key::{
     AgentEventCollisionVariant, AgentKeyAuthorization, AgentKeyAuthorizationRepository,
@@ -67,8 +67,8 @@ mod tests {
             challenge: format!("challenge-{label}"),
             request_canonical_digest: format!("sha256:{}", "1".repeat(64)),
             audience_id: "ak:did_core:web:arkret.example".to_owned(),
-            proof_expires_at: now + chrono::Duration::minutes(5),
-            prune_after: now + chrono::Duration::minutes(10),
+            proof_expires_at: now + jiff::SignedDuration::from_mins(5),
+            prune_after: now + jiff::SignedDuration::from_mins(10),
         }
     }
 
@@ -392,23 +392,23 @@ struct AgentKeyAuthorizationRow {
     accountable_principal_id: arkret_identifiers::DidCoreId,
     agent_key_scope: String,
     audience: Vec<String>,
-    issued_at: DateTime<Utc>,
-    expires_at: Option<DateTime<Utc>>,
+    issued_at: Timestamp,
+    expires_at: Option<Timestamp>,
     pairing_request_id: String,
     request_canonical_digest: String,
-    revoked_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
     revoked_reason: Option<String>,
-    quarantined_at: Option<DateTime<Utc>>,
+    quarantined_at: Option<Timestamp>,
     quarantine_reason: Option<String>,
     raw_payload_digest: String,
     coland_fanout_state: String,
     coland_fanout_idempotency_key: String,
     coland_fanout_payload: serde_json::Value,
     coland_fanout_attempt: i32,
-    coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    coland_fanout_next_retry_at: Option<Timestamp>,
     coland_fanout_dead_letter_reason: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl TryFrom<AgentKeyAuthorizationRow> for AgentKeyAuthorization {
@@ -466,8 +466,8 @@ struct InsertableAgentKeyAuthorization {
     accountable_principal_id: arkret_identifiers::DidCoreId,
     agent_key_scope: String,
     audience: Vec<String>,
-    issued_at: DateTime<Utc>,
-    expires_at: Option<DateTime<Utc>>,
+    issued_at: Timestamp,
+    expires_at: Option<Timestamp>,
     pairing_request_id: String,
     request_canonical_digest: String,
     raw_payload_digest: String,
@@ -475,10 +475,10 @@ struct InsertableAgentKeyAuthorization {
     coland_fanout_idempotency_key: String,
     coland_fanout_payload: serde_json::Value,
     coland_fanout_attempt: i32,
-    coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    coland_fanout_next_retry_at: Option<Timestamp>,
     coland_fanout_dead_letter_reason: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -491,10 +491,10 @@ struct InsertableProofReplay {
     challenge: String,
     request_canonical_digest: String,
     audience_id: String,
-    consumed_at: DateTime<Utc>,
-    proof_expires_at: DateTime<Utc>,
-    prune_after: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    consumed_at: Timestamp,
+    proof_expires_at: Timestamp,
+    prune_after: Timestamp,
+    created_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -504,7 +504,7 @@ struct InsertableAgentEventCollisionVariant {
     authorized_event_id: String,
     canonical_preimage: Vec<u8>,
     envelope: serde_json::Value,
-    observed_at: DateTime<Utc>,
+    observed_at: Timestamp,
 }
 
 #[async_trait]
@@ -653,7 +653,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             agent_key_authorizations::quarantine_reason.eq(Some("event_hash_collision")),
             agent_key_authorizations::coland_fanout_state
                 .eq(AccountabilityGrantFanoutState::DeadLettered.as_str()),
-            agent_key_authorizations::coland_fanout_next_retry_at.eq(Option::<DateTime<Utc>>::None),
+            agent_key_authorizations::coland_fanout_next_retry_at.eq(Option::<Timestamp>::None),
             agent_key_authorizations::coland_fanout_dead_letter_reason
                 .eq(Some("event_hash_collision".to_owned())),
             agent_key_authorizations::updated_at.eq(now),
@@ -727,7 +727,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .set((
             agent_key_authorizations::coland_fanout_state
                 .eq(AccountabilityGrantFanoutState::Delivered.as_str()),
-            agent_key_authorizations::coland_fanout_next_retry_at.eq(Option::<DateTime<Utc>>::None),
+            agent_key_authorizations::coland_fanout_next_retry_at.eq(Option::<Timestamp>::None),
             agent_key_authorizations::coland_fanout_dead_letter_reason.eq(Option::<String>::None),
             agent_key_authorizations::updated_at.eq(now),
         ))

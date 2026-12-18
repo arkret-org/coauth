@@ -1,6 +1,6 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::queue::{InsertableJob, Worker};
-use cron::Schedule;
+use jiff_cron::Schedule;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
@@ -34,7 +34,7 @@ pub struct QueueWorker {
     /// Whether this worker currently holds the leader lease.
     am_i_leader: bool,
     /// Timestamp of the last heartbeat we sent.
-    last_heartbeat: DateTime<Utc>,
+    last_heartbeat: Timestamp,
     /// Monotonic time when the previous tick started.
     last_tick_started_at: Instant,
     /// Top-level cancellation token for graceful shutdown.

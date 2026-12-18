@@ -8,8 +8,8 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 
 use anyhow::{Context as _, bail};
+use arkret_canonical::Timestamp;
 use camino::Utf8PathBuf;
-use chrono::DateTime;
 use clap::Parser;
 use coauth_backend::util::{site_config_from_config, templates_from_config};
 use coauth_config::{
@@ -69,7 +69,7 @@ impl Options {
 
         // ── Deterministic clock / RNG when stabilising ───────────────
         let now = if stabilise {
-            DateTime::from_timestamp_secs(1_446_823_992).unwrap()
+            arkret_canonical::Timestamp::from_second(1_446_823_992).unwrap()
         } else {
             SystemClock::default().now()
         };

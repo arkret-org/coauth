@@ -230,7 +230,7 @@ impl Fixture {
 
     fn hint_claims(&self, subject: &str) -> Value {
         use coauth_data::Clock as _;
-        let now = coauth_data::SystemClock::default().now().timestamp();
+        let now = coauth_data::SystemClock::default().now().as_second();
         json!({
             "iss": self.state.url_builder.oidc_issuer().to_string(),
             "aud": self.client.client_id,
@@ -648,7 +648,9 @@ async fn competing_decisions_consume_one_pending_grant_once() {
 async fn expired_browser_continuation_cannot_consume_a_pending_grant() {
     use crate::handlers::oauth::authorization::consent_cookie::PendingConsents;
     let fixture = Fixture::new().await;
-    let clock = coauth_data::clock::MockClock::new(chrono::Utc::now() - chrono::Duration::hours(2));
+    let clock = coauth_data::clock::MockClock::new(
+        arkret_canonical::Timestamp::now() - jiff::SignedDuration::from_hours(2),
+    );
     let mut rng = rand_chacha::ChaChaRng::seed_from_u64(unique_test_nonce());
     let mut repo = fixture.state.repository().await.unwrap();
     let grant = repo
@@ -1017,7 +1019,7 @@ async fn invalid_id_token_hints_are_rejected_without_issuing_credentials() {
         ("aud", json!("different-client")),
         (
             "iat",
-            json!(coauth_data::SystemClock::default().now().timestamp() + 60),
+            json!(coauth_data::SystemClock::default().now().as_second() + 60),
         ),
         ("sub", Value::Null),
         ("exp", Value::Null),

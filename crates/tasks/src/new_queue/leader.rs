@@ -1,11 +1,11 @@
-use chrono::Duration;
 use coauth_data::RepositoryAccess;
 use coauth_data::queue::InsertableJob;
 use coauth_storage_postgres::advisory_lock::{AdvisoryLockResult, advisory_lock_key};
 use coauth_storage_postgres::{DatabaseError, PgRepository};
-use cron::Schedule;
 use diesel::sql_query;
 use horme::RunQueryDsl;
+use jiff::SignedDuration;
+use jiff_cron::Schedule;
 
 use super::QueueRunnerError;
 use super::shared::MAX_ATTEMPTS;
@@ -58,7 +58,7 @@ async fn recover_abandoned_jobs(
 ) -> Result<(), QueueRunnerError> {
     let dead_workers = repo
         .queue_worker()
-        .shutdown_dead_workers(clock, Duration::minutes(2))
+        .shutdown_dead_workers(clock, SignedDuration::from_mins(2))
         .await?;
 
     match dead_workers.len() {
@@ -91,7 +91,7 @@ async fn recover_abandoned_jobs(
     for job in abandoned_jobs {
         if job.attempt < MAX_ATTEMPTS {
             repo.queue_job()
-                .retry(rng, clock, job.id, Duration::zero())
+                .retry(rng, clock, job.id, SignedDuration::ZERO)
                 .await?;
             recovered_jobs += 1;
 
@@ -190,7 +190,18 @@ pub(super) async fn run_leader_duties(
             }
         }
 
-        let next_tick = schedule.expression.after(&now).next().unwrap();
+        let next_tick = {
+            let after = jiff02::Timestamp::from_nanosecond(now.as_nanosecond())
+                .expect("queue time fits Jiff scheduler range")
+                .to_zoned(jiff02::tz::TimeZone::UTC);
+            let next = schedule
+                .expression
+                .after(after)
+                .next()
+                .expect("a periodic schedule has a next occurrence");
+            arkret_canonical::Timestamp::from_nanosecond(next.timestamp().as_nanosecond())
+                .expect("schedule instant fits UTC civil range")
+        };
 
         tracing::info!(
             "Scheduling job for {}, next run at {}",
@@ -229,7 +240,6 @@ pub(super) async fn run_leader_duties(
 mod tests {
     #![allow(clippy::disallowed_methods)]
 
-    use chrono::Utc;
     use coauth_data::queue::ScheduleStatus;
 
     use super::{ScheduleDefinition, missing_schedule_names};
@@ -249,7 +259,7 @@ mod tests {
         let statuses = vec![
             ScheduleStatus {
                 schedule_name: "alpha".to_owned(),
-                last_scheduled_at: Some(Utc::now()),
+                last_scheduled_at: Some(arkret_canonical::Timestamp::now()),
                 last_scheduled_job_completed: Some(true),
             },
             ScheduleStatus {

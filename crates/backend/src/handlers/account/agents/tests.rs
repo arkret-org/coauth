@@ -4,7 +4,6 @@ mod agent_auth_error_matrix_tests {
     use arkret_models_kernel::session_grants::{
         AgentSessionGrantProof, AgentSessionGrantProofKind,
     };
-    use chrono::Utc;
 
     fn derive_ed25519_from_seed(seed: &[u8; 32]) -> ed25519_dalek::SigningKey {
         ed25519_dalek::SigningKey::from_bytes(seed)
@@ -56,8 +55,8 @@ mod agent_auth_error_matrix_tests {
 
     #[test]
     fn auth3_freshness_window_holds_for_30s() {
-        let paused_at = Utc::now();
-        let just_paused = paused_at + chrono::Duration::seconds(5);
+        let paused_at = arkret_canonical::Timestamp::now();
+        let just_paused = paused_at + jiff::SignedDuration::from_secs(5);
         let err = enforce_paused_revocation_freshness(paused_at, just_paused)
             .expect_err("must reject inside window");
         assert_eq!(err.reason_code(), Some("agent_paused"));
@@ -65,15 +64,15 @@ mod agent_auth_error_matrix_tests {
 
     #[test]
     fn auth3_freshness_window_releases_after_30s() {
-        let paused_at = Utc::now();
-        let after_window = paused_at + chrono::Duration::seconds(31);
+        let paused_at = arkret_canonical::Timestamp::now();
+        let after_window = paused_at + jiff::SignedDuration::from_secs(31);
         enforce_paused_revocation_freshness(paused_at, after_window)
             .expect("must release once window has elapsed");
     }
 
     #[test]
     fn auth3_natural_expiry_window_is_bounded_by_agent_session_ttl() {
-        assert_eq!(AGENT_SESSION_MAX_TTL, chrono::Duration::minutes(15));
+        assert_eq!(AGENT_SESSION_MAX_TTL, jiff::SignedDuration::from_mins(15));
         assert!(
             PAUSED_REVOCATION_FRESHNESS_WINDOW <= AGENT_SESSION_MAX_TTL,
             "freshness recheck window must never outlive the stateless agent grant"
@@ -130,7 +129,7 @@ mod agent_auth_error_matrix_tests {
 
         let signing_key = derive_ed25519_from_seed(&[7u8; 32]);
         let multibase = multicodec_ed25519_public_key(&signing_key.verifying_key());
-        let expires_at = Utc::now() + chrono::Duration::minutes(5);
+        let expires_at = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(5);
         let fields = AgentSessionGrantProof {
             holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
             issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
@@ -143,7 +142,7 @@ mod agent_auth_error_matrix_tests {
             audience_id: arkret_wire::DidCoreId::new("ak:did_core:web:arkret.example").unwrap(),
             challenge: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
-            issued_at: expires_at - chrono::Duration::minutes(5),
+            issued_at: expires_at - jiff::SignedDuration::from_mins(5),
             signature: String::new(),
             expires_at,
             request_canonical_digest: arkret_wire::Hash::new(format!("sha256:{}", "a".repeat(64)))
@@ -168,7 +167,7 @@ mod agent_auth_error_matrix_tests {
 
         let signing_key = derive_ed25519_from_seed(&[9u8; 32]);
         let multibase = multicodec_ed25519_public_key(&signing_key.verifying_key());
-        let expires_at = Utc::now() + chrono::Duration::minutes(5);
+        let expires_at = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(5);
         let signed = AgentSessionGrantProof {
             holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
             issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
@@ -181,7 +180,7 @@ mod agent_auth_error_matrix_tests {
             audience_id: arkret_wire::DidCoreId::new("ak:did_core:web:arkret.example").unwrap(),
             challenge: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
-            issued_at: expires_at - chrono::Duration::minutes(5),
+            issued_at: expires_at - jiff::SignedDuration::from_mins(5),
             signature: String::new(),
             expires_at,
             request_canonical_digest: arkret_wire::Hash::new(format!("sha256:{}", "a".repeat(64)))
@@ -213,7 +212,7 @@ mod agent_auth_error_matrix_tests {
 
         let signing_key = derive_ed25519_from_seed(&[10u8; 32]);
         let multibase = multicodec_ed25519_public_key(&signing_key.verifying_key());
-        let expires_at = Utc::now() + chrono::Duration::minutes(5);
+        let expires_at = arkret_canonical::Timestamp::now() + jiff::SignedDuration::from_mins(5);
         let signed = AgentSessionGrantProof {
             holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
             issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
@@ -226,7 +225,7 @@ mod agent_auth_error_matrix_tests {
             audience_id: arkret_wire::DidCoreId::new("ak:did_core:web:arkret.example").unwrap(),
             challenge: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
             proof_kind: AgentSessionGrantProofKind::AgentKeyProof,
-            issued_at: expires_at - chrono::Duration::minutes(5),
+            issued_at: expires_at - jiff::SignedDuration::from_mins(5),
             signature: String::new(),
             expires_at,
             request_canonical_digest: arkret_wire::Hash::new(format!("sha256:{}", "a".repeat(64)))
@@ -241,7 +240,7 @@ mod agent_auth_error_matrix_tests {
         let sig_b64 = base64ct::Base64UrlUnpadded::encode_string(&signature.to_bytes());
 
         let tampered = AgentSessionGrantProof {
-            issued_at: signed.issued_at + chrono::Duration::seconds(1),
+            issued_at: signed.issued_at + jiff::SignedDuration::from_secs(1),
             ..signed
         };
         let tampered_message = tampered.canonical_signing_bytes().expect("canonical bytes");

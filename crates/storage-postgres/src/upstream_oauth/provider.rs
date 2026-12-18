@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::pagination::Node;
 use coauth_data::upstream_oauth::{
     UpstreamOAuthProviderFilter, UpstreamOAuthProviderParams, UpstreamOAuthProviderRepository,
@@ -46,7 +46,7 @@ struct ProviderLookup {
     id_token_signed_response_alg: String,
     fetch_userinfo: bool,
     userinfo_signed_response_alg: Option<String>,
-    disabled_at: Option<DateTime<Utc>>,
+    disabled_at: Option<Timestamp>,
     claims_imports: Option<serde_json::Value>,
     jwks_uri_override: Option<String>,
     authorization_endpoint_override: Option<String>,
@@ -59,7 +59,7 @@ struct ProviderLookup {
     forward_login_hint: bool,
     on_backchannel_logout: Option<String>,
     source: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl Node<Ulid> for ProviderLookup {
@@ -269,7 +269,7 @@ struct NewProvider {
     ui_order: i32,
     on_backchannel_logout: Option<String>,
     source: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -507,7 +507,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             source: parameters.source.as_str().to_owned(),
         };
 
-        let created_at: DateTime<Utc> = diesel::insert_into(upstream_oauth_providers::table)
+        let created_at: Timestamp = diesel::insert_into(upstream_oauth_providers::table)
             .values(&new_provider)
             .on_conflict(upstream_oauth_providers::id)
             .do_update()
@@ -642,7 +642,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let rows_affected = diesel::update(
             upstream_oauth_providers::table.find(Uuid::from(upstream_oauth_provider.id)),
         )
-        .set(upstream_oauth_providers::disabled_at.eq(None::<DateTime<Utc>>))
+        .set(upstream_oauth_providers::disabled_at.eq(None::<Timestamp>))
         .execute(self.conn)
         .await?;
 

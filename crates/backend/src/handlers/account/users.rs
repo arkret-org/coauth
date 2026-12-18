@@ -153,11 +153,11 @@ fn map_account_profile_error(error: AccountProfileError) -> RouteError {
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::RepositoryAccess;
     use coauth_data::user::{BrowserSessionRepository, UserRepository};
     use coauth_principal::{ConnectorAdmin, ConnectorProvisionRequest};
     use hyper::{Request, StatusCode};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
     use ulid::Ulid;
@@ -196,7 +196,9 @@ mod tests {
         };
         let state = TestState::from_pool(pool.clone()).await.unwrap();
         let unique = unique_test_nonce();
-        state.clock.advance(Duration::seconds(unique as i64));
+        state
+            .clock
+            .advance(SignedDuration::from_secs(unique as i64));
         let mut rng = ChaChaRng::seed_from_u64(unique);
         let mut repo = state.repository().await.unwrap();
         let username = format!("alice{}", Ulid::generate().to_string().to_lowercase());

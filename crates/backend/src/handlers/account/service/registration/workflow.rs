@@ -1,5 +1,5 @@
-use chrono::Duration;
 use coauth_data::UserRegistration;
+use jiff::SignedDuration;
 
 use super::{
     RegistrationProgress, RegistrationWorkflowDeadline, RegistrationWorkflowDeadlineKind,
@@ -117,7 +117,7 @@ impl RegistrationProgress {
 
         vec![RegistrationWorkflowDeadline {
             kind: RegistrationWorkflowDeadlineKind::RegistrationExpiresAt,
-            due_at: self.registration.created_at + Duration::hours(1),
+            due_at: self.registration.created_at + SignedDuration::from_hours(1),
         }]
     }
 

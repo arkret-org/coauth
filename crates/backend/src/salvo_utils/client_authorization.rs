@@ -63,7 +63,7 @@ pub struct CredentialsVerificationParams<'a> {
     pub method: &'a OAuthClientAuthenticationMethod,
     pub client: &'a Client,
     pub expected_audience: &'a str,
-    pub now: chrono::DateTime<chrono::Utc>,
+    pub now: arkret_canonical::Timestamp,
     pub replay_store: &'a DpopVerifier,
 }
 
@@ -209,7 +209,7 @@ async fn validate_client_assertion(
     jwt: &Jwt<'_, HashMap<String, Value>>,
     client_id: &str,
     expected_audience: &str,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
     replay_store: &DpopVerifier,
 ) -> Result<(), CredentialsVerificationError> {
     let mut payload = jwt.payload().clone();
@@ -232,7 +232,7 @@ async fn validate_client_assertion(
     let issued_at = claims::IAT
         .extract_required_with_options(&mut payload, &time_options)
         .map_err(|_| CredentialsVerificationError::InvalidAssertionClaims)?;
-    if *expires_at <= *issued_at || *expires_at - *issued_at > chrono::Duration::minutes(5) {
+    if *expires_at <= *issued_at || *expires_at - *issued_at > jiff::SignedDuration::from_mins(5) {
         return Err(CredentialsVerificationError::InvalidAssertionClaims);
     }
     let jti = claims::JTI
@@ -241,8 +241,7 @@ async fn validate_client_assertion(
     if jti.trim().is_empty() {
         return Err(CredentialsVerificationError::InvalidAssertionClaims);
     }
-    let ttl = (*expires_at - now)
-        .to_std()
+    let ttl = std::time::Duration::try_from(*expires_at - now)
         .map_err(|_| CredentialsVerificationError::InvalidAssertionClaims)?;
     let replay_key = format!("oauth-client-assertion:{client_id}:{jti}");
     replay_store
@@ -638,7 +637,7 @@ where
 #[cfg(test)]
 mod tests {
     use base64ct::{Base64UrlUnpadded, Encoding as _};
-    use chrono::{Duration, TimeZone as _, Utc};
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -652,13 +651,13 @@ mod tests {
 
     #[tokio::test]
     async fn client_assertion_claims_are_endpoint_bound_and_single_use() {
-        let now = Utc.with_ymd_and_hms(2026, 8, 26, 4, 0, 0).unwrap();
+        let now = arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 26, 4, 0, 0).unwrap();
         let jwt = assertion(serde_json::json!({
             "iss": "client-a",
             "sub": "client-a",
             "aud": "https://auth.example/oauth/token",
-            "iat": now.timestamp(),
-            "exp": (now + Duration::minutes(5)).timestamp(),
+            "iat": now.as_second(),
+            "exp": (now + SignedDuration::from_mins(5)).as_second(),
             "jti": "assertion-1"
         }));
         let replay = DpopVerifier::new();
@@ -688,8 +687,8 @@ mod tests {
             "iss": "client-a",
             "sub": "client-a",
             "aud": "https://auth.example/oauth/revoke",
-            "iat": now.timestamp(),
-            "exp": (now + Duration::minutes(5)).timestamp(),
+            "iat": now.as_second(),
+            "exp": (now + SignedDuration::from_mins(5)).as_second(),
             "jti": "assertion-2"
         }));
         assert!(matches!(

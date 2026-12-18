@@ -17,14 +17,15 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use arkret_canonical::Timestamp;
 use base64ct::{Base64UrlUnpadded, Encoding};
-use chrono::{DateTime, Duration, Utc};
 use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_jose::claims::{self, ClaimError};
 use coauth_jose::constraints::Constrainable;
 use coauth_jose::jwa::{AsymmetricSigningKey, SymmetricKey};
 use coauth_jose::jwt::{JsonWebSignatureHeader, Jwt};
 use coauth_keyring::Keyring;
+use jiff::SignedDuration;
 use rand_core::RngCore as Rng;
 use serde::Serialize;
 use serde_json::Value;
@@ -201,7 +202,7 @@ impl ClientCredentials {
         &self,
         request: reqwest::RequestBuilder,
         form: &T,
-        now: DateTime<Utc>,
+        now: Timestamp,
         rng: &mut impl Rng,
     ) -> Result<reqwest::RequestBuilder, CredentialsError> {
         let request = match self {
@@ -358,7 +359,7 @@ impl ClientCredentials {
                 claims::IAT.insert(&mut apple_claims, now)?;
                 claims::EXP.insert(
                     &mut apple_claims,
-                    now + Duration::microseconds(60 * 1000 * 1000),
+                    now + SignedDuration::from_micros(60 * 1000 * 1000),
                 )?;
 
                 let header =
@@ -464,7 +465,7 @@ struct JwtBearerClientAssertionType;
 fn prepare_jwt_bearer_claims(
     iss: String,
     aud: String,
-    now: DateTime<Utc>,
+    now: Timestamp,
     rng: &mut impl Rng,
 ) -> Result<HashMap<String, Value>, ClaimError> {
     let mut claims = HashMap::new();
@@ -475,7 +476,7 @@ fn prepare_jwt_bearer_claims(
     claims::IAT.insert(&mut claims, now)?;
     claims::EXP.insert(
         &mut claims,
-        now + Duration::microseconds(5 * 60 * 1000 * 1000),
+        now + SignedDuration::from_micros(5 * 60 * 1000 * 1000),
     )?;
 
     let mut jti = [0u8; 16];

@@ -1,9 +1,9 @@
 use std::fmt;
 use std::str::FromStr;
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, SessionGrantId, SessionGrantSecret};
 use arkret_models_identity::{SessionGrantMetadata, SessionGrantProofKind};
-use chrono::{DateTime, Utc};
 use coauth_oauth_types::scope::Scope;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -200,20 +200,20 @@ pub struct SessionGrantOperation {
     pub reserved_credential_digest: Option<[u8; 32]>,
     pub reserved_session_grant: Option<SessionGrantSecret>,
     pub session_id: Option<String>,
-    pub grant_not_before: Option<DateTime<Utc>>,
-    pub grant_expires_at: Option<DateTime<Utc>>,
+    pub grant_not_before: Option<Timestamp>,
+    pub grant_expires_at: Option<Timestamp>,
     pub proof_authorization_ref: Option<String>,
     pub proof_authorization_checkpoint: Option<Value>,
-    pub proof_expires_at: Option<DateTime<Utc>>,
+    pub proof_expires_at: Option<Timestamp>,
     pub outcome_digest: Option<[u8; 32]>,
     pub canonical_outcome: Option<Vec<u8>>,
     pub state: SessionGrantOperationState,
     pub target_session_grant_id: Option<SessionGrantId>,
     pub result_grant_id: Option<SessionGrantId>,
     pub affected_grant_ids: Vec<SessionGrantId>,
-    pub retained_until: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-    pub committed_at: Option<DateTime<Utc>>,
+    pub retained_until: Timestamp,
+    pub created_at: Timestamp,
+    pub committed_at: Option<Timestamp>,
 }
 
 impl std::fmt::Debug for SessionGrantOperation {
@@ -244,11 +244,11 @@ pub struct SessionGrant {
     pub session_id: String,
     pub session_public_key: String,
     pub credential_class: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
     pub lifecycle_state: SessionGrantLifecycleState,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub superseded_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
+    pub superseded_at: Option<Timestamp>,
     pub successor_grant_id: Option<SessionGrantId>,
     pub issuance_operation_id: Ulid,
 }
@@ -263,7 +263,7 @@ impl SessionGrant {
             && self.expires_at > clock.now()
     }
 
-    pub fn revoke(mut self, revoked_at: DateTime<Utc>) -> Result<Self, InvalidTransitionError> {
+    pub fn revoke(mut self, revoked_at: Timestamp) -> Result<Self, InvalidTransitionError> {
         if self.lifecycle_state != SessionGrantLifecycleState::Active
             || self.revoked_at.is_some()
             || self.superseded_at.is_some()
@@ -279,7 +279,7 @@ impl SessionGrant {
     pub fn supersede(
         mut self,
         successor_grant_id: SessionGrantId,
-        superseded_at: DateTime<Utc>,
+        superseded_at: Timestamp,
     ) -> Result<Self, InvalidTransitionError> {
         if self.lifecycle_state != SessionGrantLifecycleState::Active
             || self.revoked_at.is_some()

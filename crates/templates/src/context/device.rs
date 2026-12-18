@@ -30,7 +30,7 @@ impl DeviceNameContext {
 
 impl TemplateContext for DeviceNameContext {
     fn sample<R: Rng>(
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
         rng: &mut R,
         _locales: &[coauth_i18n::Locale],
     ) -> BTreeMap<SampleIdentifier, Self> {

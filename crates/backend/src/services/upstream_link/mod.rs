@@ -1213,7 +1213,7 @@ mod database_tests;
 
 #[cfg(test)]
 mod tests {
-    use chrono::Utc;
+
     use coauth_data::UpstreamOAuthAuthorizationSessionState;
     use coauth_iana::jose::JsonWebSignatureAlg;
     use coauth_oauth_types::scope::{OPENID, Scope};
@@ -1311,7 +1311,7 @@ mod tests {
             token_endpoint_auth_method: provider::TokenAuthMethod::None,
             id_token_signed_response_alg: JsonWebSignatureAlg::Rs256,
             response_mode: None,
-            created_at: Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             disabled_at: None,
             claims_imports,
             additional_authorization_parameters: Vec::new(),
@@ -1324,7 +1324,7 @@ mod tests {
     fn completed_upstream_session(
         id_token_claims: serde_json::Value,
     ) -> UpstreamOAuthAuthorizationSession {
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         UpstreamOAuthAuthorizationSession {
             id: Ulid::generate(),
             state: UpstreamOAuthAuthorizationSessionState::Completed {

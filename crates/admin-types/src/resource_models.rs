@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::Resource;
@@ -26,11 +26,11 @@ macro_rules! impl_resource {
 pub struct UserEmail {
     #[serde(skip)]
     pub id: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub user_id: String,
     pub email: String,
-    pub confirmed_at: Option<DateTime<Utc>>,
+    pub confirmed_at: Option<Timestamp>,
     pub is_primary: bool,
 }
 
@@ -44,14 +44,14 @@ impl_resource!(UserEmail, "user-email", "/_coauth/admin/user-emails");
 pub struct OAuthSession {
     #[serde(skip)]
     pub id: String,
-    pub created_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
     pub user_id: Option<String>,
     pub user_session_id: Option<String>,
     pub client_id: String,
     pub scope: String,
     pub user_agent: Option<String>,
-    pub last_active_at: Option<DateTime<Utc>>,
+    pub last_active_at: Option<Timestamp>,
     pub last_active_ip: Option<IpAddr>,
     pub human_name: Option<String>,
 }
@@ -70,11 +70,11 @@ impl_resource!(
 pub struct UserSession {
     #[serde(skip)]
     pub id: String,
-    pub created_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
     pub user_id: String,
     pub user_agent: Option<String>,
-    pub last_active_at: Option<DateTime<Utc>>,
+    pub last_active_at: Option<Timestamp>,
     pub last_active_ip: Option<IpAddr>,
 }
 
@@ -88,8 +88,8 @@ impl_resource!(UserSession, "user-session", "/_coauth/admin/user-sessions");
 pub struct UpstreamOAuthLink {
     #[serde(skip)]
     pub id: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub provider_id: String,
     pub subject: String,
     pub user_id: Option<String>,
@@ -114,10 +114,10 @@ pub struct UserRegistrationToken {
     pub valid: bool,
     pub usage_limit: Option<u32>,
     pub times_used: u32,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 impl_resource!(
@@ -137,8 +137,8 @@ pub struct UpstreamOAuthProvider {
     pub oidc_issuer_uri: Option<String>,
     pub human_name: Option<String>,
     pub brand_name: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub disabled_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub disabled_at: Option<Timestamp>,
     pub source: String,
 }
 
@@ -156,16 +156,16 @@ impl_resource!(
 pub struct PersonalSession {
     #[serde(skip)]
     pub id: String,
-    pub created_at: DateTime<Utc>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub revoked_at: Option<Timestamp>,
     pub owner_user_id: Option<String>,
     pub owner_client_id: Option<String>,
     pub actor_user_id: String,
     pub human_name: String,
     pub scope: String,
-    pub last_active_at: Option<DateTime<Utc>>,
+    pub last_active_at: Option<Timestamp>,
     pub last_active_ip: Option<IpAddr>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,
 }

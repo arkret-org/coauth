@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_oauth_types::scope::Scope;
 use serde::{Deserialize, Serialize};
@@ -355,8 +355,8 @@ pub struct UpstreamOAuthProvider {
     pub id_token_signed_response_alg: JsonWebSignatureAlg,
     /// coauth extension: response mode for the authorization request
     pub response_mode: Option<ResponseMode>,
-    pub created_at: DateTime<Utc>,
-    pub disabled_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub disabled_at: Option<Timestamp>,
     pub claims_imports: ClaimsImports,
     pub additional_authorization_parameters: Vec<(String, String)>,
     /// coauth extension: whether to forward the `login_hint` parameter

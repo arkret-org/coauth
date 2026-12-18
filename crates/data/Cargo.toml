@@ -12,14 +12,13 @@ publish.workspace = true
 [dependencies]
 arkret-models-kernel = { workspace = true }
 arkret-canonical = { workspace = true }
-coauth-keyring = { workspace = true }
 arkret-identifiers = { workspace = true }
 arkret-locale = { workspace = true, features = ["serde"] }
 arkret-models-collaboration = { workspace = true }
 arkret-models-identity = { workspace = true }
 arkret-wire = { workspace = true }
 async-trait = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-account-types = { workspace = true }
 coauth-data-model = { workspace = true }
 coauth-email-types = { workspace = true }

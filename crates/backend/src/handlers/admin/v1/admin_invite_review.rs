@@ -18,8 +18,8 @@
 //! Existing failure behavior is retained: if minting fails after resolution,
 //! the row remains approved and the response contains no minted tokens.
 
+use arkret_canonical::Timestamp;
 use arkret_wire::DidCoreId;
-use chrono::{DateTime, Utc};
 use coauth_data::audit::AdminOperation;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -71,7 +71,7 @@ impl From<AdminInviteReviewStatus> for AdminInviteReviewWireStatus {
 )]
 pub struct AdminInviteReviewEntry {
     pub id: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     #[cfg_attr(feature = "openapi", schemars(with = "String"))]
     #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub peer_principal_id: DidCoreId,
@@ -85,7 +85,7 @@ pub struct AdminInviteReviewEntry {
     /// lifecycle and does not discriminate this document.
     pub payload: serde_json::Value,
     pub status: AdminInviteReviewWireStatus,
-    pub resolved_at: Option<DateTime<Utc>>,
+    pub resolved_at: Option<Timestamp>,
     pub resolution_note: Option<String>,
 }
 
@@ -401,7 +401,7 @@ mod tests {
     #[test]
     fn entry_from_record_preserves_fields() {
         let id = Uuid::now_v7();
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let rec = AdminInviteReviewRecord {
             id,
             created_at: now,

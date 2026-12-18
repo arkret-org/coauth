@@ -3,7 +3,7 @@
 //! Returns a feed of admin operations, optionally filtered by admin user or
 //! resource type. Queries the [`AuditRepository`] for persisted admin
 //! operation log entries.
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_admin_types::{AuditEntry, AuditFeedOutcome};
 use coauth_data::RepositoryAccess;
 use coauth_data::audit::{AdminOperation, AdminOperationFilter, AdminOperationLog};
@@ -108,7 +108,7 @@ struct AuditFeedQuery {
 #[serde(deny_unknown_fields)]
 struct AuditCursor {
     audit_feed_digest: [u8; 32],
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     id: Ulid,
 }
 

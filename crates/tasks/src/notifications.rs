@@ -4,7 +4,6 @@ use std::error::Error as StdError;
 use anyhow::Context;
 use arkret_retry::RetryLadder;
 use async_trait::async_trait;
-use chrono::{Duration, Utc};
 use coauth_data::notification::{
     NewNotificationDelivery, NewNotificationEventLog, NewNotificationRequest,
 };
@@ -24,6 +23,7 @@ use coauth_i18n::Locale;
 use coauth_messaging::email::{Address, DELIVERY_ID_TAG, Mailbox, REQUEST_ID_TAG};
 use coauth_messaging::{NotificationError, NotificationRequest};
 use coauth_templates::{EmailRecoveryContext, EmailVerificationContext, TemplateContext as _};
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -280,7 +280,7 @@ pub(crate) async fn send_email_authentication_code(
         .add_authentication_code(
             &mut rng,
             clock,
-            Duration::minutes(5),
+            SignedDuration::from_mins(5),
             &user_email_authentication,
             code,
         )
@@ -364,7 +364,7 @@ pub(crate) async fn send_sms_authentication_code(
         .add_authentication_code(
             &mut rng,
             clock,
-            Duration::minutes(5),
+            SignedDuration::from_mins(5),
             &user_phone_authentication,
             code,
         )
@@ -612,11 +612,11 @@ fn terminal_failure(code: &str, message: impl Into<String>) -> NotificationDeliv
 }
 
 fn next_retry_delay(
-    now: chrono::DateTime<Utc>,
+    now: arkret_canonical::Timestamp,
     request: &PersistedNotificationRequest,
     delivery: &NotificationDelivery,
     failure: &NotificationDeliveryFailure,
-) -> Option<Duration> {
+) -> Option<SignedDuration> {
     if !failure.retryable {
         return None;
     }
@@ -630,12 +630,12 @@ fn next_retry_delay(
         RetryLadder::bounded(DELIVERY_LADDER)
     };
     let step = ladder.step(delivery.attempt_count.checked_sub(1)?)?;
-    let delay = Duration::from_std(step).ok()?;
+    let delay = SignedDuration::try_from(step).ok()?;
 
     if matches!(
         request.template_key.as_str(),
         TEMPLATE_EMAIL_VERIFICATION | TEMPLATE_SMS_VERIFICATION
-    ) && request.created_at + Duration::minutes(5) <= now + delay
+    ) && request.created_at + SignedDuration::from_mins(5) <= now + delay
     {
         return None;
     }

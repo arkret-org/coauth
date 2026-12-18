@@ -7,12 +7,12 @@
 use std::time::Duration;
 
 use arkret_canonical::canonical_json_bytes;
+use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
+use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
 use arkret_models_kernel::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
-use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
 use arkret_models_kernel::governance::erasure::ErasureReceiptPackage;
-use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
 use arkret_signatures::http_signature::{
     ContentDigest, ContentDigestAlgorithm, HttpSignatureScenario, SignedRequestParts,
     sign_http_message_for_scenario,
@@ -380,7 +380,7 @@ impl<'a> PeerProtocolClient<'a> {
             headers.push(("Idempotency-Key".to_owned(), key.to_owned()));
             applicable_components.push("idempotency-key");
         }
-        let created = chrono::Utc::now().timestamp();
+        let created = arkret_canonical::Timestamp::now().as_second();
         let request_parts = request_parts(method, url, &headers, body_digest.as_ref());
         let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
             &self
@@ -703,7 +703,7 @@ mod tests {
             body,
             &service_key.verifying_key(),
             &policy,
-            chrono::Utc::now().timestamp(),
+            arkret_canonical::Timestamp::now().as_second(),
         )
         .expect("peer HTTP signature must verify with the Account Authority key");
         assert!(
@@ -723,7 +723,7 @@ mod tests {
                 body,
                 &service_key.verifying_key(),
                 &policy,
-                chrono::Utc::now().timestamp(),
+                arkret_canonical::Timestamp::now().as_second(),
             )
             .is_err()
         );
@@ -741,7 +741,7 @@ mod tests {
                 br#"{"status":"other"}"#,
                 &service_key.verifying_key(),
                 &policy,
-                chrono::Utc::now().timestamp(),
+                arkret_canonical::Timestamp::now().as_second(),
             )
             .is_err()
         );

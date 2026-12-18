@@ -8,7 +8,9 @@ async fn test_patch_upstream_oauth_link_updates_subject_user_and_name() {
     };
     let mut state = TestState::from_pool(pool.clone()).await.unwrap();
     let unique = unique_test_nonce();
-    state.clock.advance(Duration::seconds(unique as i64));
+    state
+        .clock
+        .advance(jiff::SignedDuration::from_secs(unique as i64));
     let token = state.token_with_scope("urn:coauth:admin").await;
     let mut rng = ChaChaRng::seed_from_u64(unique);
     let mut repo = state.repository().await.unwrap();
@@ -91,7 +93,9 @@ async fn test_patch_upstream_oauth_link_rejects_duplicate_subject() {
     };
     let mut state = TestState::from_pool(pool.clone()).await.unwrap();
     let unique = unique_test_nonce();
-    state.clock.advance(Duration::seconds(unique as i64));
+    state
+        .clock
+        .advance(jiff::SignedDuration::from_secs(unique as i64));
     let token = state.token_with_scope("urn:coauth:admin").await;
     let mut rng = ChaChaRng::seed_from_u64(unique);
     let mut repo = state.repository().await.unwrap();

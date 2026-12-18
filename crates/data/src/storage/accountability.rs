@@ -1,7 +1,7 @@
 //! Accountability grant repository.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
-use chrono::{DateTime, Utc};
 use coauth_data::Clock;
 use rand_core::RngCore;
 
@@ -27,7 +27,7 @@ pub struct NewAccountabilityGrant {
     /// Optional human-readable reason.
     pub reason: Option<String>,
     /// Grant issuance timestamp.
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
     /// `sha256:<hex>` digest of the canonical fan-out payload.
     pub raw_payload_digest: String,
     /// Initial coland fan-out state.
@@ -39,7 +39,7 @@ pub struct NewAccountabilityGrant {
     /// Initial fan-out attempt count.
     pub coland_fanout_attempt: i32,
     /// Next retry timestamp, if a retry is scheduled.
-    pub coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    pub coland_fanout_next_retry_at: Option<Timestamp>,
     /// Terminal failure reason, if fan-out entered dead-letter state.
     pub coland_fanout_dead_letter_reason: Option<String>,
 }

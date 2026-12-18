@@ -6,7 +6,7 @@
 //! Public `/_arkret/describe` metadata or a shared secret alone can never
 //! create or replace them.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use rand_core::RngCore;
 use ulid::Ulid;
 
@@ -106,9 +106,9 @@ pub struct StationTrustEnrollment {
     /// Where this enrollment came from.
     pub source: StationTrustSource,
     /// When the pin was first accepted.
-    pub enrolled_at: DateTime<Utc>,
+    pub enrolled_at: Timestamp,
     /// When the pinned identity was last verified online.
-    pub last_verified_at: DateTime<Utc>,
+    pub last_verified_at: Timestamp,
 }
 
 /// Parameters used to insert a new [`StationTrustEnrollment`].
@@ -162,7 +162,7 @@ pub struct StationTrustAudit {
     /// Bounded human-readable diagnostic.
     pub detail: String,
     /// When the entry was recorded.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Internal input for one atomic repository operation.

@@ -1,8 +1,8 @@
 //! PostgreSQL account-handoff state machine.
 
+use arkret_canonical::Timestamp;
 use arkret_models_identity::IdentityCreationLeaseState;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::account_handoff::{
     AccountHandoffCreation, AccountHandoffCreationAttempt, AccountHandoffCreationAttemptCommit,
     AccountHandoffCreationAttemptReserve, AccountHandoffCreationAttemptState, AccountHandoffGrant,
@@ -27,6 +27,7 @@ use diesel::sql_types::{
     Array, BigInt, Bytea, Jsonb, Nullable, SmallInt, Text, Timestamptz, Uuid as SqlUuid,
 };
 use horme::{OptionalExtension, RunQueryDsl};
+use jiff::SignedDuration;
 use sha2::Digest as _;
 use uuid::Uuid;
 
@@ -74,11 +75,11 @@ enum ExistingDidBindingChallengeDisposition {
 fn classify_existing_did_binding_challenge(
     existing_request_digest: &arkret_identifiers::Hash,
     existing_issuing_handoff_grant_id: Ulid,
-    existing_consumed_at: Option<DateTime<Utc>>,
-    existing_expires_at: DateTime<Utc>,
+    existing_consumed_at: Option<Timestamp>,
+    existing_expires_at: Timestamp,
     requested_digest: &arkret_identifiers::Hash,
     requested_issuing_handoff_grant_id: Ulid,
-    requested_at: DateTime<Utc>,
+    requested_at: Timestamp,
 ) -> ExistingDidBindingChallengeDisposition {
     if existing_request_digest != requested_digest
         || existing_issuing_handoff_grant_id != requested_issuing_handoff_grant_id
@@ -292,7 +293,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         &mut self,
         local_account_id: Ulid,
         lease_id: &str,
-        abandoned_at: DateTime<Utc>,
+        abandoned_at: Timestamp,
     ) -> Result<(), DatabaseError> {
         let rows = diesel::sql_query(
             "SELECT request_id, canonical_outcome FROM account_handoff_creation_attempts \
@@ -334,7 +335,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         Ok(())
     }
 
-    async fn server_now(&mut self) -> Result<DateTime<Utc>, DatabaseError> {
+    async fn server_now(&mut self) -> Result<Timestamp, DatabaseError> {
         Ok(diesel::sql_query("SELECT clock_timestamp() AS now")
             .get_result::<ServerNowRow>(self.conn)
             .await?
@@ -420,7 +421,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         account_subject: &arkret_identifiers::Hash,
         audience_id: &str,
         holder_jkt: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<u64>, DatabaseError> {
         if self.quota_event_exists(request_id, "acquisition").await? {
             return Ok(None);
@@ -433,14 +434,14 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         )
         .bind::<Text, _>(account_subject.as_str())
         .bind::<Text, _>(audience_id)
-        .bind::<Timestamptz, _>(now - Duration::minutes(10))
+        .bind::<Timestamptz, _>(now - SignedDuration::from_mins(10))
         .get_result::<RateWindowRow>(self.conn)
         .await?;
         if window.count >= 5 {
             let retry_at = window
                 .oldest_at
                 .ok_or_else(DatabaseError::invalid_operation)?
-                + Duration::minutes(10);
+                + SignedDuration::from_mins(10);
             return Ok(Some(retry_after_ms(retry_at, now)));
         }
         self.insert_quota_event(
@@ -462,13 +463,16 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         audience_id: &str,
         holder_jkt: &str,
         action: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<u64>, DatabaseError> {
         if self.quota_event_exists(request_id, action).await? {
             return Ok(None);
         }
         let mut retry_at = None;
-        for (duration, limit) in [(Duration::minutes(1), 1), (Duration::hours(1), 12)] {
+        for (duration, limit) in [
+            (SignedDuration::from_mins(1), 1),
+            (SignedDuration::from_hours(1), 12),
+        ] {
             let window = diesel::sql_query(
                 "SELECT COUNT(*)::bigint AS count, MIN(occurred_at) AS oldest_at \
                  FROM identity_creation_rate_limit_events \
@@ -508,7 +512,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         audience_id: &str,
         holder_jkt: &str,
         action: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), DatabaseError> {
         diesel::sql_query(
             "INSERT INTO identity_creation_rate_limit_events \
@@ -538,7 +542,7 @@ fn lease_quota_advisory_key(
 #[derive(QueryableByName)]
 struct ServerNowRow {
     #[diesel(sql_type = Timestamptz)]
-    now: DateTime<Utc>,
+    now: Timestamp,
 }
 
 #[derive(QueryableByName)]
@@ -564,7 +568,7 @@ struct RateWindowRow {
     #[diesel(sql_type = BigInt)]
     count: i64,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    oldest_at: Option<DateTime<Utc>>,
+    oldest_at: Option<Timestamp>,
 }
 
 #[derive(QueryableByName)]
@@ -616,13 +620,13 @@ struct HandoffRow {
     #[diesel(sql_type = Text)]
     account_handoff_grant: String,
     #[diesel(sql_type = Timestamptz)]
-    issued_at: DateTime<Utc>,
+    issued_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    revoked_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    consumed_at: Option<DateTime<Utc>>,
+    consumed_at: Option<Timestamp>,
 }
 
 #[derive(QueryableByName)]
@@ -680,7 +684,7 @@ struct DevicePairingPendingRow {
     #[diesel(sql_type = Nullable<Jsonb>)]
     authorized_event_ref: Option<serde_json::Value>,
     #[diesel(sql_type = Timestamptz)]
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
 }
 
 #[derive(QueryableByName)]
@@ -731,9 +735,7 @@ fn device_pairing_pending_from_row(
         "ready_for_claim" => {
             Some(arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim)
         }
-        "authorized" => {
-            Some(arkret_models_kernel::device_pairing::DevicePairingState::Authorized)
-        }
+        "authorized" => Some(arkret_models_kernel::device_pairing::DevicePairingState::Authorized),
         "expired" => Some(arkret_models_kernel::device_pairing::DevicePairingState::Expired),
         _ => return Err(DatabaseError::invalid_operation()),
     };
@@ -862,13 +864,13 @@ struct HandoffCreationAttemptRow {
     #[diesel(sql_type = Nullable<Text>)]
     outcome_digest: Option<String>,
     #[diesel(sql_type = Timestamptz)]
-    retained_until: DateTime<Utc>,
+    retained_until: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    authorized_at: Option<DateTime<Utc>>,
+    authorized_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    committed_at: Option<DateTime<Utc>>,
+    committed_at: Option<Timestamp>,
 }
 
 #[derive(QueryableByName)]
@@ -886,13 +888,13 @@ struct ControllerGateAttestationIssuanceRow {
     #[diesel(sql_type = Nullable<Text>)]
     outcome_digest: Option<String>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    attestation_expires_at: Option<DateTime<Utc>>,
+    attestation_expires_at: Option<Timestamp>,
     #[diesel(sql_type = Timestamptz)]
-    retained_until: DateTime<Utc>,
+    retained_until: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    committed_at: Option<DateTime<Utc>>,
+    committed_at: Option<Timestamp>,
 }
 
 fn controller_gate_issuance_from_row(
@@ -995,7 +997,7 @@ struct LeaseRow {
     #[diesel(sql_type = BigInt)]
     fence: i64,
     #[diesel(sql_type = Timestamptz)]
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     #[diesel(sql_type = Nullable<Text>)]
     reserved_principal_id: Option<arkret_identifiers::DidCoreId>,
     #[diesel(sql_type = Nullable<Text>)]
@@ -1025,9 +1027,9 @@ struct LeaseRow {
     #[diesel(sql_type = Nullable<Jsonb>)]
     register_outcome: Option<serde_json::Value>,
     #[diesel(sql_type = Timestamptz)]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 fn lease_from_row(row: LeaseRow) -> Result<IdentityCreationLeaseRecord, DatabaseError> {
@@ -1174,13 +1176,13 @@ struct ChallengeRow {
     #[diesel(sql_type = Text)]
     trust_domain: String,
     #[diesel(sql_type = Timestamptz)]
-    issued_at: DateTime<Utc>,
+    issued_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    consumed_at: Option<DateTime<Utc>>,
+    consumed_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    replaced_at: Option<DateTime<Utc>>,
+    replaced_at: Option<Timestamp>,
 }
 
 #[derive(QueryableByName)]
@@ -1220,11 +1222,11 @@ struct DidBindingChallengeRow {
     #[diesel(sql_type = Text)]
     trust_domain: String,
     #[diesel(sql_type = Timestamptz)]
-    issued_at: DateTime<Utc>,
+    issued_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    consumed_at: Option<DateTime<Utc>>,
+    consumed_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Text>)]
     register_request_digest: Option<String>,
     #[diesel(sql_type = Nullable<Jsonb>)]
@@ -1363,8 +1365,8 @@ fn challenge_matches_context(
         && challenge.expires_at == expected.expires_at
 }
 
-fn retry_after_ms(expires_at: DateTime<Utc>, now: DateTime<Utc>) -> u64 {
-    u64::try_from((expires_at - now).num_milliseconds().max(1)).unwrap_or(u64::MAX)
+fn retry_after_ms(expires_at: Timestamp, now: Timestamp) -> u64 {
+    u64::try_from((expires_at - now).as_millis().max(1)).unwrap_or(u64::MAX)
 }
 
 #[async_trait]
@@ -1425,12 +1427,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         canonical_intent_digest: &arkret_identifiers::Hash,
         canonical_outcome: &[u8],
         outcome_digest: &arkret_identifiers::Hash,
-        attestation_expires_at: DateTime<Utc>,
-        now: DateTime<Utc>,
+        attestation_expires_at: Timestamp,
+        now: Timestamp,
     ) -> Result<ControllerGateAttestationCommit, Self::Error> {
         if !canonical_json_digest_matches(canonical_outcome, outcome_digest)
             || attestation_expires_at <= now
-            || attestation_expires_at - now > Duration::minutes(5)
+            || attestation_expires_at - now > SignedDuration::from_mins(5)
         {
             return Err(DatabaseError::invalid_operation());
         }
@@ -1532,7 +1534,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         request_id: &arkret_identifiers::RequestId,
         canonical_intent_digest: &arkret_identifiers::Hash,
         checkpoint: &coauth_data::AccountHandoffAuthorizationCheckpoint,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<AccountHandoffCreationAttemptCommit, Self::Error> {
         let attempt = self
             .creation_attempt(request_id.uuid(), true)
@@ -1581,7 +1583,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         canonical_intent_digest: &arkret_identifiers::Hash,
         canonical_outcome: &[u8],
         outcome_digest: &arkret_identifiers::Hash,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<AccountHandoffCreationAttemptCommit, Self::Error> {
         if !canonical_json_digest_matches(canonical_outcome, outcome_digest) {
             return Err(DatabaseError::invalid_operation());
@@ -1640,7 +1642,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn get_active_by_token(
         &mut self,
         token: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<AccountHandoffGrant>, Self::Error> {
         let row = diesel::sql_query(
             "SELECT id, request_id, request_digest, local_account_id, browser_session_id, \
@@ -1660,7 +1662,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn get_by_token(
         &mut self,
         token: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<AccountHandoffGrant>, Self::Error> {
         let row = diesel::sql_query(
             "SELECT id, request_id, request_digest, local_account_id, browser_session_id, \
@@ -1828,7 +1830,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn get_device_pairing_by_code(
         &mut self,
         pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Option<DevicePairingPendingRecord>, Self::Error> {
         let row = diesel::sql_query(
             "SELECT device_pairing_request_id, pairing_code, new_device_public_key, client_nonce, \
@@ -1853,7 +1855,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         previous: Option<&coauth_data::account_handoff::DevicePairingExchange>,
         next: &coauth_data::account_handoff::DevicePairingExchange,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, Self::Error> {
         let count=diesel::sql_query(
             "UPDATE device_pairing_pending SET candidate_exchange=$3, claimed_by_device_id=$5
@@ -1875,7 +1877,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
         account: &arkret_wire::AccountId,
         device: &arkret_wire::DeviceId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, Self::Error> {
         Ok(diesel::sql_query(
             "UPDATE device_pairing_pending SET claimed_by_device_id=$3
@@ -1894,7 +1896,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn record_device_pairing_failure(
         &mut self,
         request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<DevicePairingFailureRecord, Self::Error> {
         let candidate = diesel::sql_query(
             "SELECT state, admission_state FROM device_pairing_pending \
@@ -1946,7 +1948,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn record_device_pairing_code_failure(
         &mut self,
         pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<DevicePairingFailureRecord, Self::Error> {
         let located = diesel::sql_query(
             "SELECT device_pairing_request_id FROM device_pairing_pending \
@@ -2071,7 +2073,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn reserve_device_pairing_admission(
         &mut self,
         input: NewDevicePairingAdmission,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<DevicePairingAdmissionReserve, Self::Error> {
         if !canonical_json_digest_matches(
             &input.canonical_request_bytes,
@@ -2178,7 +2180,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         request_digest: &arkret_identifiers::Hash,
         stream_commit_bytes: &[u8],
         stream_commit_digest: &arkret_identifiers::Hash,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, Self::Error> {
         if stream_commit_bytes.is_empty()
             || !canonical_json_digest_matches(stream_commit_bytes, stream_commit_digest)
@@ -2223,7 +2225,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         device_id: &arkret_identifiers::DeviceId,
         authorized_event_ref: &arkret_wire::EventId,
         canonical_outcome: &[u8],
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<DevicePairingAdmissionCommit, Self::Error> {
         if !canonical_json_digest_matches(
             canonical_outcome,
@@ -2515,7 +2517,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn resolve_creation(
         &mut self,
         grant: &AccountHandoffGrant,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<AccountHandoffCreation, Self::Error> {
         if grant.expires_at <= now || grant.revoked_at.is_some() {
             return Ok(AccountHandoffCreation::ExpiredReplay);
@@ -2574,7 +2576,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         input: IdentityBindingChallengeInput,
     ) -> Result<IdentityBindingChallengeIssue, Self::Error> {
         ensure_did_projects_to_principal(&input.did, &input.principal_id)?;
-        if input.challenge_ttl <= Duration::zero() || input.challenge_ttl > Duration::seconds(300) {
+        if input.challenge_ttl <= SignedDuration::ZERO
+            || input.challenge_ttl > SignedDuration::from_secs(300)
+        {
             return Err(DatabaseError::invalid_operation());
         }
         self.lock_lease_quota(&input.account_subject, input.audience_id.as_str())
@@ -2870,7 +2874,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         local_account_id: Ulid,
         account_subject: &arkret_identifiers::Hash,
         request_digest: &arkret_identifiers::Hash,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<DidBindingChallengeConsume, Self::Error> {
         // The admin adapter binds its local one-use authorization through
         // the signed digest. A second row for that intent is ambiguous even
@@ -2917,7 +2921,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         grant: &AccountHandoffGrant,
         challenge_id: &str,
         request_digest: &arkret_identifiers::Hash,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<PublishedDidRegisterReplay, Self::Error> {
         let Some(record) = self.did_binding_challenge_by_id(challenge_id, true).await? else {
             return Ok(PublishedDidRegisterReplay::Stale);
@@ -2951,7 +2955,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         challenge_id: &str,
         request_digest: &arkret_identifiers::Hash,
         outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<PublishedDidRegisterCommit, Self::Error> {
         match self
             .published_did_registration_replay(grant, challenge_id, request_digest, now)
@@ -3290,7 +3294,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         context: &IdentityCreationRegistrationContext,
         request_digest: &arkret_identifiers::Hash,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<IdentityCreationRegisterReserve, Self::Error> {
         let Some(lease) = self
             .lease_for_account(
@@ -3371,7 +3375,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         registry_receipt: &arkret_models_identity::DidOperationSubmitResponseBody,
         log_head_digest: &arkret_identifiers::Hash,
         registration_did_evidence: &arkret_wire::RegistrationDidEvidence,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, Self::Error> {
         let Some(lease) = self
             .lease_for_account(
@@ -3528,7 +3532,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         context: &IdentityCreationRegistrationContext,
         request_digest: &arkret_identifiers::Hash,
         outcome: &arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, Self::Error> {
         let Some(lease) = self
             .lease_for_account(
@@ -3601,7 +3605,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         context: &IdentityCreationRegistrationContext,
         binding_receipt: &arkret_models_identity::AccountBindingReceipt,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, Self::Error> {
         let Some(lease) = self
             .lease_for_account(
@@ -3666,7 +3670,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         context: &IdentityCreationRegistrationContext,
         request_digest: &arkret_identifiers::Hash,
         outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<IdentityCreationBindingCommit, Self::Error> {
         let Some(lease) = self
             .lease_for_account(
@@ -3759,7 +3763,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn consume_grant(
         &mut self,
         grant: &AccountHandoffGrant,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<bool, Self::Error> {
         let updated = diesel::sql_query(
             "UPDATE account_handoff_grants SET consumed_at = $1 WHERE id = $2 \
@@ -3792,8 +3796,8 @@ fn registration_challenge_state_is_usable(
 
 #[cfg(test)]
 mod tests {
-    use chrono::{Duration, TimeZone as _, Utc};
     use coauth_data::Ulid;
+    use jiff::SignedDuration;
 
     use super::{
         ExistingDidBindingChallengeDisposition, PrincipalRow, classify_device_pairing_stage_replay,
@@ -3879,7 +3883,7 @@ mod tests {
 
     #[test]
     fn did_binding_challenge_reissue_replays_only_the_exact_live_request() {
-        let now = Utc.timestamp_opt(1_800_000_000, 0).single().expect("time");
+        let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).expect("time");
         let digest =
             arkret_identifiers::Hash::new(format!("sha256:{}", "1".repeat(64))).expect("digest");
         let other_digest =
@@ -3891,7 +3895,7 @@ mod tests {
                 &digest,
                 grant_id,
                 None,
-                now + Duration::minutes(5),
+                now + SignedDuration::from_mins(5),
                 &digest,
                 grant_id,
                 now,
@@ -3903,7 +3907,7 @@ mod tests {
                 &digest,
                 grant_id,
                 None,
-                now + Duration::minutes(5),
+                now + SignedDuration::from_mins(5),
                 &other_digest,
                 grant_id,
                 now,
@@ -3915,7 +3919,7 @@ mod tests {
                 &digest,
                 grant_id,
                 Some(now),
-                now + Duration::minutes(5),
+                now + SignedDuration::from_mins(5),
                 &digest,
                 grant_id,
                 now,

@@ -1,6 +1,6 @@
 //! Durable account-handoff, identity-creation lease, and challenge storage.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{
     AccountHandoffAuthorizationCheckpoint, AccountHandoffCreation,
     AccountHandoffCreationAttemptCommit, AccountHandoffCreationAttemptReserve, AccountHandoffGrant,
@@ -33,7 +33,7 @@ pub struct DevicePairingFinalizeInput<'a> {
     /// Canonical outcome.
     pub canonical_outcome: &'a [u8],
     /// Now.
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 repository_impl! {
@@ -56,8 +56,8 @@ repository_impl! {
             canonical_intent_digest: &arkret_identifiers::Hash,
             canonical_outcome: &[u8],
             outcome_digest: &arkret_identifiers::Hash,
-            attestation_expires_at: DateTime<Utc>,
-            now: DateTime<Utc>,
+            attestation_expires_at: Timestamp,
+            now: Timestamp,
         ) -> Result<ControllerGateAttestationCommit, Self::Error>;
 
         /// Install the durable fence before contacting the external OIDC token
@@ -74,7 +74,7 @@ repository_impl! {
             request_id: &arkret_identifiers::RequestId,
             canonical_intent_digest: &arkret_identifiers::Hash,
             checkpoint: &AccountHandoffAuthorizationCheckpoint,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<AccountHandoffCreationAttemptCommit, Self::Error>;
 
         /// Commit the exact canonical outcome after the handoff and lease were
@@ -85,7 +85,7 @@ repository_impl! {
             canonical_intent_digest: &arkret_identifiers::Hash,
             canonical_outcome: &[u8],
             outcome_digest: &arkret_identifiers::Hash,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<AccountHandoffCreationAttemptCommit, Self::Error>;
 
         /// Look up a handoff by its replay-protection request identifier.
@@ -98,7 +98,7 @@ repository_impl! {
         async fn get_active_by_token(
             &mut self,
             token: &str,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<Option<AccountHandoffGrant>, Self::Error>;
 
         /// Load a handoff by opaque token for exact completed-operation replay,
@@ -106,7 +106,7 @@ repository_impl! {
         async fn get_by_token(
             &mut self,
             token: &str,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<Option<AccountHandoffGrant>, Self::Error>;
 
         /// Insert a newly minted, account-less device-pairing stage. The
@@ -133,13 +133,13 @@ repository_impl! {
         async fn get_device_pairing_by_code(
             &mut self,
             pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<Option<DevicePairingPendingRecord>, Self::Error>;
 
         /// Compare the frozen proposal and save the next signed pairing state atomically.
-        async fn store_pairing_exchange(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,previous:Option<&crate::account_handoff::DevicePairingExchange>,next:&crate::account_handoff::DevicePairingExchange,now:DateTime<Utc>)->Result<bool,Self::Error>;
+        async fn store_pairing_exchange(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,previous:Option<&crate::account_handoff::DevicePairingExchange>,next:&crate::account_handoff::DevicePairingExchange,now:Timestamp)->Result<bool,Self::Error>;
         /// Freeze the first authenticated claimant under the pending row lock.
-        async fn claim_device_pairing(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,account:&arkret_wire::AccountId,device:&arkret_wire::DeviceId,now:DateTime<Utc>)->Result<bool,Self::Error>;
+        async fn claim_device_pairing(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,account:&arkret_wire::AccountId,device:&arkret_wire::DeviceId,now:Timestamp)->Result<bool,Self::Error>;
 
         /// Spend one private failure-budget unit for an exact retained request.
         /// Unknown requests and records with an accepted terminal outcome are
@@ -148,7 +148,7 @@ repository_impl! {
         async fn record_device_pairing_failure(
             &mut self,
             request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<DevicePairingFailureRecord, Self::Error>;
 
         /// Spend one failure-budget unit only when an exact pairing code maps
@@ -157,7 +157,7 @@ repository_impl! {
         async fn record_device_pairing_code_failure(
             &mut self,
             pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<DevicePairingFailureRecord, Self::Error>;
 
         /// Atomically commit staged -> ready_for_claim, replay the exact prior
@@ -173,7 +173,7 @@ repository_impl! {
         async fn reserve_device_pairing_admission(
             &mut self,
             input: NewDevicePairingAdmission,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<DevicePairingAdmissionReserve, Self::Error>;
 
         /// Persist the cryptographically verified StreamCommit used to resume
@@ -185,7 +185,7 @@ repository_impl! {
             request_digest: &arkret_identifiers::Hash,
             stream_commit_bytes: &[u8],
             stream_commit_digest: &arkret_identifiers::Hash,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<bool, Self::Error>;
 
         /// Finish the local half exactly once: consume code/pending state,
@@ -197,7 +197,7 @@ repository_impl! {
             device_id: &arkret_identifiers::DeviceId,
             authorized_event_ref: &arkret_wire::EventId,
             canonical_outcome: &[u8],
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<DevicePairingAdmissionCommit, Self::Error>;
 
         /// Remove only a still-pending journal after an authenticated terminal
@@ -220,7 +220,7 @@ repository_impl! {
         async fn resolve_creation(
             &mut self,
             grant: &AccountHandoffGrant,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<AccountHandoffCreation, Self::Error>;
 
         /// Atomically reserve an inception operation and issue its durable challenge.
@@ -243,7 +243,7 @@ repository_impl! {
             local_account_id: Ulid,
             account_subject: &arkret_identifiers::Hash,
             request_digest: &arkret_identifiers::Hash,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<DidBindingChallengeConsume, Self::Error>;
 
         /// Lock and classify a published-DID registration retry against its
@@ -253,7 +253,7 @@ repository_impl! {
             grant: &AccountHandoffGrant,
             challenge_id: &str,
             request_digest: &arkret_identifiers::Hash,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<PublishedDidRegisterReplay, Self::Error>;
 
         /// Consume the published-DID challenge and retain the exact registration
@@ -264,7 +264,7 @@ repository_impl! {
             challenge_id: &str,
             request_digest: &arkret_identifiers::Hash,
             outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<PublishedDidRegisterCommit, Self::Error>;
 
         /// Atomically verify fresh authentication, reserve the orphan anchor,
@@ -301,7 +301,7 @@ repository_impl! {
             &mut self,
             context: &IdentityCreationRegistrationContext,
             request_digest: &arkret_identifiers::Hash,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<IdentityCreationRegisterReserve, Self::Error>;
 
         /// Record that the reserved inception operation has been durably published.
@@ -311,7 +311,7 @@ repository_impl! {
             registry_receipt: &arkret_models_identity::DidOperationSubmitResponseBody,
             log_head_digest: &arkret_identifiers::Hash,
             registration_did_evidence: &arkret_wire::RegistrationDidEvidence,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<bool, Self::Error>;
 
         /// Freeze an exact PCR dispatch before the network call. Once recorded,
@@ -329,7 +329,7 @@ repository_impl! {
             context: &IdentityCreationRegistrationContext,
             request_digest: &arkret_identifiers::Hash,
             outcome: &arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<bool, Self::Error>;
 
         /// Record the durable service-account to principal binding.
@@ -337,7 +337,7 @@ repository_impl! {
             &mut self,
             context: &IdentityCreationRegistrationContext,
             binding_receipt: &arkret_models_identity::AccountBindingReceipt,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<bool, Self::Error>;
 
         /// Commit the first Standard SessionGrant and exact register replay outcome.
@@ -346,14 +346,14 @@ repository_impl! {
             context: &IdentityCreationRegistrationContext,
             request_digest: &arkret_identifiers::Hash,
             outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<IdentityCreationBindingCommit, Self::Error>;
 
         /// Consume a handoff after the first session grant has been issued.
         async fn consume_grant(
             &mut self,
             grant: &AccountHandoffGrant,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<bool, Self::Error>;
     }
 }

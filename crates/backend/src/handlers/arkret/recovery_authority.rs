@@ -1,19 +1,20 @@
 //! Standard opaque issuance from one authenticated native Recovery completion.
-use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
-use arkret_models_kernel::objects::account_status::AccountStatus;
+use arkret_canonical::Timestamp;
 use arkret_models_crypto::{RecoveryTransactionCompletion, SecurityTransaction};
 use arkret_models_identity::{
     AccountHandoffAllowedOperation, IssueRecoveryCompletionGrantResponseBody,
     RecoveryCompletionGrantRequestBody, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
     SessionGrantProofKind, SessionGrantResponseBody,
 };
-use chrono::{DateTime, Duration, Utc};
+use arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload;
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use coauth_data::user::{PrincipalDidRepository as _, UserRepository as _};
 use coauth_data::{
     NewRecoveryCompletionGrantIssuance, NewSessionGrantOperation, RepositoryAccess as _,
     SessionGrantCommitOutcome, SessionGrantExactOutcome, SessionGrantProofAuthorization,
     SessionGrantReserveOutcome, UserPatch,
 };
+use jiff::SignedDuration;
 use salvo::prelude::*;
 
 use super::ArkretRouteError;
@@ -340,7 +341,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
                 target_session_grant_id: None,
                 grant_not_before: Some(now),
                 grant_expires_at: Some(expires_at),
-                retained_until: expires_at + Duration::days(7),
+                retained_until: expires_at + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;
@@ -843,7 +844,7 @@ async fn fresh_completion_handoff_at_cut(
     repo: &mut coauth_data::BoxRepository,
     expected: &coauth_data::AccountHandoffGrant,
     clock: &dyn coauth_data::Clock,
-) -> Result<DateTime<Utc>, ArkretRouteError> {
+) -> Result<Timestamp, ArkretRouteError> {
     let current = repo
         .account_handoff()
         .get_by_token(&expected.account_handoff_grant, clock.now())
@@ -894,7 +895,7 @@ async fn fresh_completion_qualification_at_cut(
     handoff: &coauth_data::AccountHandoffGrant,
     dpop: &arkret_signatures::dpop::VerifiedDpopProof,
     clock: &dyn coauth_data::Clock,
-) -> Result<DateTime<Utc>, ArkretRouteError> {
+) -> Result<Timestamp, ArkretRouteError> {
     let at = fresh_completion_handoff_at_cut(repo, handoff, clock).await?;
     require_completion_outer_dpop_fresh(dpop, clock.now())?;
     Ok(at)
@@ -902,7 +903,7 @@ async fn fresh_completion_qualification_at_cut(
 
 fn require_completion_outer_dpop_fresh(
     dpop: &arkret_signatures::dpop::VerifiedDpopProof,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), ArkretRouteError> {
     let valid_through = crate::services::dpop::verified_proof_valid_through(dpop)
         .map_err(|error| signature_invalid(error.to_string()))?;
@@ -1119,8 +1120,8 @@ async fn lock_replay_issuer_qualification(
 }
 
 fn validate_replay_deadline(
-    now: DateTime<Utc>,
-    qualification_deadline: DateTime<Utc>,
+    now: Timestamp,
+    qualification_deadline: Timestamp,
     grant: &coauth_data::SessionGrant,
 ) -> Result<(), ArkretRouteError> {
     if now >= grant.expires_at {

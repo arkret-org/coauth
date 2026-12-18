@@ -1,5 +1,6 @@
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{AccessToken, Clock, Session};
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use ulid::Ulid;
 
@@ -63,7 +64,7 @@ repository_impl! {
             clock: &dyn Clock,
             session: &Session,
             access_token: String,
-            expires_after: Option<Duration>,
+            expires_after: Option<SignedDuration>,
         ) -> Result<AccessToken, Self::Error>;
 
         /// Revoke an access token
@@ -117,10 +118,10 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn cleanup_revoked(
             &mut self,
-            since: Option<DateTime<Utc>>,
-            until: DateTime<Utc>,
+            since: Option<Timestamp>,
+            until: Timestamp,
             limit: usize,
-        ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error>;
+        ) -> Result<(usize, Option<Timestamp>), Self::Error>;
 
         /// Cleanup expired access tokens
         ///
@@ -139,9 +140,9 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn cleanup_expired(
             &mut self,
-            since: Option<DateTime<Utc>>,
-            until: DateTime<Utc>,
+            since: Option<Timestamp>,
+            until: Timestamp,
             limit: usize,
-        ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error>;
+        ) -> Result<(usize, Option<Timestamp>), Self::Error>;
     }
 }

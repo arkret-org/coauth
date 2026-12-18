@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::user::UserPasswordRepository;
 use coauth_data::{Clock, Password, User, new_id};
 use diesel::prelude::*;
@@ -32,7 +32,7 @@ struct UserPasswordLookup {
     id: Uuid,
     hashed_password: String,
     version: i32,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -42,7 +42,7 @@ struct NewUserPassword {
     user_id: Uuid,
     hashed_password: String,
     version: i32,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]

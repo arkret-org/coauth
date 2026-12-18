@@ -9,7 +9,6 @@
 use std::process::ExitCode;
 
 use anyhow::Context;
-use chrono::Duration;
 use coauth_backend::util::{diesel_pool_from_config, password_manager_from_config};
 use coauth_config::{ConfigurationSectionExt, DatabaseConfig, PasswordsConfig};
 use coauth_data::oauth::OAuthSessionFilter;
@@ -20,6 +19,7 @@ use coauth_data::user::{
 use coauth_data::{Clock, Pagination, RepositoryAccess, SystemClock};
 use coauth_storage_postgres::PgRepository;
 use figment::Figment;
+use jiff::SignedDuration;
 use rand_core::{RngCore, SeedableRng};
 use tracing::{error, info, info_span, warn};
 use zeroize::Zeroizing;
@@ -220,7 +220,8 @@ pub(super) async fn handle_issue_registration_token(
     let mut repo = PgRepository::from_pool(pool.clone());
 
     // Calculate expiration time if provided
-    let expires_at = expires_in.map(|seconds| clock.now() + Duration::seconds(seconds.into()));
+    let expires_at =
+        expires_in.map(|seconds| clock.now() + SignedDuration::from_secs(seconds.into()));
 
     // Generate a token if not provided
     let token_str = token.unwrap_or_else(|| {

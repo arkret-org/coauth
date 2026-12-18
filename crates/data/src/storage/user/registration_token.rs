@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{Clock, UserRegistrationToken};
 use rand_core::RngCore;
 use ulid::Ulid;
@@ -8,7 +8,7 @@ use crate::repository_impl;
 /// A filter to apply when listing [`UserRegistrationToken`]s
 #[derive(Debug, Clone, Copy)]
 pub struct UserRegistrationTokenFilter {
-    now: DateTime<Utc>,
+    now: Timestamp,
     has_been_used: Option<bool>,
     is_revoked: Option<bool>,
     is_expired: Option<bool>,
@@ -18,7 +18,7 @@ pub struct UserRegistrationTokenFilter {
 impl UserRegistrationTokenFilter {
     /// Create a new empty filter
     #[must_use]
-    pub fn new(now: DateTime<Utc>) -> Self {
+    pub fn new(now: Timestamp) -> Self {
         Self {
             now,
             has_been_used: None,
@@ -91,7 +91,7 @@ impl UserRegistrationTokenFilter {
 
     /// Get the current time for this filter evaluation
     #[must_use]
-    pub fn now(&self) -> DateTime<Utc> {
+    pub fn now(&self) -> Timestamp {
         self.now
     }
 }
@@ -153,7 +153,7 @@ repository_impl! {
             clock: &dyn Clock,
             token: String,
             usage_limit: Option<u32>,
-            expires_at: Option<DateTime<Utc>>,
+            expires_at: Option<Timestamp>,
         ) -> Result<UserRegistrationToken, Self::Error>;
 
         /// Increment the usage count of a [`UserRegistrationToken`]
@@ -217,7 +217,7 @@ repository_impl! {
         async fn set_expiry(
             &mut self,
             token: UserRegistrationToken,
-            expires_at: Option<DateTime<Utc>>,
+            expires_at: Option<Timestamp>,
         ) -> Result<UserRegistrationToken, Self::Error>;
 
         /// Set the usage limit of a [`UserRegistrationToken`]

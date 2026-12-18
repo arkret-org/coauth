@@ -239,7 +239,7 @@ fn verify_account_status_request(
         body,
         &sdk_public_key,
         &policy,
-        crate::handlers::make_clock().now().timestamp(),
+        crate::handlers::make_clock().now().as_second(),
     )
     .map_err(|_| not_found())?;
     Ok(())
@@ -305,7 +305,7 @@ mod tests {
                 ],
                 "sig1",
                 "did:web:station.example#notary",
-                crate::handlers::make_clock().now().timestamp(),
+                crate::handlers::make_clock().now().as_second(),
                 &signing_key,
             )
             .unwrap();

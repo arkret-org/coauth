@@ -1,12 +1,13 @@
 use std::net::IpAddr;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::user::UserRecoveryRepository;
 use coauth_data::{Clock, UserEmail, UserRecoverySession, UserRecoveryTicket, new_id};
 use diesel::prelude::*;
 use horme::{OptionalExtension, RunQueryDsl};
 use ipnetwork::IpNetwork;
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use subtle::ConstantTimeEq as _;
 use ulid::Ulid;
@@ -38,8 +39,8 @@ struct UserRecoverySessionRow {
     user_agent: String,
     ip_address: Option<IpNetwork>,
     locale: String,
-    consumed_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    consumed_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl From<UserRecoverySessionRow> for UserRecoverySession {
@@ -63,8 +64,8 @@ struct UserRecoveryTicketRow {
     user_recovery_session_id: Uuid,
     user_email_id: Uuid,
     ticket: String,
-    expires_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    expires_at: Timestamp,
+    created_at: Timestamp,
 }
 
 impl From<UserRecoveryTicketRow> for UserRecoveryTicket {
@@ -89,7 +90,7 @@ struct NewUserRecoverySession {
     user_agent: String,
     ip_address: Option<IpNetwork>,
     locale: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Insertable row for creating a new recovery ticket
@@ -100,8 +101,8 @@ struct NewUserRecoveryTicket {
     user_recovery_session_id: Uuid,
     user_email_id: Uuid,
     ticket: String,
-    expires_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    expires_at: Timestamp,
+    created_at: Timestamp,
 }
 
 /// Helper struct for extracting UUID from raw SQL RETURNING clause
@@ -259,7 +260,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         tracing::Span::current().record("user_recovery_ticket.id", tracing::field::display(id));
 
         // TODO: move that to a parameter
-        let expires_at = created_at + Duration::minutes(10);
+        let expires_at = created_at + SignedDuration::from_mins(10);
 
         let new_ticket = NewUserRecoveryTicket {
             id: Uuid::from(id),

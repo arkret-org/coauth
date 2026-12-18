@@ -24,9 +24,9 @@
 
 use std::sync::Arc;
 
+use arkret_canonical::Timestamp;
 use arkret_wire::DidCoreId;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use diesel::QueryableByName;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
 use diesel_async::AsyncPgConnection;
@@ -71,7 +71,7 @@ impl AdminInviteReviewStatus {
 #[derive(Clone, Debug)]
 pub struct AdminInviteReviewRecord {
     pub id: Uuid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub peer_principal_id: DidCoreId,
     pub target_holder_principal_id: DidCoreId,
     pub request_reference: String,
@@ -81,7 +81,7 @@ pub struct AdminInviteReviewRecord {
     /// review lifecycle `status` and is never dispatched by that status.
     pub payload: Value,
     pub status: AdminInviteReviewStatus,
-    pub resolved_at: Option<DateTime<Utc>>,
+    pub resolved_at: Option<Timestamp>,
     pub resolution_note: Option<String>,
 }
 
@@ -128,7 +128,7 @@ pub trait AdminInviteReviewService: Send + Sync {
         id: Uuid,
         new_status: AdminInviteReviewStatus,
         note: Option<String>,
-        resolved_at: DateTime<Utc>,
+        resolved_at: Timestamp,
     ) -> Result<Option<AdminInviteReviewRecord>, AdminInviteReviewError>;
 }
 
@@ -137,7 +137,7 @@ struct AdminInviteReviewRow {
     #[diesel(sql_type = DieselUuid)]
     id: Uuid,
     #[diesel(sql_type = Timestamptz)]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[diesel(sql_type = Text)]
     peer_principal_id: DidCoreId,
     #[diesel(sql_type = Text)]
@@ -153,7 +153,7 @@ struct AdminInviteReviewRow {
     #[diesel(sql_type = Text)]
     status: String,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    resolved_at: Option<DateTime<Utc>>,
+    resolved_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Text>)]
     resolution_note: Option<String>,
 }
@@ -305,7 +305,7 @@ impl PgAdminInviteReviewService {
         id: Uuid,
         new_status: AdminInviteReviewStatus,
         note: Option<String>,
-        resolved_at: DateTime<Utc>,
+        resolved_at: Timestamp,
     ) -> anyhow::Result<Option<AdminInviteReviewRecord>> {
         let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
         // Only transition `pending` rows. Already-resolved rows are
@@ -380,7 +380,7 @@ impl AdminInviteReviewService for PgAdminInviteReviewService {
         id: Uuid,
         new_status: AdminInviteReviewStatus,
         note: Option<String>,
-        resolved_at: DateTime<Utc>,
+        resolved_at: Timestamp,
     ) -> Result<Option<AdminInviteReviewRecord>, AdminInviteReviewError> {
         self.mark_resolved_inner(id, new_status, note, resolved_at)
             .await
@@ -424,7 +424,7 @@ mod tests {
     fn row_into_record_rejects_unknown_status() {
         let row = AdminInviteReviewRow {
             id: Uuid::now_v7(),
-            created_at: Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             peer_principal_id: "ak:did_core:web:p".parse().unwrap(),
             target_holder_principal_id: "ak:did_core:web:h".parse().unwrap(),
             request_reference: "c-1".into(),

@@ -1,10 +1,10 @@
 //! Internal retained authoring provenance; never a protocol or public read carrier.
 
+use arkret_canonical::Timestamp;
 use arkret_identity::{AcceptedDidBinding, DidBindingPurpose};
-use arkret_models_kernel::account_status::AccountStatusRecord;
 use arkret_models_identity::AccountBindingReceipt;
+use arkret_models_kernel::account_status::AccountStatusRecord;
 use arkret_wire::{Did, DidCoreId, DidUrl, Hash};
-use chrono::{DateTime, Utc};
 use coauth_data::PrincipalDidBinding;
 use serde::{Deserialize, Serialize};
 
@@ -76,7 +76,7 @@ impl AccountStatusIssuerContext {
         keyring: &coauth_keyring::Keyring,
         authority: &DidCoreId,
         binding: &PrincipalDidBinding,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<PreparedAccountStatusIssuerSource, String> {
         self.ensure_current_authority(authority)?;
         validate_original_binding_tuple(binding, authority)?;
@@ -130,7 +130,7 @@ pub struct PreparedAccountStatusIssuerSource {
     accepted: AcceptedDidBinding,
     authority_id: DidCoreId,
     verification_method: DidUrl,
-    prepared_at: DateTime<Utc>,
+    prepared_at: Timestamp,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,7 +139,7 @@ struct RetainedAccountStatusIssuerSource {
     record_id: arkret_wire::AccountStatusRecordId,
     record_digest: Hash,
     accepted: AcceptedDidBinding,
-    prepared_at: DateTime<Utc>,
+    prepared_at: Timestamp,
     binding_receipt: AccountBindingReceipt,
     binding_receipt_digest: Hash,
 }
@@ -154,7 +154,7 @@ impl PreparedAccountStatusIssuerSource {
         authority_id: &DidCoreId,
         method: &DidUrl,
         keyring: &coauth_keyring::Keyring,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Self, String> {
         let accepted = source.accepted;
         let did = accepted.document().id.clone();
@@ -636,7 +636,9 @@ mod tests {
         // An authentic Prepared source cannot be reused for a NEW Record
         // outside its original authority freshness window. The historical
         // record, however, is checked at its own original instant forever.
-        state.clock.advance(chrono::Duration::days(1));
+        state
+            .clock
+            .advance(jiff::SignedDuration::from_hours((1) * 24));
         let late = arkret_signatures::account_status::sign_account_status_record(
             arkret_models_kernel::account_status::UnsignedAccountStatusRecord {
                 schema: record.schema.clone(),

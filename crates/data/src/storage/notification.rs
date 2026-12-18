@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{
     Clock, NotificationDelivery, NotificationDeliveryFailure, NotificationDestination,
     NotificationEventActor, NotificationEventKind, NotificationEventLog, NotificationPreference,
@@ -19,7 +19,7 @@ pub struct NewNotificationRequest {
     payload: Value,
     dedupe_key: Option<String>,
     correlation_key: Option<String>,
-    scheduled_at: Option<DateTime<Utc>>,
+    scheduled_at: Option<Timestamp>,
 }
 
 impl NewNotificationRequest {
@@ -80,7 +80,7 @@ impl NewNotificationRequest {
 
     /// The explicit scheduled time for this request, if any.
     #[must_use]
-    pub fn scheduled_at(&self) -> Option<DateTime<Utc>> {
+    pub fn scheduled_at(&self) -> Option<Timestamp> {
         self.scheduled_at
     }
 }
@@ -283,7 +283,7 @@ repository_impl! {
             notification_delivery: NotificationDelivery,
             failure: NotificationDeliveryFailure,
             provider_message_id: Option<String>,
-            next_retry_at: Option<DateTime<Utc>>,
+            next_retry_at: Option<Timestamp>,
         ) -> Result<NotificationDelivery, Self::Error>;
 
         /// Cancel a delivery so it is not attempted anymore.

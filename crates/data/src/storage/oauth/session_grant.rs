@@ -1,6 +1,6 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, SessionGrantId, SessionGrantSecret};
 use arkret_models_identity::{SessionGrantMetadata, SessionGrantProofKind};
-use chrono::{DateTime, Utc};
 use coauth_oauth_types::scope::Scope;
 use rand_core::RngCore;
 use serde_json::Value;
@@ -27,7 +27,7 @@ pub struct SessionGrantFilter<'a> {
     subject_id: Option<&'a DidCoreId>,
     device_id: Option<&'a str>,
     audience_id: Option<&'a DidCoreId>,
-    active_at: Option<DateTime<Utc>>,
+    active_at: Option<Timestamp>,
 }
 
 impl<'a> SessionGrantFilter<'a> {
@@ -109,14 +109,14 @@ impl<'a> SessionGrantFilter<'a> {
 
     /// Restrict results to grants active at the provided timestamp.
     #[must_use]
-    pub fn active_at(mut self, active_at: DateTime<Utc>) -> Self {
+    pub fn active_at(mut self, active_at: Timestamp) -> Self {
         self.active_at = Some(active_at);
         self
     }
 
     /// Return the active-at constraint, if present.
     #[must_use]
-    pub fn active_at_value(&self) -> Option<DateTime<Utc>> {
+    pub fn active_at_value(&self) -> Option<Timestamp> {
         self.active_at
     }
 }
@@ -151,9 +151,9 @@ pub struct NewSessionGrant<'a> {
     /// Closed credential class (`standard`).
     pub credential_class: &'a str,
     /// Grant expiration timestamp.
-    pub not_before: DateTime<Utc>,
+    pub not_before: Timestamp,
     /// Grant expiration timestamp.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 /// Stable exact-replay identity and canonical intent for one issuer_id operation.
@@ -178,11 +178,11 @@ pub struct NewSessionGrantOperation<'a> {
     /// Locked predecessor for refresh; absent for issue and selector-based revoke.
     pub target_session_grant_id: Option<&'a SessionGrantId>,
     /// Immutable signing window for a grant-producing operation.
-    pub grant_not_before: Option<DateTime<Utc>>,
+    pub grant_not_before: Option<Timestamp>,
     /// Immutable grant expiry selected at reservation time.
-    pub grant_expires_at: Option<DateTime<Utc>>,
+    pub grant_expires_at: Option<Timestamp>,
     /// Caller retention request; the repository applies its stronger policy floor.
-    pub retained_until: DateTime<Utc>,
+    pub retained_until: Timestamp,
 }
 
 /// Durable authorization result for a consumed one-shot proof.
@@ -193,7 +193,7 @@ pub struct SessionGrantProofAuthorization<'a> {
     /// Closed durable result needed to resume after proof consumption.
     pub checkpoint: &'a Value,
     /// Expiry of the proof/checkpoint retry window.
-    pub proof_expires_at: DateTime<Utc>,
+    pub proof_expires_at: Timestamp,
 }
 
 /// Byte-exact canonical response persisted before a successful response is returned.
@@ -295,7 +295,7 @@ pub enum SessionGrantRevokeOutcome {
         /// Complete locked set changed by this transaction.
         grants: Vec<SessionGrant>,
         /// Shared mutation timestamp.
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
         /// Committed ledger record carrying the repository-generated canonical outcome.
         operation: SessionGrantOperation,
     },
@@ -381,7 +381,7 @@ repository_impl! {
         ) -> Result<SessionGrantRevokeOutcome, Self::Error>;
 
         /// Read the immutable start of the presented grant lineage.
-        async fn original_session_start(&mut self, grant_row: Ulid) -> Result<Option<DateTime<Utc>>, Self::Error>;
+        async fn original_session_start(&mut self, grant_row: Ulid) -> Result<Option<Timestamp>, Self::Error>;
 
         /// Read the original start bound to a live session grant.
         async fn session_budget(&mut self, clock: &dyn Clock, grant: &SessionGrant,
@@ -457,9 +457,9 @@ repository_impl! {
         /// * `limit`: Maximum number of grants to delete in this batch.
         async fn cleanup_expired(
             &mut self,
-            since: Option<DateTime<Utc>>,
-            until: DateTime<Utc>,
+            since: Option<Timestamp>,
+            until: Timestamp,
             limit: usize,
-        ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error>;
+        ) -> Result<(usize, Option<Timestamp>), Self::Error>;
     }
 }

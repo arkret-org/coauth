@@ -1,9 +1,9 @@
 //! Shared DID-signature verification and the canonical published-DID account
 //! registration control proof.
 
+use arkret_canonical::Timestamp;
 use arkret_signatures::proof::verify_detached_ed25519_signature;
 use arkret_signatures::{Ed25519DetachedJwsVerifier, VerifierError};
-use chrono::{DateTime, Utc};
 use thiserror::Error;
 
 use crate::services::did_resolver::DidResolution;
@@ -52,7 +52,7 @@ pub fn validate_account_registration_control_proof(
     expected_origin: &str,
     expected_trust_domain: &arkret_identifiers::TrustDomainId,
     expected_dpop_jkt: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), DidBindingProofError> {
     proof
         .validate_shape()
@@ -328,8 +328,8 @@ mod tests {
             arkret_identifiers::Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap();
         let log_head_digest =
             arkret_identifiers::Hash::new(format!("sha256:{}", "c".repeat(64))).unwrap();
-        let issued_at = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
-        let expires_at = issued_at + chrono::Duration::minutes(5);
+        let issued_at = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
+        let expires_at = issued_at + jiff::SignedDuration::from_mins(5);
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&seed);
         let control_key_digest = arkret_identifiers::Hash::new(format!(
             "sha256:{}",
@@ -473,7 +473,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            challenge.input.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + jiff::SignedDuration::from_secs(1),
         )
         .expect_err("valid published signing material must still be refused");
         assert!(matches!(
@@ -514,7 +514,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            challenge.input.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + jiff::SignedDuration::from_secs(1),
         )
         .expect_err("re-encoding the same key must not evade the refusal");
         assert!(matches!(
@@ -536,7 +536,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            challenge.input.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + jiff::SignedDuration::from_secs(1),
         )
         .unwrap();
     }
@@ -567,7 +567,7 @@ mod tests {
                     "https://auth.example",
                     &trust_domain,
                     "dpop-thumbprint",
-                    challenge.input.issued_at + chrono::Duration::seconds(1),
+                    challenge.input.issued_at + jiff::SignedDuration::from_secs(1),
                 ),
                 Err(DidBindingProofError::ResolutionPinsMismatch)
             ));
@@ -590,7 +590,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            challenge.input.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + jiff::SignedDuration::from_secs(1),
         )
         .unwrap_err();
         assert!(matches!(error, DidBindingProofError::ChallengeMismatch(_)));
@@ -626,7 +626,7 @@ mod tests {
             "https://auth.example",
             &trust_domain,
             "dpop-thumbprint",
-            challenge.input.issued_at + chrono::Duration::seconds(1),
+            challenge.input.issued_at + jiff::SignedDuration::from_secs(1),
         )
         .unwrap_err();
         assert!(matches!(

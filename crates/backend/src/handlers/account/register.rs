@@ -865,7 +865,7 @@ mod tests {
             .add_authentication_code(
                 &mut rng,
                 &state.clock,
-                chrono::Duration::minutes(10),
+                jiff::SignedDuration::from_mins(10),
                 &email_auth,
                 "654321".to_owned(),
             )

@@ -5,11 +5,11 @@ use arkret_models_identity::{
     IdentityAbandonmentRequestBody,
 };
 use arkret_signatures::dpop::VerifiedDpopProof;
-use chrono::Duration;
 use coauth_data::{
     AccountHandoffAuthorizationCheckpoint, AccountHandoffGrant, IdentityAbandonmentCommit,
     IdentityAbandonmentCommitInput, NewAccountHandoffCreationAttempt, RepositoryAccess as _,
 };
+use jiff::SignedDuration;
 use salvo::prelude::*;
 
 use super::session_grant::map_oidc_exchange_error;
@@ -32,7 +32,7 @@ use crate::services::account_handoff::{
 pub(crate) use crate::services::account_handoff::{account_subject, random_opaque};
 use crate::services::dpop::{DpopVerifier, dpop_header_from_request, dpop_htu, dpop_replay_record};
 
-const HANDOFF_ATTEMPT_RETENTION: Duration = Duration::days(7);
+const HANDOFF_ATTEMPT_RETENTION: SignedDuration = jiff::SignedDuration::from_hours((7) * 24);
 
 use super::canonical_response::ArkretCanonicalJson;
 
@@ -568,7 +568,7 @@ pub(crate) fn verify_account_handoff_holder_without_lookup(
     depot: &Depot,
 ) -> Result<(String, VerifiedDpopProof), ArkretRouteError> {
     let token = account_handoff_authorization(req)?.to_owned();
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let dpop = dpop_header_from_request(req)
         .ok_or_else(|| proof_invalid("account handoff request requires a DPoP proof"))?;
     let htu = dpop_htu(&depot.url_builder()?.http_base(), req);
@@ -586,7 +586,7 @@ pub(crate) async fn authenticate_account_handoff(
     operation: AccountHandoffAllowedOperation,
 ) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {
     let token = account_handoff_authorization(req)?;
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let mut repo = depot.read_repo().await?;
     let grant = repo
         .account_handoff()
@@ -623,7 +623,7 @@ async fn authenticate_account_handoff_state(
     depot: &Depot,
 ) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {
     let token = account_handoff_authorization(req)?;
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let mut repo = depot.read_repo().await?;
     let grant = repo
         .account_handoff()
@@ -910,7 +910,7 @@ mod tests {
             jti,
             htm: "POST".to_owned(),
             htu: format!("https://example.com{HANDOFF_PATH}"),
-            iat: chrono::Utc::now().timestamp(),
+            iat: arkret_canonical::Timestamp::now().as_second(),
             ath: None,
             nonce: None,
         };
@@ -1572,7 +1572,7 @@ mod tests {
                 .thumbprint_sha256_base64();
         let intent = redacted_handoff_intent(&body, &holder_jkt).unwrap();
         let intent_digest = sha256_hash(&intent).unwrap();
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut repo = state.repository().await.unwrap();
         let user = repo
             .user()

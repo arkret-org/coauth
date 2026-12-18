@@ -10,7 +10,6 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
-use chrono::Timelike as _;
 use coauth_data::UrlBuilder;
 use coauth_i18n::{Locale, Translator};
 use minijinja::value::{Kwargs, Object, ViaDeserialize, from_args};
@@ -329,7 +328,7 @@ impl Object for TranslateHandle {
         match method {
             "relative_date" => {
                 let (raw_date,): (String,) = from_args(args)?;
-                let parsed_date: chrono::DateTime<chrono::Utc> = raw_date.parse().map_err(|e| {
+                let parsed_date: arkret_canonical::Timestamp = raw_date.parse().map_err(|e| {
                     Error::new(
                         ErrorKind::InvalidOperation,
                         "Invalid date while calling function `relative_date`",
@@ -344,9 +343,9 @@ impl Object for TranslateHandle {
                 // day-granularity and test snapshots render their own
                 // fixtures outside the template layer.
                 #[allow(clippy::disallowed_methods)]
-                let now = chrono::Utc::now();
+                let now = arkret_canonical::Timestamp::now();
 
-                let day_diff = (parsed_date - now).num_days();
+                let day_diff = (parsed_date - now).as_hours() / 24;
 
                 let formatted = self
                     .translator
@@ -363,7 +362,7 @@ impl Object for TranslateHandle {
 
             "short_time" => {
                 let (raw_date,): (String,) = from_args(args)?;
-                let parsed_date: chrono::DateTime<chrono::Utc> = raw_date.parse().map_err(|e| {
+                let parsed_date: arkret_canonical::Timestamp = raw_date.parse().map_err(|e| {
                     Error::new(
                         ErrorKind::InvalidOperation,
                         "Invalid date while calling function `time`",
@@ -378,10 +377,10 @@ impl Object for TranslateHandle {
                 // would require storing the user's preferred TZ and is not
                 // yet modelled.
                 let time_of_day = coauth_i18n::icu_datetime::input::Time::try_new(
-                    parsed_date.hour() as u8,
-                    parsed_date.minute() as u8,
-                    parsed_date.second() as u8,
-                    parsed_date.nanosecond(),
+                    parsed_date.utc_datetime().hour() as u8,
+                    parsed_date.utc_datetime().minute() as u8,
+                    parsed_date.utc_datetime().second() as u8,
+                    parsed_date.subsec_nanosecond(),
                 )
                 .map_err(|_| Error::new(ErrorKind::InvalidOperation, "Failed to convert time"))?;
 

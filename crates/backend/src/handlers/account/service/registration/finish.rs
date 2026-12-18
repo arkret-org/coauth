@@ -1,5 +1,4 @@
 use anyhow::Error as AnyhowError;
-use chrono::Duration;
 use coauth_data::queue::{ProvisionUserJob, QueueJobRepositoryExt as _};
 use coauth_data::upstream_oauth::{UpstreamOAuthLinkRepository, UpstreamOAuthSessionRepository};
 use coauth_data::user::{
@@ -8,6 +7,7 @@ use coauth_data::user::{
 };
 use coauth_data::{BoxRepository, Clock, RepositoryAccess, RepositoryError, UserRegistration};
 use coauth_principal::ConnectorAdmin;
+use jiff::SignedDuration;
 use rand_chacha::rand_core::CryptoRngCore;
 use ulid::Ulid;
 
@@ -20,7 +20,7 @@ pub async fn check_registration_finish_eligibility(
     registration: &UserRegistration,
     browser_session_present: Option<bool>,
 ) -> Result<(), CheckRegistrationFinishEligibilityError> {
-    if clock.now() - registration.created_at > Duration::hours(1) {
+    if clock.now() - registration.created_at > SignedDuration::from_hours(1) {
         return Err(CheckRegistrationFinishEligibilityError::RegistrationExpired);
     }
 

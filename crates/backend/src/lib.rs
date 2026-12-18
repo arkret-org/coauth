@@ -4,7 +4,7 @@
 //! Account Server. It is consumed by the CLI binary (`coauth`) and can
 //! also be embedded as a library.
 
-// The workspace clippy policy disallows `chrono::Utc::now`, `Ulid::new`,
+// The workspace clippy policy disallows `arkret_canonical::Timestamp::now`, `Ulid::new`,
 // and direct `reqwest::RequestBuilder::send` in favour of injected
 // abstractions. Many sites in this crate (and especially in tests) use
 // the raw APIs; threading abstractions through every caller is a

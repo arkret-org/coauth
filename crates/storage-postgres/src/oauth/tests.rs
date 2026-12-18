@@ -3,7 +3,6 @@ use arkret_models_identity::{
     CanonicalSessionPublicJwk, SessionGrantCredentialClass, SessionGrantDeviceBinding,
     SessionGrantHolderBinding, SessionGrantMetadata, SessionGrantProofKind,
 };
-use chrono::Duration;
 use coauth_data::clock::MockClock;
 use coauth_data::oauth::{
     NewSessionGrant, OAuthDeviceCodeGrantParams, OAuthSessionFilter, OAuthSessionRepository,
@@ -14,6 +13,7 @@ use coauth_data::{
 };
 use coauth_oauth_types::requests::{GrantType, ResponseMode};
 use coauth_oauth_types::scope::{EMAIL, OPENID, PROFILE, Scope};
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::SeedableRng;
 use ulid::Ulid;
@@ -71,10 +71,10 @@ where
     R::Error: std::fmt::Debug,
 {
     let not_before = arkret_canonical::normalize_timestamp_canonical(clock.now());
-    let expires_at = not_before + Duration::hours(1);
+    let expires_at = not_before + SignedDuration::from_hours(1);
     let issuer = DidCoreId::new(TEST_SESSION_GRANT_ISSUER).unwrap();
     let id = arkret_identifiers::SessionGrantId::new_v7_at(
-        u64::try_from(not_before.timestamp_millis()).unwrap(),
+        u64::try_from(not_before.as_millisecond()).unwrap(),
     );
     let key = test_session_public_key(seed.holder_seed);
     let mut scopes = seed
@@ -129,7 +129,7 @@ where
                 target_session_grant_id: None,
                 grant_not_before: Some(not_before),
                 grant_expires_at: Some(expires_at),
-                retained_until: clock.now() + Duration::days(7),
+                retained_until: clock.now() + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await
@@ -315,14 +315,14 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
     );
     let local = LocalAccountId::new("exact-scope-test-account").unwrap();
     let mut metadata = SessionGrantMetadata {
-        id: SessionGrantId::new_v7_at(clock.now().timestamp_millis().try_into().unwrap()),
+        id: SessionGrantId::new_v7_at(clock.now().as_millisecond().try_into().unwrap()),
         issuer_id: DidCoreId::new(TEST_SESSION_GRANT_ISSUER).unwrap(),
         account_id: account.clone(),
         device_id: None,
         audience_id: account.station_id.clone(),
         scopes: vec!["ak.message.create".into(), "ak.message.read".into()],
         not_before: clock.now(),
-        expires_at: clock.now() + Duration::hours(1),
+        expires_at: clock.now() + SignedDuration::from_hours(1),
         session_id: "exact-refresh-ceiling-chain".into(),
         cnf_jkt: holder.thumbprint_sha256().unwrap(),
         session_public_key: holder,
@@ -375,7 +375,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
                 target_session_grant_id: None,
                 grant_not_before: Some(metadata.not_before),
                 grant_expires_at: Some(metadata.expires_at),
-                retained_until: clock.now() + Duration::days(7),
+                retained_until: clock.now() + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await
@@ -433,8 +433,8 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
                     canonical_intent: &intent,
                     target_session_grant_id: Some(&metadata.id),
                     grant_not_before: Some(clock.now()),
-                    grant_expires_at: Some(clock.now() + Duration::hours(1)),
-                    retained_until: clock.now() + Duration::days(7),
+                    grant_expires_at: Some(clock.now() + SignedDuration::from_hours(1)),
+                    retained_until: clock.now() + jiff::SignedDuration::from_hours((7) * 24),
                 },
             )
             .await
@@ -780,7 +780,7 @@ async fn test_repositories() {
             &clock,
             &session,
             "aabbcc".to_owned(),
-            Some(Duration::try_minutes(5).unwrap()),
+            Some(jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap()),
         )
         .await
         .unwrap();
@@ -851,11 +851,11 @@ async fn test_repositories() {
     assert_eq!(refresh_token, refresh_token_lookup);
 
     assert!(access_token.is_valid(clock.now()));
-    clock.advance(Duration::try_minutes(6).unwrap());
+    clock.advance(jiff::SignedDuration::from_secs(6).checked_mul(60).unwrap());
     assert!(!access_token.is_valid(clock.now()));
 
     // TODO: we might want to create a new access token
-    clock.advance(Duration::try_minutes(-6).unwrap()); // Go back in time
+    clock.advance(jiff::SignedDuration::from_secs(-6).checked_mul(60).unwrap()); // Go back in time
     assert!(access_token.is_valid(clock.now()));
 
     // Create a new refresh token to be able to consume the old one
@@ -988,7 +988,7 @@ async fn refresh_token_chain_root_and_bulk_revoke() {
             &clock,
             &session,
             "access-token-1".to_owned(),
-            Some(Duration::try_minutes(5).unwrap()),
+            Some(jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap()),
         )
         .await
         .unwrap();
@@ -1011,7 +1011,7 @@ async fn refresh_token_chain_root_and_bulk_revoke() {
             &clock,
             &session,
             "access-token-2".to_owned(),
-            Some(Duration::try_minutes(5).unwrap()),
+            Some(jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap()),
         )
         .await
         .unwrap();
@@ -1056,7 +1056,7 @@ async fn refresh_token_chain_root_and_bulk_revoke() {
             &clock,
             &session,
             "access-token-3".to_owned(),
-            Some(Duration::try_minutes(5).unwrap()),
+            Some(jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap()),
         )
         .await
         .unwrap();
@@ -1306,28 +1306,28 @@ async fn test_list_sessions() {
         .add_from_browser_session(&mut rng, &clock, &client1, &user1_session, scope.clone())
         .await
         .unwrap();
-    clock.advance(Duration::try_minutes(1).unwrap());
+    clock.advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
     let session12 = repo
         .oauth_session()
         .add_from_browser_session(&mut rng, &clock, &client1, &user2_session, scope.clone())
         .await
         .unwrap();
-    clock.advance(Duration::try_minutes(1).unwrap());
+    clock.advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
     let session21 = repo
         .oauth_session()
         .add_from_browser_session(&mut rng, &clock, &client2, &user1_session, scope2.clone())
         .await
         .unwrap();
-    clock.advance(Duration::try_minutes(1).unwrap());
+    clock.advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
     let session22 = repo
         .oauth_session()
         .add_from_browser_session(&mut rng, &clock, &client2, &user2_session, scope2.clone())
         .await
         .unwrap();
-    clock.advance(Duration::try_minutes(1).unwrap());
+    clock.advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
     // We're also finishing two of the sessions
     let session11 = repo
@@ -1574,7 +1574,7 @@ async fn test_device_code_grant_repository() {
                 scope: scope.clone(),
                 device_code: device_code.to_owned(),
                 user_code: user_code.to_owned(),
-                expires_in: Duration::try_minutes(5).unwrap(),
+                expires_in: jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap(),
                 ip_address: None,
                 user_agent: None,
             },
@@ -1679,7 +1679,7 @@ async fn test_device_code_grant_repository() {
                 scope: scope.clone(),
                 device_code: "second_devicecode".to_owned(),
                 user_code: "second_usercode".to_owned(),
-                expires_in: Duration::try_minutes(5).unwrap(),
+                expires_in: jiff::SignedDuration::from_secs(5).checked_mul(60).unwrap(),
                 ip_address: None,
                 user_agent: None,
             },

@@ -1,12 +1,12 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DeviceId;
+use arkret_models_identity::{
+    SessionGrantCredentialClass, SessionGrantHolderBinding, SessionGrantProofKind,
+};
 use arkret_models_kernel::session_grant_bodies::session_grant_refresh_request_digest;
 use arkret_models_kernel::session_grants::{
     HumanSessionGrantRefreshRequestBody, SessionGrantRefreshRequestBody, SessionGrantResponseBody,
 };
-use arkret_models_identity::{
-    SessionGrantCredentialClass, SessionGrantHolderBinding, SessionGrantProofKind,
-};
-use chrono::{DateTime, Utc};
 use coauth_data::{
     LocalAccountId, NewSessionGrantOperation, SessionGrantExactOutcome,
     SessionGrantProofAuthorization, SessionGrantRefreshCommit,
@@ -67,7 +67,7 @@ fn validate_human_refresh_before_reservation(
     prior_grant: &coauth_data::SessionGrant,
     prior_payload: &SessionGrantMetadata,
     holder_jkt: &str,
-    _now: DateTime<Utc>,
+    _now: Timestamp,
 ) -> Result<(), ArkretRouteError> {
     let proof = &body.accepted_device_possession_proof;
     if proof.predecessor_session_grant_ref != prior_grant.metadata.grant_ref()
@@ -349,7 +349,7 @@ pub async fn refresh_session_grant(
                 target_session_grant_id: Some(&prior_grant.grant_id),
                 grant_not_before: Some(grant_not_before),
                 grant_expires_at: Some(grant_expires_at),
-                retained_until: grant_expires_at + chrono::Duration::days(7),
+                retained_until: grant_expires_at + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;
@@ -404,7 +404,7 @@ pub async fn refresh_session_grant(
     }
     if let SessionGrantRefreshRequestBody::Human(request) = &body {
         let proof = &request.accepted_device_possession_proof;
-        if proof.issued_at > now + chrono::Duration::seconds(30) || now >= proof.expires_at {
+        if proof.issued_at > now + jiff::SignedDuration::from_secs(30) || now >= proof.expires_at {
             return Err(refresh_proof_invalid(
                 "accepted-device refresh proof is outside its first-admission validity window",
             ));

@@ -1,7 +1,6 @@
 //! Account Authority-owned device-pairing atomic creation and code-claim boundary.
 
 use arkret_identity::DidBindingPurpose;
-use arkret_models_kernel::events_payloads::device_identity::{DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef};
 use arkret_models_identity::{
     AccountHandoffAllowedOperation, SessionGrantCredentialClass, SessionGrantHolderBinding,
 };
@@ -12,12 +11,14 @@ use arkret_models_kernel::device_pairing::{
     DevicePairingRequestId, DevicePairingResolveRequestBody, DevicePairingState,
     DevicePairingStatusRequestBody, DevicePairingStatusResponseBody, DevicePairingTargetProof,
 };
+use arkret_models_kernel::events_payloads::device_identity::{
+    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+};
 use arkret_signatures::device_pairing::{
     ServerDevicePairingChallenge, verify_server_device_pairing_target_proof,
 };
 use arkret_wire::{AuthorityCommitStatus, AuthorityRejectionStatus, Hash, StreamRef};
 use base64ct::{Base64UrlUnpadded, Encoding as _};
-use chrono::Duration;
 use coauth_data::user::{PrincipalDidRepository as _, UserRepository as _};
 use coauth_data::{
     Clock as _, DevicePairingAdmissionCommit, DevicePairingAdmissionReserve,
@@ -25,6 +26,7 @@ use coauth_data::{
     DevicePairingStageInsert, NewDevicePairingAdmission, NewDevicePairingPendingRecord,
     RepositoryAccess,
 };
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use salvo::prelude::*;
 
@@ -38,8 +40,8 @@ use crate::services::did_binding;
 use crate::services::dpop::{DpopVerifier, dpop_header_from_request, dpop_htu};
 use crate::services::peer_protocol_client::{InternalAuthorityChannel, PeerProtocolClientError};
 
-const PAIRING_TTL: Duration = Duration::minutes(10);
-const PAIRING_TOMBSTONE_RETENTION: Duration = Duration::hours(24);
+const PAIRING_TTL: SignedDuration = SignedDuration::from_mins(10);
+const PAIRING_TOMBSTONE_RETENTION: SignedDuration = SignedDuration::from_hours(24);
 const PAIRING_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const PRIVATE_EVENT_ADMISSION_PATH: &str = "/_coland/account-authority/events/admit";
 
@@ -813,7 +815,7 @@ pub async fn pair_device(
 
 fn require_pairing_current_device_window(
     current_device: &CurrentDeviceAdmission,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<(), ArkretRouteError> {
     if now >= current_device.expires_at() {
         return Err(pairing_temporarily_unavailable());
@@ -824,8 +826,8 @@ fn require_pairing_current_device_window(
 fn require_pairing_first_admission_current(
     result: &DevicePairingAdmissionReserve,
     current_device: &CurrentDeviceAdmission,
-    pending_expires_at: chrono::DateTime<chrono::Utc>,
-    now: chrono::DateTime<chrono::Utc>,
+    pending_expires_at: arkret_canonical::Timestamp,
+    now: arkret_canonical::Timestamp,
 ) -> Result<(), ArkretRouteError> {
     if matches!(result, DevicePairingAdmissionReserve::Started(_)) {
         if now >= pending_expires_at {
@@ -844,7 +846,7 @@ fn validate_pairing_intent<'a>(
     record: &DevicePairingPendingRecord,
     body: &'a AccountDevicePairRequestBody,
     authenticated: &AuthenticatedCurrentDevice,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<ValidatedPairingIntent<'a>, ArkretRouteError> {
     if record.state != Some(DevicePairingState::ReadyForClaim)
         || record.expires_at <= now
@@ -975,7 +977,7 @@ fn validate_pairing_intent<'a>(
 async fn resume_device_pairing_admission(
     admission: coauth_data::DevicePairingAdmissionRecord,
     depot: &Depot,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
     let event_submission: arkret_wire::EventAdmissionSubmission =
         arkret_canonical::canonical::from_canonical_json_slice(&admission.authorize_event_bytes)
@@ -1135,7 +1137,7 @@ async fn verify_recorded_pairing_commit(
     submission: &arkret_wire::EventAdmissionSubmission,
     commit: &arkret_wire::StreamCommit,
     depot: &Depot,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<(), ArkretRouteError> {
     let expected_station = &admission.approving_account_id.station_id;
     let arkret_wire::ScopeRef::Realm { realm_id } = &submission.event.scope_ref else {
@@ -1272,13 +1274,13 @@ struct AuthenticatedCurrentDevice {
     // These bounds differ: the opaque credential expires exclusively while
     // the existing verified DPoP iat bound is inclusive (including its lower
     // future-clock boundary). Neither is the private device observation TTL.
-    credential_expires_at: chrono::DateTime<chrono::Utc>,
-    outer_dpop_valid_through: chrono::DateTime<chrono::Utc>,
+    credential_expires_at: arkret_canonical::Timestamp,
+    outer_dpop_valid_through: arkret_canonical::Timestamp,
 }
 
 fn require_pairing_credentials_current(
     authenticated: &AuthenticatedCurrentDevice,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<(), ArkretRouteError> {
     require_outer_dpop_fresh(authenticated.outer_dpop_valid_through, now)?;
     if now >= authenticated.credential_expires_at {

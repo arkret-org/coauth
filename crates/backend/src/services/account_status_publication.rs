@@ -2,9 +2,7 @@
 
 pub(crate) mod issuer_source;
 use arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody;
-use arkret_models_kernel::account_status::{
-    AccountStatusRecord, UnsignedAccountStatusRecord,
-};
+use arkret_models_kernel::account_status::{AccountStatusRecord, UnsignedAccountStatusRecord};
 use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_wire::{DidCoreId, Hash, SchemaId};
 use coauth_data::queue::{AccountStatusPublicationJob, QueueJobRepositoryExt as _};
@@ -53,7 +51,7 @@ pub async fn author_and_enqueue_transition(
     binding: &PrincipalDidBinding,
     target_status: AccountStatus,
     reason_code: Option<String>,
-    _requested_at: chrono::DateTime<chrono::Utc>,
+    _requested_at: arkret_canonical::Timestamp,
     issuer_context: &AccountStatusIssuerContext,
 ) -> Result<AccountStatusPublicationPlan, AccountStatusPublicationError> {
     let authority = DidCoreId::new(service_id.to_owned())
@@ -94,7 +92,7 @@ pub(crate) async fn author_and_enqueue_prepared_transition(
     binding: &PrincipalDidBinding,
     target_status: AccountStatus,
     reason_code: Option<String>,
-    _requested_at: chrono::DateTime<chrono::Utc>,
+    _requested_at: arkret_canonical::Timestamp,
     issuer_context: &AccountStatusIssuerContext,
     issuer_source: &issuer_source::PreparedAccountStatusIssuerSource,
 ) -> Result<AccountStatusPublicationPlan, AccountStatusPublicationError> {

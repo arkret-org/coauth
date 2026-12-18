@@ -10,10 +10,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+arkret-canonical = { workspace = true }
 anyhow = { workspace = true }
 arc-swap = { workspace = true }
 camino = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-data = { workspace = true }
 coauth-i18n = { workspace = true }
 fluent-bundle = { workspace = true }

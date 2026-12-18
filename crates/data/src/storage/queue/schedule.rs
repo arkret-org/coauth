@@ -1,6 +1,6 @@
 //! Repository to interact with recurrent scheduled jobs in the job queue
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 
 use crate::repository_impl;
 
@@ -10,7 +10,7 @@ pub struct ScheduleStatus {
     /// Name of the schedule, uniquely identifying it
     pub schedule_name: String,
     /// When the schedule was last run
-    pub last_scheduled_at: Option<DateTime<Utc>>,
+    pub last_scheduled_at: Option<Timestamp>,
     /// Did the last job on this schedule finish? (successfully or not)
     pub last_scheduled_job_completed: Option<bool>,
 }

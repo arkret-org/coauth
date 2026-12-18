@@ -6,6 +6,7 @@
 //! challenge binding, followed by the formal test-material policy, all run
 //! before it is called.
 
+use arkret_canonical::Timestamp;
 use arkret_identity::test_material::{
     FormalTestMaterialPolicyError, PublicKeyFingerprintInput, enforce_formal_test_material_policy,
 };
@@ -16,7 +17,6 @@ use arkret_signatures::websocket_auth::{
 };
 use arkret_wire::websocket_binding::WebSocketChallengeRecord;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 
 /// Result of the atomic challenge/replay/auth-state commit.
 ///
@@ -73,7 +73,7 @@ pub async fn admit_websocket_authentication<S: WebSocketAuthenticationState>(
     socket_origin: &str,
     challenge: &WebSocketChallengeRecord,
     grant_cnf_jkt: &str,
-    now: DateTime<Utc>,
+    now: Timestamp,
     state: &mut S,
 ) -> Result<VerifiedWebSocketAuth, WebSocketAuthenticationError> {
     let WebSocketClientFrame::Authenticate {
@@ -181,19 +181,19 @@ mod tests {
         }
     }
 
-    fn challenge(now: DateTime<Utc>) -> WebSocketChallengeRecord {
+    fn challenge(now: Timestamp) -> WebSocketChallengeRecord {
         WebSocketChallengeRecord {
             connection_id: CONNECTION_ID.to_owned(),
             nonce: NONCE.to_owned(),
             canonical_origin: WebOrigin::new(ORIGIN).expect("canonical origin"),
             canonical_base_url: BASE_URL.to_owned(),
             issued_at: now,
-            expires_at: now + chrono::Duration::seconds(5),
+            expires_at: now + jiff::SignedDuration::from_secs(5),
             consumed: false,
         }
     }
 
-    fn frame(key: &SdkSigningKey, now: DateTime<Utc>, jti: &str) -> (WebSocketClientFrame, String) {
+    fn frame(key: &SdkSigningKey, now: Timestamp, jti: &str) -> (WebSocketClientFrame, String) {
         let proof = build_websocket_auth_proof(
             &WebSocketAuthProofRequest {
                 base_url: BASE_URL,
@@ -217,7 +217,7 @@ mod tests {
 
     #[tokio::test]
     async fn published_key_is_denied_before_every_state_effect() {
-        let now = DateTime::from_timestamp(1_785_283_200, 0).expect("fixed instant");
+        let now = arkret_canonical::Timestamp::from_parts(1_785_283_200, 0).expect("fixed instant");
         let challenge = challenge(now);
         let (frame, jkt) = frame(
             &sdk_signing_key_from_seed_bytes(&RFC8032_TEST_1_SEED),
@@ -245,7 +245,7 @@ mod tests {
 
     #[tokio::test]
     async fn unlisted_key_reaches_the_single_atomic_commit_boundary() {
-        let now = DateTime::from_timestamp(1_785_283_200, 0).expect("fixed instant");
+        let now = arkret_canonical::Timestamp::from_parts(1_785_283_200, 0).expect("fixed instant");
         let challenge = challenge(now);
         let (frame, jkt) = frame(
             &sdk_signing_key_from_seed_bytes(&[91; 32]),

@@ -35,7 +35,6 @@ use arkret_models_identity::{
     AuthenticatedServiceResolution, W3cDidDocument, canonical_service_resolution_path,
 };
 use arkret_wire::{Did, DidCoreId, Hash, ServiceKind};
-use chrono::Utc;
 use coauth_config::{ArkretConfig, StationConfig};
 use coauth_data::storage::station_trust::{
     NewStationTrustAudit, NewStationTrustEnrollment, StationTrustAuditAction,
@@ -561,7 +560,7 @@ pub async fn verify_station_identity(
         &service_id,
         ServiceKind::Station.as_str(),
         &current,
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .map_err(|error| TrustVerificationError::InvalidEvidence(error.to_string()))?;
     if projection.did != commitment.did
@@ -894,7 +893,7 @@ pub async fn replace(
             version_id: verified.version_id.clone(),
             source: StationTrustSource::OperatorReplacement,
             enrolled_at: existing.enrolled_at,
-            last_verified_at: Utc::now(),
+            last_verified_at: arkret_canonical::Timestamp::now(),
         },
         revoked_session_grants,
     })

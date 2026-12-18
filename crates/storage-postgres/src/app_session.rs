@@ -1,7 +1,7 @@
 //! A module containing PostgreSQL implementation of repositories for sessions
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::app_session::{
     AppSession, AppSessionFilter, AppSessionRepository, AppSessionState,
 };
@@ -41,11 +41,11 @@ struct AppSessionLookup {
     user_id: Option<Uuid>,
     scope_list: Vec<String>,
     human_name: Option<String>,
-    finished_at: Option<DateTime<Utc>>,
+    finished_at: Option<Timestamp>,
     user_agent: Option<String>,
-    last_active_at: Option<DateTime<Utc>>,
+    last_active_at: Option<Timestamp>,
     last_active_ip: Option<ipnetwork::IpNetwork>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl coauth_data::pagination::Node<Ulid> for AppSessionLookup {
@@ -215,13 +215,13 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::app_session::{AppSession, AppSessionFilter};
     use coauth_data::clock::MockClock;
     use coauth_data::oauth::OAuthSessionRepository;
     use coauth_data::{Pagination, RepositoryAccess as _, RepositoryFactory as _};
     use coauth_oauth_types::requests::GrantType;
     use coauth_oauth_types::scope::{OPENID, Scope};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
 
@@ -298,7 +298,7 @@ mod tests {
 
         // We're moving the clock forward by 1 minute between each session to ensure
         // we're getting consistent ordering in lists.
-        clock.advance(Duration::try_minutes(1).unwrap());
+        clock.advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
         let oauth_session = repo
             .oauth_session()

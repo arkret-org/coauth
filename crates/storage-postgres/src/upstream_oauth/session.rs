@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::pagination::Node;
 use coauth_data::upstream_oauth::{UpstreamOAuthSessionFilter, UpstreamOAuthSessionRepository};
 use coauth_data::{
@@ -43,11 +43,11 @@ struct SessionLookup {
     id_token: Option<String>,
     id_token_claims: Option<serde_json::Value>,
     userinfo: Option<serde_json::Value>,
-    completed_at: Option<DateTime<Utc>>,
-    consumed_at: Option<DateTime<Utc>>,
+    completed_at: Option<Timestamp>,
+    consumed_at: Option<Timestamp>,
     extra_callback_parameters: Option<serde_json::Value>,
-    unlinked_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    unlinked_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl Node<Ulid> for SessionLookup {
@@ -154,11 +154,11 @@ struct NewSession {
     state: String,
     code_challenge_verifier: Option<String>,
     nonce: Option<String>,
-    completed_at: Option<DateTime<Utc>>,
-    consumed_at: Option<DateTime<Utc>>,
+    completed_at: Option<Timestamp>,
+    consumed_at: Option<Timestamp>,
     id_token: Option<String>,
     userinfo: Option<serde_json::Value>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]

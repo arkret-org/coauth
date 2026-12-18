@@ -1017,7 +1017,7 @@ async fn verify_id_token_with_rotation_retry<'a>(
     issuer: Option<&str>,
     signing_algorithm: &coauth_iana::jose::JsonWebSignatureAlg,
     client_id: &String,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<crate::oidc_client::types::IdToken<'a>, RouteError> {
     use crate::oidc_client::error::{IdTokenError, JwtVerificationError};
 

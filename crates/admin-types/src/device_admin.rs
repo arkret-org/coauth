@@ -4,7 +4,7 @@
 //! operator clients such as `codmin`. Keeping both sides on this crate turns a
 //! field or enum drift into a compile error instead of a runtime serde mismatch.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,9 +49,9 @@ pub struct DeviceRecord {
     /// MFA/passkey state for this device.
     pub mfa_state: DeviceMfaState,
     /// When the device was registered.
-    pub registered_at: Option<DateTime<Utc>>,
+    pub registered_at: Option<Timestamp>,
     /// When the device was revoked.
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 impl DeviceRecord {
@@ -85,7 +85,7 @@ pub struct RevokeDeviceRequestBody {
     pub approval_proof: Option<String>,
     /// Timestamp covered by `approval_proof`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approval_approved_at: Option<DateTime<Utc>>,
+    pub approval_approved_at: Option<Timestamp>,
     /// One-time nonce covered by `approval_proof` to prevent replay.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval_nonce: Option<String>,

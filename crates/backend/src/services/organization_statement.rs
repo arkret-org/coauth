@@ -68,9 +68,9 @@ pub struct OrganizationStatementRequest {
     pub relationship: RealmOrganizationRelationship,
     pub status: RealmOrganizationStatus,
     pub control_scopes: Vec<RealmOrganizationControlScope>,
-    pub issued_at: chrono::DateTime<chrono::Utc>,
-    pub not_before: Option<chrono::DateTime<chrono::Utc>>,
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub issued_at: arkret_canonical::Timestamp,
+    pub not_before: Option<arkret_canonical::Timestamp>,
+    pub expires_at: Option<arkret_canonical::Timestamp>,
     pub supersedes_statement_id: Option<String>,
     pub revokes_statement_id: Option<String>,
     pub stream_commit_ref: Option<arkret_identifiers::StreamCommitId>,
@@ -102,7 +102,7 @@ pub fn issue_organization_statement<R>(
     keyring: &Keyring,
     service_did: &str,
     request: OrganizationStatementRequest,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
     resolver: &R,
 ) -> Result<RealmOrganizationPayload, OrganizationStatementError>
 where
@@ -217,7 +217,7 @@ where
 /// only when the requested ref + organization match.
 pub struct RepositoryDelegationResolver {
     delegation: Option<OrganizationDelegation>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 }
 
 impl RepositoryDelegationResolver {
@@ -225,7 +225,7 @@ impl RepositoryDelegationResolver {
     #[must_use]
     pub fn new(
         delegation: Option<OrganizationDelegation>,
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
     ) -> Self {
         Self { delegation, now }
     }
@@ -266,7 +266,7 @@ pub fn offline_resolver() -> NoDelegationResolver {
 
 #[cfg(test)]
 mod tests {
-    use chrono::{TimeZone, Utc};
+
     use coauth_data::organization_control::OrganizationDelegationStatus;
 
     use super::*;
@@ -279,8 +279,8 @@ mod tests {
         DidCoreId::new("ak:did_core:webvh:example.test".to_owned()).unwrap()
     }
 
-    fn now() -> chrono::DateTime<chrono::Utc> {
-        Utc.with_ymd_and_hms(2026, 6, 25, 12, 0, 0).unwrap()
+    fn now() -> arkret_canonical::Timestamp {
+        arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 25, 12, 0, 0).unwrap()
     }
 
     fn keyring() -> Keyring {
@@ -332,7 +332,8 @@ mod tests {
             covered_relationships: vec![RealmOrganizationRelationship::Owner],
             covered_control_scopes: vec![RealmOrganizationControlScope::RealmAdmin],
             status: OrganizationDelegationStatus::Active,
-            valid_from: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+            valid_from: arkret_canonical::Timestamp::from_utc_calendar(2026, 1, 1, 0, 0, 0)
+                .unwrap(),
             valid_until: None,
             created_by: DidCoreId::new("ak:did_core:web:admin.example".to_owned()).unwrap(),
             created_at: now(),
@@ -480,7 +481,8 @@ mod tests {
         request.issuer_role = RealmOrganizationIssuerRole::AccountAuthority;
         request.delegation_ref = Some(reference.to_owned());
         let mut delegation = live_delegation(reference);
-        delegation.valid_until = Some(Utc.with_ymd_and_hms(2026, 6, 1, 0, 0, 0).unwrap());
+        delegation.valid_until =
+            Some(arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 1, 0, 0, 0).unwrap());
         let resolver = RepositoryDelegationResolver::new(Some(delegation), now());
         let err = issue_organization_statement(
             &keyring(),

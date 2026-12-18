@@ -4,7 +4,6 @@
 
 use std::sync::Arc;
 
-use chrono::Duration;
 use coauth_config::ArkretConfig;
 use coauth_data::clock::MockClock;
 use coauth_data::oauth::LocalizedClientMetadata;
@@ -24,6 +23,7 @@ use coauth_oauth_types::scope::{OPENID, Scope};
 use coauth_principal::ConnectorAdmin;
 use coauth_storage_postgres::PgRepositoryFactory;
 use coauth_templates::{SiteBranding, SiteFeatures, Templates};
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::SeedableRng;
 use serde_json::Value;
@@ -610,9 +610,12 @@ async fn refresh_handler_revokes_chain_when_idle_window_expired() {
     let Some(fixture) = make_refresh_fixture(301, "refresh-idle-user").await else {
         return;
     };
-    fixture
-        .clock
-        .advance(Duration::try_hours(13).unwrap() + Duration::try_seconds(1).unwrap());
+    fixture.clock.advance(
+        jiff::SignedDuration::from_secs(13)
+            .checked_mul(3600)
+            .unwrap()
+            + Some(jiff::SignedDuration::from_secs(1)).unwrap(),
+    );
 
     let error = redeem_refresh_token(
         &fixture,
@@ -638,9 +641,12 @@ async fn refresh_handler_revokes_chain_when_rotation_window_expired() {
     let Some(fixture) = make_refresh_fixture(401, "refresh-rotation-user").await else {
         return;
     };
-    fixture
-        .clock
-        .advance(Duration::try_hours(25).unwrap() + Duration::try_seconds(1).unwrap());
+    fixture.clock.advance(
+        jiff::SignedDuration::from_secs(25)
+            .checked_mul(3600)
+            .unwrap()
+            + Some(jiff::SignedDuration::from_secs(1)).unwrap(),
+    );
 
     let error = redeem_refresh_token(
         &fixture,

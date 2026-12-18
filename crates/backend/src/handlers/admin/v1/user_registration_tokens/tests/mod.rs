@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use chrono::Duration;
 use coauth_data::Clock as _;
 use hyper::{Request, StatusCode};
 use insta::assert_json_snapshot;
+use jiff::SignedDuration;
 use serde_json::json;
 use ulid::Ulid;
 
@@ -94,7 +94,10 @@ async fn seed_tokens(ts: &mut TestState) {
         .unwrap();
 
     // 5 -- already expired
-    let past = ts.clock.now() - Duration::try_days(1).unwrap();
+    let past = ts.clock.now()
+        - jiff::SignedDuration::from_secs(1)
+            .checked_mul(86400)
+            .unwrap();
     repo.user_registration_token()
         .add(
             &mut ts.rng(),

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
@@ -32,15 +32,15 @@ pub struct NotificationRequest {
     /// Optional cross-system correlation key for tracing and audit.
     pub correlation_key: Option<String>,
     /// When the request was recorded.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When the request becomes eligible for delivery.
-    pub scheduled_at: DateTime<Utc>,
+    pub scheduled_at: Timestamp,
     /// When delivery processing first started.
-    pub started_at: Option<DateTime<Utc>>,
+    pub started_at: Option<Timestamp>,
     /// When the request reached a terminal successful state.
-    pub completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<Timestamp>,
     /// When the request was explicitly cancelled.
-    pub cancelled_at: Option<DateTime<Utc>>,
+    pub cancelled_at: Option<Timestamp>,
 }
 
 /// The business origin of a persisted notification request.
@@ -120,17 +120,17 @@ pub struct NotificationDelivery {
     /// Last terminal or most recent failure captured for this delivery.
     pub last_failure: Option<NotificationDeliveryFailure>,
     /// When the delivery record was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Start of the current lease, renewed on entering Sending.
-    pub reserved_at: Option<DateTime<Utc>>,
+    pub reserved_at: Option<Timestamp>,
     /// When the most recent handoff to the provider started.
-    pub sent_at: Option<DateTime<Utc>>,
+    pub sent_at: Option<Timestamp>,
     /// When the platform observed terminal success.
-    pub delivered_at: Option<DateTime<Utc>>,
+    pub delivered_at: Option<Timestamp>,
     /// When the most recent terminal failure occurred.
-    pub failed_at: Option<DateTime<Utc>>,
+    pub failed_at: Option<Timestamp>,
     /// When this delivery should be retried next.
-    pub next_retry_at: Option<DateTime<Utc>>,
+    pub next_retry_at: Option<Timestamp>,
 }
 
 /// Supported outbound delivery channels.
@@ -234,7 +234,7 @@ pub struct NotificationEventLog {
     /// or encode a kind-specific payload shape.
     pub audit_context: Value,
     /// When the event occurred.
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
 }
 
 /// Immutable notification lifecycle event kind.
@@ -312,9 +312,9 @@ pub struct NotificationTemplateVersion {
     /// Body template content.
     pub body_template: String,
     /// When this version was created.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// When this version was published for delivery use.
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<Timestamp>,
 }
 
 /// A user's notification channel preference.
@@ -331,7 +331,7 @@ pub struct NotificationPreference {
     /// Whether the channel is enabled for the user.
     pub enabled: bool,
     /// When this preference was last updated.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 #[cfg(test)]

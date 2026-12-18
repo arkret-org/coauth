@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::personal::session::PersonalSession;
 use coauth_data::personal::{PersonalAccessToken, PersonalAccessTokenRepository};
 use coauth_data::{Clock, new_id};
@@ -35,9 +35,9 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 struct PersonalAccessTokenRow {
     id: Uuid,
     personal_session_id: Uuid,
-    expires_at: Option<DateTime<Utc>>,
-    revoked_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    expires_at: Option<Timestamp>,
+    revoked_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl From<PersonalAccessTokenRow> for PersonalAccessToken {
@@ -59,8 +59,8 @@ struct NewPersonalAccessToken {
     id: Uuid,
     personal_session_id: Uuid,
     access_token_sha256: Vec<u8>,
-    expires_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    expires_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -140,7 +140,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         clock: &dyn Clock,
         session: &PersonalSession,
         access_token: &str,
-        expires_after: Option<chrono::Duration>,
+        expires_after: Option<jiff::SignedDuration>,
     ) -> Result<PersonalAccessToken, Self::Error> {
         let created_at = clock.now();
         let id = new_id(created_at, rng);

@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::{
     AccessToken, Clock, RefreshToken, RefreshTokenChainRevokeOutcome, RefreshTokenState, Session,
     new_id,
@@ -35,15 +35,15 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 struct OAuthRefreshTokenRow {
     id: Uuid,
     refresh_token: String,
-    consumed_at: Option<DateTime<Utc>>,
-    revoked_at: Option<DateTime<Utc>>,
+    consumed_at: Option<Timestamp>,
+    revoked_at: Option<Timestamp>,
     oauth_access_token_id: Option<Uuid>,
     oauth_session_id: Uuid,
     next_oauth_refresh_token_id: Option<Uuid>,
     chain_root_oauth_refresh_token_id: Uuid,
-    chain_created_at: DateTime<Utc>,
-    last_seen_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    chain_created_at: Timestamp,
+    last_seen_at: Timestamp,
+    created_at: Timestamp,
 }
 
 impl TryFrom<OAuthRefreshTokenRow> for RefreshToken {
@@ -96,9 +96,9 @@ struct NewOAuthRefreshToken {
     oauth_access_token_id: Uuid,
     refresh_token: String,
     chain_root_oauth_refresh_token_id: Uuid,
-    chain_created_at: DateTime<Utc>,
-    last_seen_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    chain_created_at: Timestamp,
+    last_seen_at: Timestamp,
+    created_at: Timestamp,
 }
 
 /// Row type for cleanup query results via raw SQL
@@ -107,7 +107,7 @@ struct CleanupResult {
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     count: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>)]
-    last_ts: Option<DateTime<Utc>>,
+    last_ts: Option<Timestamp>,
 }
 
 /// Row type for chain revoke count results via raw SQL
@@ -367,10 +367,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     #[tracing::instrument(name = "db.oauth_refresh_token.cleanup_revoked", skip_all, err)]
     async fn cleanup_revoked(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        until: DateTime<Utc>,
+        since: Option<Timestamp>,
+        until: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
 
         let res: CleanupResult = diesel::sql_query(
@@ -412,10 +412,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     #[tracing::instrument(name = "db.oauth_refresh_token.cleanup_consumed", skip_all, err)]
     async fn cleanup_consumed(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        until: DateTime<Utc>,
+        since: Option<Timestamp>,
+        until: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
 
         let res: CleanupResult = diesel::sql_query(

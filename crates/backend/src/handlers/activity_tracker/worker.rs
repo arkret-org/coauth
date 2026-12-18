@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::user::BrowserSessionRepository;
 use coauth_data::{BoxRepositoryFactory, RepositoryAccess, RepositoryError};
 use opentelemetry::metrics::{Counter, Gauge, Histogram};
@@ -30,7 +30,7 @@ const RESULT: Key = Key::from_static_str("result");
 
 #[derive(Clone, Copy, Debug)]
 struct ActivityRecord {
-    end_time: DateTime<Utc>,
+    end_time: Timestamp,
     ip: Option<IpAddr>,
 }
 

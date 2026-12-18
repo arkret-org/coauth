@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::user::UserPhoneRepository;
 use coauth_data::{
     Clock, User, UserPhone, UserPhoneAuthentication, UserPhoneAuthenticationCode, UserRegistration,
@@ -36,7 +36,7 @@ struct UserPhoneRow {
     id: Uuid,
     user_id: Uuid,
     phone: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl From<UserPhoneRow> for UserPhone {
@@ -57,7 +57,7 @@ struct NewUserPhone {
     id: Uuid,
     user_id: Uuid,
     phone: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Row type for loading user phone authentications from the database
@@ -67,8 +67,8 @@ struct UserPhoneAuthenticationRow {
     id: Uuid,
     user_registration_id: Option<Uuid>,
     phone: String,
-    completed_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    completed_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl From<UserPhoneAuthenticationRow> for UserPhoneAuthentication {
@@ -90,7 +90,7 @@ struct NewUserPhoneAuthentication {
     id: Uuid,
     user_registration_id: Option<Uuid>,
     phone: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Row type for loading user phone authentication codes from the database
@@ -100,8 +100,8 @@ struct UserPhoneAuthenticationCodeRow {
     id: Uuid,
     user_phone_authentication_id: Uuid,
     code: String,
-    expires_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    expires_at: Timestamp,
+    created_at: Timestamp,
 }
 
 impl From<UserPhoneAuthenticationCodeRow> for UserPhoneAuthenticationCode {
@@ -123,8 +123,8 @@ struct NewUserPhoneAuthenticationCode {
     id: Uuid,
     user_phone_authentication_id: Uuid,
     code: String,
-    expires_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    expires_at: Timestamp,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -316,7 +316,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         rng: &mut (dyn RngCore + Send),
         clock: &dyn Clock,
-        duration: chrono::Duration,
+        duration: jiff::SignedDuration,
         user_phone_authentication: &UserPhoneAuthentication,
         code: String,
     ) -> Result<UserPhoneAuthenticationCode, Self::Error> {

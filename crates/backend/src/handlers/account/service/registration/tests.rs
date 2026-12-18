@@ -1,17 +1,18 @@
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::clock::MockClock;
 use coauth_data::user::UserRepository as _;
 use coauth_data::{
     BoxRepository, RepositoryAccess as _, RepositoryFactory as _, UserEmailAuthentication,
     UserRegistration,
 };
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::SeedableRng;
 use ulid::Ulid;
 
 use super::*;
 
-fn sample_registration(created_at: DateTime<Utc>) -> UserRegistration {
+fn sample_registration(created_at: Timestamp) -> UserRegistration {
     UserRegistration {
         id: Ulid::generate(),
         localpart: "alice".into(),
@@ -119,13 +120,13 @@ async fn prepare_admin_bootstrap_stops_granting_after_first_admin_exists() {
 
 #[test]
 fn workflow_snapshot_tracks_pending_email_verification() {
-    let created_at = Utc.with_ymd_and_hms(2026, 3, 30, 12, 0, 0).unwrap();
+    let created_at = arkret_canonical::Timestamp::from_utc_calendar(2026, 3, 30, 12, 0, 0).unwrap();
     let email_authentication = UserEmailAuthentication {
         id: Ulid::generate(),
         user_session_id: None,
         user_registration_id: Some(Ulid::generate()),
         email: "alice@example.com".into(),
-        created_at: created_at + Duration::minutes(1),
+        created_at: created_at + SignedDuration::from_mins(1),
         completed_at: None,
     };
 
@@ -148,7 +149,7 @@ fn workflow_snapshot_tracks_pending_email_verification() {
     assert_eq!(snapshot.deadlines.len(), 1);
     assert_eq!(
         snapshot.deadlines[0].due_at,
-        created_at + Duration::hours(1)
+        created_at + SignedDuration::from_hours(1)
     );
     assert_eq!(snapshot.events.len(), 2);
     assert_eq!(
@@ -163,16 +164,16 @@ fn workflow_snapshot_tracks_pending_email_verification() {
 
 #[test]
 fn workflow_snapshot_tracks_completed_registration() {
-    let created_at = Utc.with_ymd_and_hms(2026, 3, 30, 12, 0, 0).unwrap();
-    let completed_at = created_at + Duration::minutes(10);
-    let email_verified_at = created_at + Duration::minutes(2);
+    let created_at = arkret_canonical::Timestamp::from_utc_calendar(2026, 3, 30, 12, 0, 0).unwrap();
+    let completed_at = created_at + SignedDuration::from_mins(10);
+    let email_verified_at = created_at + SignedDuration::from_mins(2);
 
     let email_authentication = UserEmailAuthentication {
         id: Ulid::generate(),
         user_session_id: None,
         user_registration_id: Some(Ulid::generate()),
         email: "alice@example.com".into(),
-        created_at: created_at + Duration::minutes(1),
+        created_at: created_at + SignedDuration::from_mins(1),
         completed_at: Some(email_verified_at),
     };
 

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use diesel::QueryableByName;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
 use diesel_async::AsyncPgConnection;
@@ -45,9 +45,9 @@ pub struct AccountClaimRecord {
     /// its registered schema; lifecycle `status` does not select this shape.
     pub payload: Value,
     pub status: AccountClaimStatus,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub issued_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
     pub revoked_reason: Option<String>,
 }
 
@@ -62,8 +62,8 @@ pub struct IssueAccountClaim {
     /// Claim document already validated by the verifier selected by
     /// `claim_kind`; it is an open verifier boundary, not lifecycle data.
     pub payload: Value,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: Option<DateTime<Utc>>,
+    pub issued_at: Timestamp,
+    pub expires_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -102,14 +102,14 @@ pub trait AccountClaimsService: Send + Sync {
     async fn list(
         &self,
         filter: AccountClaimFilter,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<AccountClaimRecord>, AccountClaimsError>;
 
     async fn revoke(
         &self,
         id: Ulid,
         reason: String,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<Option<AccountClaimRecord>, AccountClaimsError>;
 }
 
@@ -136,17 +136,17 @@ struct AccountClaimRow {
     #[diesel(sql_type = Jsonb)]
     payload: Value,
     #[diesel(sql_type = Timestamptz)]
-    issued_at: DateTime<Utc>,
+    issued_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    revoked_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Text>)]
     revoked_reason: Option<String>,
 }
 
 impl AccountClaimRow {
-    fn into_record(self, now: DateTime<Utc>) -> AccountClaimRecord {
+    fn into_record(self, now: Timestamp) -> AccountClaimRecord {
         let status = if self.revoked_at.is_some() {
             AccountClaimStatus::Revoked
         } else if self.expires_at.is_some_and(|expires_at| expires_at <= now) {
@@ -187,7 +187,7 @@ impl AccountClaimsService for PgAccountClaimsService {
     async fn list(
         &self,
         filter: AccountClaimFilter,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Vec<AccountClaimRecord>, AccountClaimsError> {
         self.list_inner(filter, now)
             .await
@@ -198,7 +198,7 @@ impl AccountClaimsService for PgAccountClaimsService {
         &self,
         id: Ulid,
         reason: String,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> Result<Option<AccountClaimRecord>, AccountClaimsError> {
         self.revoke_inner(id, reason, revoked_at)
             .await
@@ -269,7 +269,7 @@ impl PgAccountClaimsService {
     async fn list_inner(
         &self,
         filter: AccountClaimFilter,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> anyhow::Result<Vec<AccountClaimRecord>> {
         let account_id = filter.account_id.map(Uuid::from);
         let status = filter.status.map(|status| status.as_str().to_owned());
@@ -320,7 +320,7 @@ impl PgAccountClaimsService {
         &self,
         id: Ulid,
         reason: String,
-        revoked_at: DateTime<Utc>,
+        revoked_at: Timestamp,
     ) -> anyhow::Result<Option<AccountClaimRecord>> {
         let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
         let rows = diesel::sql_query(

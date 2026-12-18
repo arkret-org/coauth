@@ -80,7 +80,7 @@ struct NewRecord {
     status_sequence: i64,
     record_id: String,
     record: serde_json::Value,
-    issued_at: chrono::DateTime<chrono::Utc>,
+    issued_at: arkret_canonical::Timestamp,
 }
 
 #[async_trait]
@@ -293,9 +293,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 #[cfg(test)]
 mod tests {
     use arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody;
-    use arkret_models_kernel::account_status::{
-        AccountStatusRecord, UnsignedAccountStatusRecord,
-    };
+    use arkret_models_kernel::account_status::{AccountStatusRecord, UnsignedAccountStatusRecord};
     use arkret_models_kernel::objects::account_status::AccountStatus;
     use arkret_wire::{DidCoreId, DidUrl, Hash, SchemaId};
     use coauth_data::audit::{AdminOperation, AdminOperationFilter, NewAdminOperationLog};
@@ -320,7 +318,7 @@ mod tests {
         OutboxAndAudit,
     }
 
-    fn genesis_record(now: chrono::DateTime<chrono::Utc>) -> AccountStatusRecord {
+    fn genesis_record(now: arkret_canonical::Timestamp) -> AccountStatusRecord {
         let authority = DidCoreId::new("ak:did_core:webvh:zrollbackauthority").unwrap();
         let unsigned = UnsignedAccountStatusRecord {
             schema: SchemaId::ACCOUNT_STATUS_RECORD_V1.to_owned(),
@@ -437,7 +435,7 @@ mod tests {
             &coauth_data::SystemClock::default(),
         ));
         let record = genesis_record(now);
-        let request_id = arkret_wire::RequestId::new_v7_at(now.timestamp_millis() as u64);
+        let request_id = arkret_wire::RequestId::new_v7_at(now.as_millisecond() as u64);
         let hash =
             |byte: u8| Hash::new(format!("sha256:{}", format!("{byte:02x}").repeat(32))).unwrap();
         let intent = NewControllerGateAttestationIssuance {
@@ -445,7 +443,7 @@ mod tests {
             canonical_intent_digest: hash(1),
             principal_id: record.account_id.principal_id.clone(),
             agent_authority_id: record.account_authority_id.clone(),
-            retained_until: now + chrono::Duration::days(7),
+            retained_until: now + jiff::SignedDuration::from_hours((7) * 24),
             now,
         };
         let basis = ControllerAccountGateBasis::AccountBindingDefault {
@@ -476,7 +474,7 @@ mod tests {
             )
             .unwrap(),
             issued_at: now,
-            expires_at: now + chrono::Duration::minutes(5),
+            expires_at: now + jiff::SignedDuration::from_mins(5),
             proof: AgentDetachedJws {
                 jws: arkret_wire::NonEmptyString::new("pending".to_owned()).unwrap(),
             },

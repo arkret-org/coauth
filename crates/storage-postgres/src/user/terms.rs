@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::user::UserTermsRepository;
 use coauth_data::{Clock, User, new_id};
 use diesel::prelude::*;
@@ -33,7 +33,7 @@ struct NewUserTerms {
     id: Uuid,
     user_id: Uuid,
     terms_url: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]

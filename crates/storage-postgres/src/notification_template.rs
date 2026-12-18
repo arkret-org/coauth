@@ -1,7 +1,7 @@
 //! PostgreSQL implementation of the notification template version repository.
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::notification::{
     NotificationChannel, NotificationTemplateRepository, NotificationTemplateVersion,
 };
@@ -39,8 +39,8 @@ struct TemplateVersionRow {
     channel: String,
     subject_template: Option<String>,
     body_template: String,
-    published_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    published_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 fn channel_from_str(s: &str) -> NotificationChannel {
@@ -78,8 +78,8 @@ struct NewTemplateVersion {
     locale: String,
     subject_template: Option<String>,
     body_template: String,
-    published_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    published_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 #[async_trait]

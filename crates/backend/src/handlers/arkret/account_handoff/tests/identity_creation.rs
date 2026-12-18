@@ -1,15 +1,20 @@
-use arkret_models_kernel::account_operations::AccountRegisterRequestBody;
-use arkret_models_kernel::events_payloads::device_identity::{DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef, device_authorize_payload_digest};
-use arkret_models_kernel::events_payloads::realm::{FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm, FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose};
-use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_models_identity::{
-    AccountHandoffBinding, AccountHandoffResponseBody, CanonicalSessionPublicJwk, W3cDidDocument,
+    AccountHandoffBinding, AccountHandoffResponseBody, CanonicalSessionPublicJwk,
     IdentityBindingPurpose, IdentityCreationControlProofKind, IdentityCreationLease,
     IdentityCreationRegistration, InitialSessionGrantIntent, PCR_GENESIS_UNIT_KINDS,
     PrincipalRegistrationAnchor, ResolutionCommitment, UnsignedIdentityCreationControlProof,
-    UnsignedIdentityCreationControlProofBody,
+    UnsignedIdentityCreationControlProofBody, W3cDidDocument,
 };
-use chrono::Timelike as _;
+use arkret_models_kernel::account_operations::AccountRegisterRequestBody;
+use arkret_models_kernel::events_payloads::device_identity::{
+    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
+    device_authorize_payload_digest,
+};
+use arkret_models_kernel::events_payloads::realm::{
+    FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
+    FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose,
+};
+use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use rand_core::RngCore as _;
 use sha2::Digest as _;
 
@@ -38,9 +43,9 @@ fn build_local_identity_creation_fixture(
     };
     initial_session.validate().unwrap();
     let endpoint = url::Url::parse("https://principal.example").unwrap();
-    let created_at = chrono::Utc::now()
-        .with_nanosecond(0)
-        .unwrap_or_else(chrono::Utc::now);
+    let created_at = arkret_canonical::Timestamp::now()
+        .replace_nanosecond(0)
+        .unwrap_or_else(arkret_canonical::Timestamp::now);
 
     let mut entropy = [0_u8; 64];
     OsRng.fill_bytes(&mut entropy);
@@ -283,7 +288,7 @@ fn build_identity_creation_register_request(
     let registration_did_evidence_draft =
         arkret_signatures::webvh::sign_registration_did_evidence_draft(
             did_operation,
-            arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
             &fixture.root_seed,
         )
         .map_err(|error| error.to_string())?;
@@ -369,7 +374,7 @@ fn authenticated_request(
         jti: format!("identity-http-{}", unique_test_nonce()),
         htm: "POST".to_owned(),
         htu: format!("https://example.com{path}"),
-        iat: chrono::Utc::now().timestamp(),
+        iat: arkret_canonical::Timestamp::now().as_second(),
         ath: Some(Base64UrlUnpadded::encode_string(&sha2::Sha256::digest(
             token.as_bytes(),
         ))),
@@ -407,7 +412,7 @@ fn pcr_outcome(
                 .clone(),
         )
         .unwrap();
-    let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let commit_id = StreamCommitId::from_digest([2; 32]);
     let signature = |suffix: char| DetachedObjectSignature {
         verification_method: DidUrl::new(format!("{REGISTRATION_STATION_DID}#notary")).unwrap(),
@@ -475,23 +480,22 @@ fn pcr_outcome(
         signature: signature('b'),
     };
     authorize_commit = seal(authorize_commit);
-    let outcome =
-        arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody {
-            principal_id: request.principal_id.clone(),
-            pcr_realm_id: request.pcr_realm_id.clone(),
-            accepted_device_id: descriptor.device_id,
-            resolution: arkret_models_identity::PrincipalResolutionProjection {
-                did: request.did.clone(),
-                method_history_head: request
-                    .registration_did_evidence
-                    .method_history_head
-                    .clone(),
-                version_id: request.registration_did_evidence.version_id.clone(),
-                resolution_event_ref: request.genesis_unit.create().event_id.to_string(),
-                updated_at: request.registration_did_evidence.accepted_at,
-            },
-            commits: [create_commit, authorize_commit],
-        };
+    let outcome = arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody {
+        principal_id: request.principal_id.clone(),
+        pcr_realm_id: request.pcr_realm_id.clone(),
+        accepted_device_id: descriptor.device_id,
+        resolution: arkret_models_identity::PrincipalResolutionProjection {
+            did: request.did.clone(),
+            method_history_head: request
+                .registration_did_evidence
+                .method_history_head
+                .clone(),
+            version_id: request.registration_did_evidence.version_id.clone(),
+            resolution_event_ref: request.genesis_unit.create().event_id.to_string(),
+            updated_at: request.registration_did_evidence.accepted_at,
+        },
+        commits: [create_commit, authorize_commit],
+    };
     outcome.validate_against(request).unwrap();
     outcome
 }
@@ -526,7 +530,7 @@ async fn accept_current_registration_station(state: &TestState) {
         REGISTRATION_STATION_DID,
         arkret_identity::DidBindingPurpose::Controller,
         controller_freshness(),
-        arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now()),
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     )
     .await
     .unwrap();
@@ -538,11 +542,11 @@ fn registration_device_gate_outcome(
     request: &serde_json::Value,
     authorization_event_id: &arkret_wire::EventId,
 ) -> serde_json::Value {
-    let linearized_at = chrono::DateTime::parse_from_rfc3339(
-        request["requested_at"].as_str().expect("requested_at"),
-    )
-    .unwrap()
-    .with_timezone(&chrono::Utc);
+    let linearized_at = request["requested_at"]
+        .as_str()
+        .expect("requested_at")
+        .parse::<arkret_canonical::Timestamp>()
+        .unwrap();
     serde_json::json!({
         "account_id": request["account_id"].clone(),
         "device_id": request["device_id"].clone(),
@@ -553,7 +557,7 @@ fn registration_device_gate_outcome(
         "decision": "allow",
         "linearization_seq": 1,
         "linearized_at": linearized_at,
-        "expires_at": linearized_at + Duration::seconds(30),
+        "expires_at": linearized_at + jiff::SignedDuration::from_secs(30),
         "accepted_commit_id": "ak:stream_commit:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e"
     })
 }
@@ -679,7 +683,8 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     // Only current authentication changed. Keep the original proof bytes.
     let registry_calls = Arc::new(AtomicUsize::new(0));
     let registry_bodies = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-    let accepted_at = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
+    let accepted_at =
+        arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let registry_calls_for_mock = registry_calls.clone();
     let registry_bodies_for_mock = registry_bodies.clone();
     Mock::given(method("POST"))
@@ -962,9 +967,9 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         #[diesel(sql_type = diesel::sql_types::Text)]
         reserved_session_grant: String,
         #[diesel(sql_type = diesel::sql_types::Timestamptz)]
-        grant_not_before: chrono::DateTime<chrono::Utc>,
+        grant_not_before: arkret_canonical::Timestamp,
         #[diesel(sql_type = diesel::sql_types::Timestamptz)]
-        grant_expires_at: chrono::DateTime<chrono::Utc>,
+        grant_expires_at: arkret_canonical::Timestamp,
         #[diesel(sql_type = diesel::sql_types::Binary)]
         canonical_outcome: Vec<u8>,
         #[diesel(sql_type = diesel::sql_types::Binary)]
@@ -1009,7 +1014,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         initial_record.grant_not_before,
         initial_record.grant_expires_at,
     ] {
-        assert_eq!(timestamp.timestamp_subsec_nanos() % 1_000_000, 0);
+        assert_eq!(timestamp.subsec_nanosecond() % 1_000_000, 0);
     }
     // Check the canonical wire strings as well as parsed timestamp equality.
     let metadata_json: serde_json::Value =
@@ -1050,7 +1055,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     .unwrap();
     diesel::sql_query("UPDATE identity_binding_challenges SET issued_at = clock_timestamp() - interval '2 seconds', expires_at = clock_timestamp() - interval '1 second'").execute(&mut conn).await.unwrap();
     drop(conn);
-    assert!(chrono::Utc::now() < reauthenticated.expires_at);
+    assert!(arkret_canonical::Timestamp::now() < reauthenticated.expires_at);
     for _ in 0..2 {
         let replay = state
             .request(authenticated_request(

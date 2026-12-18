@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::user::{PrincipalDidRepository, VerifiedPrincipalDidBindingInput};
 use coauth_data::{Clock, PrincipalDidBinding, User, new_id};
 use diesel::prelude::*;
@@ -70,9 +70,9 @@ struct PrincipalDidJoinedRow {
     #[diesel(select_expression = principal_did_bindings::principal_control_realm_id)]
     principal_control_realm_id: String,
     #[diesel(select_expression = principal_did_bindings::created_at)]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[diesel(select_expression = principal_did_bindings::updated_at)]
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
 }
 
 fn binding_from_row(row: PrincipalDidJoinedRow) -> Result<PrincipalDidBinding, DatabaseError> {
@@ -177,8 +177,8 @@ struct NewPrincipalDidOwner {
     user_id: Uuid,
     principal_id: arkret_identifiers::DidCoreId,
     key_log_head: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[derive(Insertable)]
@@ -196,8 +196,8 @@ struct NewPrincipalDidBinding {
     binding_receipt_digest: String,
     account_id: serde_json::Value,
     principal_control_realm_id: String,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[async_trait]

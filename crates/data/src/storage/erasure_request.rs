@@ -1,7 +1,7 @@
 //! Durable self-service account erasure intents
 //! (`ak.gate.account.erasure_request.command.create.v1`, account-lifecycle.md §8.1).
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use ulid::Ulid;
 
 use crate::repository_impl;
@@ -25,12 +25,12 @@ pub struct UserErasureRequest {
     /// Exact canonical acceptance outcome bytes returned on replay.
     pub canonical_outcome: Vec<u8>,
     /// Acceptance instant echoed in the outcome.
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Timestamp,
     /// Deployment withdrawal-window end, when one was granted.
-    pub withdrawal_window_ends_at: Option<DateTime<Utc>>,
+    pub withdrawal_window_ends_at: Option<Timestamp>,
     /// Set once the `erasure_pending` AccountStatusRecord is signed; a `NULL`
     /// means the intent is still live (record not yet signed).
-    pub record_issued_at: Option<DateTime<Utc>>,
+    pub record_issued_at: Option<Timestamp>,
     /// The signed `erasure_pending` record id, once issued.
     pub account_status_record_id: Option<String>,
 }
@@ -55,9 +55,9 @@ pub struct NewUserErasureRequest {
     /// Exact canonical acceptance outcome bytes.
     pub canonical_outcome: Vec<u8>,
     /// Acceptance instant.
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Timestamp,
     /// Deployment withdrawal-window end, when one is granted.
-    pub withdrawal_window_ends_at: Option<DateTime<Utc>>,
+    pub withdrawal_window_ends_at: Option<Timestamp>,
 }
 
 repository_impl! {
@@ -89,7 +89,7 @@ repository_impl! {
             &mut self,
             request_id: &str,
             account_status_record_id: &str,
-            issued_at: DateTime<Utc>,
+            issued_at: Timestamp,
         ) -> Result<bool, Self::Error>;
     }
 }

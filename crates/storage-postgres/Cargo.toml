@@ -26,7 +26,7 @@ arkret-models-kernel = { workspace = true }
 pq-sys.workspace = true
 horme.workspace = true
 anyhow = { workspace = true }
-arkret-canonical = { workspace = true }
+arkret-canonical = { workspace = true, features = ["postgres"] }
 hex = { workspace = true }
 arkret-identifiers = { workspace = true, features = ["diesel"] }
 arkret-identity = { workspace = true }
@@ -37,7 +37,7 @@ arkret-signatures = { workspace = true, optional = true }
 arkret-wire = { workspace = true }
 async-trait = { workspace = true }
 camino = { workspace = true }
-chrono = { workspace = true }
+jiff = { workspace = true }
 coauth-account-types = { workspace = true }
 coauth-data = { workspace = true }
 coauth-iana = { workspace = true }

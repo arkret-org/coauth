@@ -1,7 +1,7 @@
 //! PostgreSQL implementation of the primary-handle preference repository.
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::user::UserPrimaryHandlePreferenceRepository;
 use coauth_data::{
     Clock, NewUserPrimaryHandlePreference, UserPrimaryHandlePreference, VerifiedUserHandleClaim,
@@ -37,12 +37,12 @@ struct UserPrimaryHandlePreferenceRow {
     id: Uuid,
     user_id: Uuid,
     handle: Option<String>,
-    effective_at: DateTime<Utc>,
-    replaced_at: Option<DateTime<Utc>>,
+    effective_at: Timestamp,
+    replaced_at: Option<Timestamp>,
     source_claim_id: Option<Uuid>,
     actor_user_id: Option<Uuid>,
     source: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl From<UserPrimaryHandlePreferenceRow> for UserPrimaryHandlePreference {
@@ -67,12 +67,12 @@ struct InsertableUserPrimaryHandlePreference {
     id: Uuid,
     user_id: Uuid,
     handle: Option<String>,
-    effective_at: DateTime<Utc>,
-    replaced_at: Option<DateTime<Utc>>,
+    effective_at: Timestamp,
+    replaced_at: Option<Timestamp>,
     source_claim_id: Option<Uuid>,
     actor_user_id: Option<Uuid>,
     source: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -82,7 +82,7 @@ struct HandleClaimAuditRow {
     user_id: Option<Uuid>,
     event_type: String,
     handle: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -122,7 +122,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn at(
         &mut self,
         user_id: Ulid,
-        evaluated_at: DateTime<Utc>,
+        evaluated_at: Timestamp,
     ) -> Result<Option<UserPrimaryHandlePreference>, Self::Error> {
         user_primary_handle_preferences::table
             .filter(user_primary_handle_preferences::user_id.eq(Uuid::from(user_id)))
@@ -151,7 +151,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         user_id: Ulid,
         handle: &str,
-        evaluated_at: DateTime<Utc>,
+        evaluated_at: Timestamp,
     ) -> Result<Option<VerifiedUserHandleClaim>, Self::Error> {
         let row = handle_audit_log::table
             .filter(handle_audit_log::handle.eq(Some(handle.to_owned())))

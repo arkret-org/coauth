@@ -179,7 +179,7 @@ mod tests {
                 did: did.as_str(),
                 local_id: "admin",
                 previous_entries: std::slice::from_ref(&inception.log_entry),
-                version_created_at: at + chrono::TimeDelta::days(1),
+                version_created_at: at + jiff::SignedDuration::from_hours((1) * 24),
                 current_root_seed: &current,
                 next_root_public_key_multibase: &multikey(&[0x63; 32]),
                 state: &inception.log_entry["state"],

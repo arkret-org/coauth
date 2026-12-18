@@ -16,8 +16,9 @@ use std::collections::HashSet;
 use std::fmt;
 use std::hash::Hash;
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use coauth_iana::oauth::{OAuthAccessTokenType, OAuthTokenTypeHint};
+use jiff::SignedDuration;
 use language_tags::LanguageTag;
 use serde::{Deserialize, Serialize};
 use serde_with::formats::SpaceSeparator;
@@ -423,8 +424,8 @@ pub struct AuthorizationResponse {
     pub id_token: Option<String>,
 
     /// The duration for which the access token is valid.
-    #[serde_as(as = "Option<DurationSeconds<i64>>")]
-    pub expires_in: Option<Duration>,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds::option")]
+    pub expires_in: Option<SignedDuration>,
 }
 
 impl fmt::Debug for AuthorizationResponse {
@@ -453,8 +454,8 @@ pub struct DeviceAuthorizationRequest {
 
 /// The default value of the `interval` between polling requests, if it is not
 /// set.
-pub const DEFAULT_DEVICE_AUTHORIZATION_INTERVAL: Duration =
-    Duration::microseconds(5 * 1_000 * 1_000);
+pub const DEFAULT_DEVICE_AUTHORIZATION_INTERVAL: SignedDuration =
+    SignedDuration::from_micros(5 * 1_000 * 1_000);
 
 /// A successful response from the [Device Authorization Endpoint].
 ///
@@ -481,15 +482,15 @@ pub struct DeviceAuthorizationResponse {
     pub verification_uri_complete: Option<Url>,
 
     /// The lifetime of the `device_code` and `user_code`.
-    #[serde_as(as = "DurationSeconds<i64>")]
-    pub expires_in: Duration,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds")]
+    pub expires_in: SignedDuration,
 
     /// The minimum amount of time in seconds that the client should wait
     /// between polling requests to the token endpoint.
     ///
     /// Defaults to [`DEFAULT_DEVICE_AUTHORIZATION_INTERVAL`].
-    #[serde_as(as = "Option<DurationSeconds<i64>>")]
-    pub interval: Option<Duration>,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds::option")]
+    pub interval: Option<SignedDuration>,
 }
 
 impl DeviceAuthorizationResponse {
@@ -498,7 +499,7 @@ impl DeviceAuthorizationResponse {
     ///
     /// Defaults to [`DEFAULT_DEVICE_AUTHORIZATION_INTERVAL`].
     #[must_use]
-    pub fn interval(&self) -> Duration {
+    pub fn interval(&self) -> SignedDuration {
         self.interval
             .unwrap_or(DEFAULT_DEVICE_AUTHORIZATION_INTERVAL)
     }
@@ -670,8 +671,8 @@ pub struct AccessTokenResponse {
     pub token_type: OAuthAccessTokenType,
 
     /// The duration for which the access token is valid.
-    #[serde_as(as = "Option<DurationSeconds<i64>>")]
-    pub expires_in: Option<Duration>,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds::option")]
+    pub expires_in: Option<SignedDuration>,
 
     /// The scope of the access token.
     pub scope: Option<Scope>,
@@ -714,7 +715,7 @@ impl AccessTokenResponse {
 
     /// Adds an expiration duration to an `AccessTokenResponse`.
     #[must_use]
-    pub fn with_expires_in(mut self, expires_in: Duration) -> Self {
+    pub fn with_expires_in(mut self, expires_in: SignedDuration) -> Self {
         self.expires_in = Some(expires_in);
         self
     }
@@ -779,21 +780,21 @@ pub struct IntrospectionResponse {
     pub token_type: Option<OAuthTokenTypeHint>,
 
     /// Timestamp indicating when the token will expire.
-    #[serde_as(as = "Option<TimestampSeconds>")]
-    pub exp: Option<DateTime<Utc>>,
+    #[serde(default, with = "arkret_canonical::timestamp::unix_seconds::option")]
+    pub exp: Option<Timestamp>,
 
     /// Relative timestamp indicating when the token will expire,
     /// in seconds from the current instant.
-    #[serde_as(as = "Option<DurationSeconds<i64>>")]
-    pub expires_in: Option<Duration>,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds::option")]
+    pub expires_in: Option<SignedDuration>,
 
     /// Timestamp indicating when the token was issued.
-    #[serde_as(as = "Option<TimestampSeconds>")]
-    pub iat: Option<DateTime<Utc>>,
+    #[serde(default, with = "arkret_canonical::timestamp::unix_seconds::option")]
+    pub iat: Option<Timestamp>,
 
     /// Timestamp indicating when the token is not to be used before.
-    #[serde_as(as = "Option<TimestampSeconds>")]
-    pub nbf: Option<DateTime<Utc>>,
+    #[serde(default, with = "arkret_canonical::timestamp::unix_seconds::option")]
+    pub nbf: Option<Timestamp>,
 
     /// Subject of the token.
     pub sub: Option<String>,

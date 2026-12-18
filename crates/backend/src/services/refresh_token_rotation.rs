@@ -31,16 +31,17 @@
 //! `OAuthRefreshTokenRepository::revoke_chain_by_root` so callers can
 //! execute and commit revocation inside their own transactions.
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
+use jiff::SignedDuration;
 
 /// Default absolute rotation window. After this much wall-clock time
 /// has elapsed since the chain root was minted, no token in the chain
 /// may be exchanged.
-pub const DEFAULT_ROTATION_WINDOW: Duration = Duration::hours(24);
+pub const DEFAULT_ROTATION_WINDOW: SignedDuration = SignedDuration::from_hours(24);
 
 /// Default idle window. A token unused for longer than this is
 /// treated as abandoned.
-pub const DEFAULT_IDLE_WINDOW: Duration = Duration::hours(12);
+pub const DEFAULT_IDLE_WINDOW: SignedDuration = SignedDuration::from_hours(12);
 
 /// Outcome of evaluating a presented refresh token against the
 /// rotation policy. Callers translate this into an OAuth error
@@ -69,10 +70,10 @@ pub enum RotationDecision {
 pub struct RefreshTokenState {
     /// When the *root* of the rotation chain was minted. Used for
     /// the absolute rotation window.
-    pub chain_minted_at: DateTime<Utc>,
+    pub chain_minted_at: Timestamp,
     /// When this specific token was last touched. Used for the idle
     /// window.
-    pub last_seen_at: DateTime<Utc>,
+    pub last_seen_at: Timestamp,
     /// `true` if the token already has a successor (already rotated).
     pub already_rotated: bool,
     /// `true` if the token (or chain) has been explicitly revoked.
@@ -83,8 +84,8 @@ pub struct RefreshTokenState {
 /// `RotationPolicy { rotation_window: 24h, idle_window: 12h }`.
 #[derive(Debug, Clone, Copy)]
 pub struct RotationPolicy {
-    pub rotation_window: Duration,
-    pub idle_window: Duration,
+    pub rotation_window: SignedDuration,
+    pub idle_window: SignedDuration,
 }
 
 impl Default for RotationPolicy {
@@ -101,7 +102,7 @@ impl Default for RotationPolicy {
 #[must_use]
 pub fn evaluate_refresh(
     state: &RefreshTokenState,
-    now: DateTime<Utc>,
+    now: Timestamp,
     policy: RotationPolicy,
 ) -> RotationDecision {
     if state.revoked {
@@ -112,10 +113,10 @@ pub fn evaluate_refresh(
         // leak indicator. Caller MUST revoke the chain.
         return RotationDecision::ReuseDetected;
     }
-    if now.signed_duration_since(state.chain_minted_at) > policy.rotation_window {
+    if now.duration_since(state.chain_minted_at) > policy.rotation_window {
         return RotationDecision::RotationWindowExpired;
     }
-    if now.signed_duration_since(state.last_seen_at) > policy.idle_window {
+    if now.duration_since(state.last_seen_at) > policy.idle_window {
         return RotationDecision::IdleExpired;
     }
     RotationDecision::Accept
@@ -125,11 +126,11 @@ pub fn evaluate_refresh(
 mod tests {
     use super::*;
 
-    fn at(secs: i64) -> DateTime<Utc> {
-        DateTime::<Utc>::from_timestamp(secs, 0).expect("valid")
+    fn at(secs: i64) -> Timestamp {
+        arkret_canonical::Timestamp::from_parts(secs, 0).expect("valid")
     }
 
-    fn fresh(minted_at: DateTime<Utc>, last_seen_at: DateTime<Utc>) -> RefreshTokenState {
+    fn fresh(minted_at: Timestamp, last_seen_at: Timestamp) -> RefreshTokenState {
         RefreshTokenState {
             chain_minted_at: minted_at,
             last_seen_at,
@@ -141,7 +142,10 @@ mod tests {
     #[test]
     fn accepts_fresh_token_within_windows() {
         let now = at(1_000_000);
-        let state = fresh(now - Duration::minutes(5), now - Duration::seconds(30));
+        let state = fresh(
+            now - SignedDuration::from_mins(5),
+            now - SignedDuration::from_secs(30),
+        );
         assert_eq!(
             evaluate_refresh(&state, now, RotationPolicy::default()),
             RotationDecision::Accept
@@ -151,7 +155,10 @@ mod tests {
     #[test]
     fn detects_reuse_after_rotation() {
         let now = at(1_000_000);
-        let mut state = fresh(now - Duration::minutes(5), now - Duration::seconds(30));
+        let mut state = fresh(
+            now - SignedDuration::from_mins(5),
+            now - SignedDuration::from_secs(30),
+        );
         state.already_rotated = true;
         assert_eq!(
             evaluate_refresh(&state, now, RotationPolicy::default()),
@@ -162,7 +169,10 @@ mod tests {
     #[test]
     fn rejects_revoked_token() {
         let now = at(1_000_000);
-        let mut state = fresh(now - Duration::minutes(5), now - Duration::seconds(30));
+        let mut state = fresh(
+            now - SignedDuration::from_mins(5),
+            now - SignedDuration::from_secs(30),
+        );
         state.revoked = true;
         assert_eq!(
             evaluate_refresh(&state, now, RotationPolicy::default()),
@@ -173,7 +183,10 @@ mod tests {
     #[test]
     fn rejects_token_outside_rotation_window() {
         let now = at(1_000_000);
-        let state = fresh(now - Duration::hours(25), now - Duration::seconds(30));
+        let state = fresh(
+            now - SignedDuration::from_hours(25),
+            now - SignedDuration::from_secs(30),
+        );
         assert_eq!(
             evaluate_refresh(&state, now, RotationPolicy::default()),
             RotationDecision::RotationWindowExpired
@@ -183,7 +196,10 @@ mod tests {
     #[test]
     fn rejects_idle_token() {
         let now = at(1_000_000);
-        let state = fresh(now - Duration::hours(1), now - Duration::hours(13));
+        let state = fresh(
+            now - SignedDuration::from_hours(1),
+            now - SignedDuration::from_hours(13),
+        );
         assert_eq!(
             evaluate_refresh(&state, now, RotationPolicy::default()),
             RotationDecision::IdleExpired
@@ -195,7 +211,10 @@ mod tests {
         // Both flags set: revoked is the stronger signal because it
         // means we've already decided to kill the chain.
         let now = at(1_000_000);
-        let mut state = fresh(now - Duration::minutes(5), now - Duration::seconds(30));
+        let mut state = fresh(
+            now - SignedDuration::from_mins(5),
+            now - SignedDuration::from_secs(30),
+        );
         state.revoked = true;
         state.already_rotated = true;
         assert_eq!(

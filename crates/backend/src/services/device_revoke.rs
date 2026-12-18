@@ -11,7 +11,7 @@
 //! failure rolls the entire batch back. This protects against the
 //! "device looks revoked but a grant is still being honoured" race.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::oauth::SessionGrantFilter;
 use coauth_data::{BoxRepository, Pagination, RepositoryAccess};
 use thiserror::Error;
@@ -28,7 +28,7 @@ pub struct DeviceRevocationStatusView {
     /// Number of session grants revoked.
     pub revoked_session_grants: usize,
     /// Time the cascade was applied.
-    pub revoked_at: DateTime<Utc>,
+    pub revoked_at: Timestamp,
 }
 
 /// Iterate every active session grant for `device_id` (optionally scoped to

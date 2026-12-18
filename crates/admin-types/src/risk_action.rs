@@ -9,8 +9,8 @@
 //! so that `codmin` can build the same struct it serializes against the
 //! one the backend deserializes.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::envelope::Resource;
@@ -142,7 +142,7 @@ pub struct AccountRiskActionProposalOutcome {
 
     /// When the proposal was requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_at: Option<DateTime<Utc>>,
+    pub requested_at: Option<Timestamp>,
 
     /// Admin identifier that submitted the proposal, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -225,7 +225,7 @@ pub struct AccountRiskActionApprovalOutcome {
 
     /// When the approval was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approved_at: Option<DateTime<Utc>>,
+    pub approved_at: Option<Timestamp>,
 
     /// Admin identifier that approved the proposal, if available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -303,7 +303,7 @@ pub struct AccountRiskActionCurrentOutcome {
 
     /// When the current state record was written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recorded_at: Option<DateTime<Utc>>,
+    pub recorded_at: Option<Timestamp>,
 
     /// Admin identifier associated with the latest state record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -391,7 +391,7 @@ pub struct AccountRiskActionTransitionRecord {
     /// Wire-side this is always present, but is `Option` here so a
     /// backend that cannot supply it deserializes cleanly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub recorded_at: Option<DateTime<Utc>>,
+    pub recorded_at: Option<Timestamp>,
 
     /// Admin identifier associated with the transition.
     #[serde(default, skip_serializing_if = "Option::is_none")]

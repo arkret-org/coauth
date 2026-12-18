@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::RepositoryAccess;
 use coauth_data::queue::Worker;
 use coauth_storage_postgres::PgRepository;
@@ -18,7 +18,7 @@ fn jobs_to_fetch_capacity(running_jobs: usize) -> usize {
 
 pub(super) async fn register_worker(
     state: &State,
-) -> Result<(Worker, DateTime<Utc>), QueueRunnerError> {
+) -> Result<(Worker, Timestamp), QueueRunnerError> {
     let mut rng = state.rng();
     let clock = state.clock();
 
@@ -65,7 +65,7 @@ pub(super) async fn shutdown_worker(
 pub(super) async fn tick_worker(
     state: &State,
     registration: &Worker,
-    last_heartbeat: &mut DateTime<Utc>,
+    last_heartbeat: &mut Timestamp,
     tracker: &mut JobTracker,
     cancellation_token: &CancellationToken,
 ) -> Result<bool, QueueRunnerError> {
@@ -76,19 +76,19 @@ pub(super) async fn tick_worker(
 
     let mut repo = PgRepository::from_pool(state.pool().clone());
 
-    if heartbeat_age >= chrono::Duration::seconds(90) {
+    if heartbeat_age >= jiff::SignedDuration::from_secs(90) {
         tracing::warn!(
             worker.id = %registration.id,
-            heartbeat.age_secs = heartbeat_age.num_seconds(),
+            heartbeat.age_secs = heartbeat_age.as_secs(),
             running_jobs = tracker.running_jobs(),
             "Worker heartbeat is overdue"
         );
     }
 
-    if heartbeat_age >= chrono::Duration::minutes(1) {
+    if heartbeat_age >= jiff::SignedDuration::from_mins(1) {
         tracing::info!(
             worker.id = %registration.id,
-            heartbeat.age_secs = heartbeat_age.num_seconds(),
+            heartbeat.age_secs = heartbeat_age.as_secs(),
             running_jobs = tracker.running_jobs(),
             "Sending heartbeat"
         );

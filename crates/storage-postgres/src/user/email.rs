@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::pagination::Node;
 use coauth_data::user::{UserEmailFilter, UserEmailRepository};
 use coauth_data::{
@@ -62,10 +62,10 @@ struct UserEmailLookup {
     id: Uuid,
     user_id: Uuid,
     email: String,
-    confirmed_at: Option<DateTime<Utc>>,
+    confirmed_at: Option<Timestamp>,
     is_primary: bool,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl Node<Ulid> for UserEmailLookup {
@@ -95,8 +95,8 @@ struct UserEmailAuthenticationLookup {
     user_session_id: Option<Uuid>,
     user_registration_id: Option<Uuid>,
     email: String,
-    completed_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    completed_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl From<UserEmailAuthenticationLookup> for UserEmailAuthentication {
@@ -118,8 +118,8 @@ struct UserEmailAuthenticationCodeLookup {
     id: Uuid,
     user_email_authentication_id: Uuid,
     code: String,
-    expires_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    expires_at: Timestamp,
+    created_at: Timestamp,
 }
 
 impl From<UserEmailAuthenticationCodeLookup> for UserEmailAuthenticationCode {
@@ -141,10 +141,10 @@ struct NewUserEmail {
     id: Uuid,
     user_id: Uuid,
     email: String,
-    confirmed_at: Option<DateTime<Utc>>,
+    confirmed_at: Option<Timestamp>,
     is_primary: bool,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 /// Insertable row for creating a new user email authentication
@@ -155,7 +155,7 @@ struct NewUserEmailAuthentication {
     user_session_id: Option<Uuid>,
     user_registration_id: Option<Uuid>,
     email: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 /// Insertable row for creating a new user email authentication code
@@ -165,8 +165,8 @@ struct NewUserEmailAuthenticationCode {
     id: Uuid,
     user_email_authentication_id: Uuid,
     code: String,
-    expires_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    expires_at: Timestamp,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -601,7 +601,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         rng: &mut (dyn RngCore + Send),
         clock: &dyn Clock,
-        duration: chrono::Duration,
+        duration: jiff::SignedDuration,
         user_email_authentication: &UserEmailAuthentication,
         code: String,
     ) -> Result<UserEmailAuthenticationCode, Self::Error> {

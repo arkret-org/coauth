@@ -10,7 +10,6 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use chrono::Utc;
 use reqwest::{Client, Method};
 use thiserror::Error;
 use url::Url;
@@ -346,7 +345,7 @@ impl SmsTransport {
                     "body": body,
                 });
                 let body = serde_json::to_vec(&payload)?;
-                let timestamp = Utc::now().timestamp();
+                let timestamp = arkret_canonical::Timestamp::now().as_second();
                 let nonce = paloud_internal_nonce(timestamp);
                 let signature = sign_paloud_internal_request(
                     secret,

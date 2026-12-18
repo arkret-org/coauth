@@ -3,8 +3,7 @@
 //! Split from `admin/v1/accounts.rs`. The execute step applies mutations via
 //! `services::user_admin`; proposals are persisted before approval and
 //! execution, with each transition recorded in the signed admin audit trail.
-use arkret_canonical::canonical_json_bytes;
-use chrono::{DateTime, Utc};
+use arkret_canonical::{Timestamp, canonical_json_bytes};
 use coauth_admin_types::{
     AccountRiskActionApprovalOutcome, AccountRiskActionApprovalRequestBody,
     AccountRiskActionCurrentOutcome, AccountRiskActionExecuteRequestBody,
@@ -71,7 +70,7 @@ pub struct AccountRiskActionExecuteOutcome {
     transition_kind: String,
 
     /// When the execute step was recorded.
-    executed_at: DateTime<Utc>,
+    executed_at: Timestamp,
 
     /// Human execution note for the audit trail.
     execution_note: Option<String>,
@@ -384,7 +383,7 @@ async fn verify_approval_proof_jws(
     approval_note: &str,
     approved_by: &str,
     clock: &dyn coauth_data::Clock,
-) -> Result<(String, DateTime<Utc>), AppError> {
+) -> Result<(String, Timestamp), AppError> {
     if proof_jws.trim().is_empty() {
         return Err(AppError::bad_request(
             "risk action approvals require approval_proof_jws",

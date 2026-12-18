@@ -1,6 +1,6 @@
 use std::str::FromStr as _;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_email_types::Address;
 use coauth_iana::oauth::PkceCodeChallengeMethod;
 use coauth_oauth_types::pkce::{CodeChallengeError, CodeChallengeMethodExt};
@@ -62,15 +62,15 @@ pub enum AuthorizationGrantStage {
     Pending,
     Fulfilled {
         session_id: Ulid,
-        fulfilled_at: DateTime<Utc>,
+        fulfilled_at: Timestamp,
     },
     Exchanged {
         session_id: Ulid,
-        fulfilled_at: DateTime<Utc>,
-        exchanged_at: DateTime<Utc>,
+        fulfilled_at: Timestamp,
+        exchanged_at: Timestamp,
     },
     Cancelled {
-        cancelled_at: DateTime<Utc>,
+        cancelled_at: Timestamp,
     },
 }
 
@@ -82,7 +82,7 @@ impl AuthorizationGrantStage {
 
     fn fulfill(
         self,
-        fulfilled_at: DateTime<Utc>,
+        fulfilled_at: Timestamp,
         session: &Session,
     ) -> Result<Self, InvalidTransitionError> {
         match self {
@@ -94,7 +94,7 @@ impl AuthorizationGrantStage {
         }
     }
 
-    fn exchange(self, exchanged_at: DateTime<Utc>) -> Result<Self, InvalidTransitionError> {
+    fn exchange(self, exchanged_at: Timestamp) -> Result<Self, InvalidTransitionError> {
         match self {
             Self::Fulfilled {
                 fulfilled_at,
@@ -108,7 +108,7 @@ impl AuthorizationGrantStage {
         }
     }
 
-    fn cancel(self, cancelled_at: DateTime<Utc>) -> Result<Self, InvalidTransitionError> {
+    fn cancel(self, cancelled_at: Timestamp) -> Result<Self, InvalidTransitionError> {
         match self {
             Self::Pending => Ok(Self::Cancelled { cancelled_at }),
             _ => Err(InvalidTransitionError),
@@ -160,7 +160,7 @@ pub struct AuthorizationGrant {
     pub nonce: Option<String>,
     pub response_mode: ResponseMode,
     pub response_type_id_token: bool,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// coauth extension: login hint passed through the authorization request.
     pub login_hint: Option<String>,
     /// coauth extension: preferred locale from the authorization request.
@@ -205,7 +205,7 @@ impl AuthorizationGrant {
     /// Returns an error if the authorization grant is not [`Fulfilled`].
     ///
     /// [`Fulfilled`]: AuthorizationGrantStage::Fulfilled
-    pub fn exchange(mut self, exchanged_at: DateTime<Utc>) -> Result<Self, InvalidTransitionError> {
+    pub fn exchange(mut self, exchanged_at: Timestamp) -> Result<Self, InvalidTransitionError> {
         self.stage = self.stage.exchange(exchanged_at)?;
         Ok(self)
     }
@@ -219,7 +219,7 @@ impl AuthorizationGrant {
     /// [`Pending`]: AuthorizationGrantStage::Pending
     pub fn fulfill(
         mut self,
-        fulfilled_at: DateTime<Utc>,
+        fulfilled_at: Timestamp,
         session: &Session,
     ) -> Result<Self, InvalidTransitionError> {
         self.stage = self.stage.fulfill(fulfilled_at, session)?;
@@ -231,13 +231,13 @@ impl AuthorizationGrant {
     /// # Errors
     ///
     /// Returns an error if the grant has already been fulfilled, exchanged or cancelled.
-    pub fn cancel(mut self, cancelled_at: DateTime<Utc>) -> Result<Self, InvalidTransitionError> {
+    pub fn cancel(mut self, cancelled_at: Timestamp) -> Result<Self, InvalidTransitionError> {
         self.stage = self.stage.cancel(cancelled_at)?;
         Ok(self)
     }
 
     #[doc(hidden)]
-    pub fn sample(now: DateTime<Utc>, rng: &mut impl RngCore) -> Self {
+    pub fn sample(now: Timestamp, rng: &mut impl RngCore) -> Self {
         Self {
             id: crate::new_id(now, rng),
             stage: AuthorizationGrantStage::Pending,
@@ -271,7 +271,7 @@ mod tests {
         let clock = MockClock::default();
         let mut rng = rand_chacha::ChaChaRng::seed_from_u64(42);
         let grant = AuthorizationGrant::sample(clock.now(), &mut rng);
-        clock.advance(chrono::Duration::seconds(1));
+        clock.advance(jiff::SignedDuration::from_secs(1));
         let cancelled_at = clock.now();
         let mut expected = grant.clone();
         expected.stage = AuthorizationGrantStage::Cancelled { cancelled_at };
@@ -311,7 +311,7 @@ mod tests {
         );
     }
 
-    fn grant_session(grant: &AuthorizationGrant, now: DateTime<Utc>) -> Session {
+    fn grant_session(grant: &AuthorizationGrant, now: Timestamp) -> Session {
         Session {
             id: Ulid::from(1_u128),
             state: crate::SessionState::default(),

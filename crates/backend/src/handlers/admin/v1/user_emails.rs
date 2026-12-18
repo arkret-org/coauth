@@ -393,11 +393,11 @@ fn map_service_error(error: crate::services::user_admin::UserAdminServiceError) 
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::RepositoryAccess;
     use coauth_data::user::{UserEmailRepository, UserRepository};
     use hyper::{Request, StatusCode};
     use insta::assert_json_snapshot;
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
     use ulid::Ulid;
@@ -1046,7 +1046,9 @@ mod tests {
         };
         let mut state = TestState::from_pool(pool.clone()).await.unwrap();
         let unique = unique_test_nonce();
-        state.clock.advance(Duration::seconds(unique as i64));
+        state
+            .clock
+            .advance(SignedDuration::from_secs(unique as i64));
         let token = state.token_with_scope("urn:coauth:admin").await;
         let mut rng = ChaChaRng::seed_from_u64(unique);
         let mut repo = state.repository().await.unwrap();

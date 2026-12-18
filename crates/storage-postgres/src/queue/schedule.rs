@@ -1,8 +1,8 @@
 //! A module containing the PostgreSQL implementation of the
 //! [`QueueScheduleRepository`].
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::queue::{QueueScheduleRepository, ScheduleStatus};
 use diesel::prelude::*;
 use diesel::sql_types::{Array, Bool, Nullable, Text, Timestamptz};
@@ -33,7 +33,7 @@ struct ScheduleLookup {
     #[diesel(sql_type = Text)]
     schedule_name: String,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    last_scheduled_at: Option<DateTime<Utc>>,
+    last_scheduled_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Bool>)]
     last_scheduled_job_completed: Option<bool>,
 }

@@ -1,5 +1,4 @@
 use arkret_models_kernel::objects::account_status::AccountStatus;
-use chrono::Duration;
 use coauth_data::audit::{HandleAuditEventType, NewHandleAuditEvent};
 use coauth_data::clock::MockClock;
 use coauth_data::upstream_oauth::{
@@ -17,6 +16,7 @@ use coauth_data::{
 use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_oauth_types::scope::{OPENID, Scope};
 use horme::RunQueryDsl;
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::SeedableRng;
 
@@ -474,7 +474,7 @@ async fn primary_handle_preference_versions_current_and_as_of() {
     assert_eq!(first.handle.as_deref(), Some(handle));
     let first_effective_at = first.effective_at;
 
-    clock.advance(Duration::seconds(60));
+    clock.advance(SignedDuration::from_secs(60));
     let cleared = repo
         .user_primary_handle_preference()
         .set(
@@ -607,7 +607,7 @@ async fn primary_handle_verified_claim_rejects_unknown_wrong_holder_and_expired_
         "a different holder must not be able to use alice's handle claim"
     );
 
-    clock.advance(Duration::seconds(60));
+    clock.advance(SignedDuration::from_secs(60));
     repo.handle_audit()
         .record(
             &mut rng,
@@ -628,7 +628,7 @@ async fn primary_handle_verified_claim_rejects_unknown_wrong_holder_and_expired_
         "expired claim evidence must not verify a preference"
     );
 
-    clock.advance(Duration::seconds(60));
+    clock.advance(SignedDuration::from_secs(60));
     repo.handle_audit()
         .record(
             &mut rng,
@@ -648,7 +648,7 @@ async fn primary_handle_verified_claim_rejects_unknown_wrong_holder_and_expired_
         "renewed claim evidence should verify again before revocation"
     );
 
-    clock.advance(Duration::seconds(60));
+    clock.advance(SignedDuration::from_secs(60));
     repo.handle_audit()
         .record(
             &mut rng,
@@ -735,7 +735,7 @@ async fn test_user_patch_updates_profile_and_state() {
         .await
         .unwrap();
 
-    clock.advance(chrono::Duration::seconds(5));
+    clock.advance(jiff::SignedDuration::from_secs(5));
 
     let updated = repo
         .user()
@@ -843,7 +843,7 @@ async fn test_user_email_patch_swaps_primary_email() {
         .await
         .unwrap();
 
-    clock.advance(chrono::Duration::seconds(5));
+    clock.advance(jiff::SignedDuration::from_secs(5));
 
     let updated = repo
         .user_email()
@@ -1065,7 +1065,7 @@ async fn test_user_email_repo_authentications() {
         .add_authentication_code(
             &mut rng,
             &clock,
-            Duration::minutes(5),
+            SignedDuration::from_mins(5),
             &authentication,
             "123456".to_owned(),
         )
@@ -1074,7 +1074,7 @@ async fn test_user_email_repo_authentications() {
 
     assert_eq!(code.code, "123456");
     assert_eq!(code.created_at, clock.now());
-    assert_eq!(code.expires_at, clock.now() + Duration::minutes(5));
+    assert_eq!(code.expires_at, clock.now() + SignedDuration::from_mins(5));
 
     // Check that we can find the code by its ID
     let id = code.id;
@@ -1088,7 +1088,10 @@ async fn test_user_email_repo_authentications() {
     assert_eq!(lookup.id, id);
     assert_eq!(lookup.code, "123456");
     assert_eq!(lookup.created_at, clock.now());
-    assert_eq!(lookup.expires_at, clock.now() + Duration::minutes(5));
+    assert_eq!(
+        lookup.expires_at,
+        clock.now() + SignedDuration::from_mins(5)
+    );
 
     // Complete the authentication
     let authentication = repo
@@ -1171,7 +1174,7 @@ async fn test_user_password_repo() {
 
     // Getting the last inserted password is based on the clock, so we need to
     // advance it
-    clock.advance(Duration::microseconds(10 * 1000 * 1000));
+    clock.advance(SignedDuration::from_micros(10 * 1000 * 1000));
 
     let second_password = repo
         .user_password()

@@ -95,7 +95,7 @@ pub fn authorize_bootstrap(
     organization_id: &DidCoreId,
     has_admin_session: bool,
     attempt: BootstrapAttempt<'_>,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<AuthorizedBootstrap, OrganizationBootstrapError> {
     match attempt {
         BootstrapAttempt::ControllerProof { proof_digest } => {
@@ -152,13 +152,12 @@ mod tests {
     use arkret_models_kernel::{
         RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
     };
-    use chrono::{TimeZone, Utc};
     use coauth_data::organization_control::OrganizationDelegationStatus;
 
     use super::*;
 
-    fn now() -> chrono::DateTime<chrono::Utc> {
-        Utc.with_ymd_and_hms(2026, 6, 25, 12, 0, 0).unwrap()
+    fn now() -> arkret_canonical::Timestamp {
+        arkret_canonical::Timestamp::from_utc_calendar(2026, 6, 25, 12, 0, 0).unwrap()
     }
 
     fn organization_id(value: &str) -> DidCoreId {
@@ -180,7 +179,8 @@ mod tests {
             covered_relationships: vec![RealmOrganizationRelationship::Owner],
             covered_control_scopes: vec![RealmOrganizationControlScope::RealmAdmin],
             status: OrganizationDelegationStatus::Active,
-            valid_from: Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(),
+            valid_from: arkret_canonical::Timestamp::from_utc_calendar(2026, 1, 1, 0, 0, 0)
+                .unwrap(),
             valid_until: None,
             created_by: arkret_identifiers::DidCoreId::new(
                 "ak:did_core:web:admin.example".to_owned(),
@@ -312,7 +312,8 @@ mod tests {
         let organization_id = organization_id("ak:did_core:web:org.example");
         let mut d = delegation("ak:did_core:web:org.example", true);
         d.status = OrganizationDelegationStatus::Revoked;
-        d.revoked_at = Some(Utc.with_ymd_and_hms(2026, 5, 1, 0, 0, 0).unwrap());
+        d.revoked_at =
+            Some(arkret_canonical::Timestamp::from_utc_calendar(2026, 5, 1, 0, 0, 0).unwrap());
         let err = authorize_bootstrap(
             &organization_id,
             true,

@@ -1,12 +1,11 @@
 //! Durable Account Authority controller-lifecycle gate issuance.
-use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_identity::agent_signer_evidence::{
     AgentDetachedJws, ControllerAccountEligibility, ControllerAccountGateAttestation,
     ControllerAccountGateAttestationIssueResponseBody, ControllerAccountGateBasis,
     ControllerAccountGateIssuanceInput, ControllerAccountStatus,
 };
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_wire::{DidUrl, NonEmptyString};
-use chrono::{Duration, Timelike as _};
 use coauth_data::account_handoff::{
     ControllerGateAttestationCommit, ControllerGateAttestationReserve,
     NewControllerGateAttestationIssuance,
@@ -15,6 +14,7 @@ use coauth_data::user::{PrincipalDidRepository as _, UserRepository as _};
 use coauth_data::{
     AccountStatusLedgerRepository as _, Clock as _, LocalAccountId, RepositoryAccess as _,
 };
+use jiff::SignedDuration;
 use salvo::prelude::*;
 
 use super::ArkretRouteError;
@@ -22,8 +22,8 @@ use crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes;
 use crate::handlers::common::DepotExt;
 use crate::services::station_trust::owning_station_id_for;
 
-const GATE_TTL: Duration = Duration::minutes(5);
-const REPLAY_RETENTION: Duration = Duration::days(7);
+const GATE_TTL: SignedDuration = SignedDuration::from_mins(5);
+const REPLAY_RETENTION: SignedDuration = jiff::SignedDuration::from_hours((7) * 24);
 
 pub struct ControllerGateCanonicalJson(Vec<u8>);
 
@@ -60,7 +60,7 @@ pub async fn issue_controller_gate_attestation(
     let clock = crate::handlers::make_clock();
     let now = clock
         .now()
-        .with_nanosecond(0)
+        .replace_nanosecond(0)
         .ok_or_else(|| ArkretRouteError::Internal("invalid clock precision".into()))?;
 
     let mut repo = depot.repo().await?;
@@ -605,7 +605,7 @@ mod controller_gate_http_regression {
             .await;
         let original_request = ControllerAccountGateIssuanceInput {
             request_id: arkret_wire::RequestId::new_v7_at(
-                chrono::Utc::now().timestamp_millis() as u64
+                arkret_canonical::Timestamp::now().as_millisecond() as u64,
             ),
             principal_id: arkret_wire::DidCoreId::new(principal.clone()).unwrap(),
             agent_authority_id: authority.clone(),
@@ -664,7 +664,7 @@ mod controller_gate_http_regression {
             &binding,
             AccountStatus::Suspended,
             None,
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
             &state.account_status_issuer_context(),
         )
         .await
@@ -684,7 +684,7 @@ mod controller_gate_http_regression {
         transition.save().await.unwrap();
         let fresh_request = ControllerAccountGateIssuanceInput {
             request_id: arkret_wire::RequestId::new_v7_at(
-                chrono::Utc::now().timestamp_millis() as u64
+                arkret_canonical::Timestamp::now().as_millisecond() as u64,
             ),
             ..original_request.clone()
         };
@@ -713,7 +713,7 @@ mod controller_gate_http_regression {
         drop(missing_source_conn);
         let fresh_request = ControllerAccountGateIssuanceInput {
             request_id: arkret_wire::RequestId::new_v7_at(
-                chrono::Utc::now().timestamp_millis() as u64
+                arkret_canonical::Timestamp::now().as_millisecond() as u64,
             ),
             ..fresh_request
         };
@@ -868,7 +868,7 @@ mod controller_gate_http_regression {
             }
             let input = ControllerAccountGateIssuanceInput {
                 request_id: arkret_wire::RequestId::new_v7_at(
-                    chrono::Utc::now().timestamp_millis() as u64,
+                    arkret_canonical::Timestamp::now().as_millisecond() as u64,
                 ),
                 principal_id: arkret_wire::DidCoreId::new(principal.clone()).unwrap(),
                 agent_authority_id: authority.clone(),

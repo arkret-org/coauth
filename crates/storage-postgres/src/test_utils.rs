@@ -43,8 +43,12 @@ pub fn principal_registration_anchor_fixture(
             serde_json::from_value(inception.log_entry.clone()).expect("typed log entry"),
         ],
         witness_records: Vec::new(),
-        normalized_did_document: serde_json::from_value::<arkret_wire::W3cDidDocument>(inception.log_entry["state"].clone())
-            .expect("typed DID document").try_into().expect("canonical projection"),
+        normalized_did_document: serde_json::from_value::<arkret_wire::W3cDidDocument>(
+            inception.log_entry["state"].clone(),
+        )
+        .expect("typed DID document")
+        .try_into()
+        .expect("canonical projection"),
     }
 }
 
@@ -411,9 +415,9 @@ pub fn account_binding_receipt(
     // case under test expects the rejection.
     let principal_id = arkret_identifiers::project_did_to_core_id(&did)
         .expect("a fixture receipt DID projects to a core id");
-    let issued_at = chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-        .expect("fixture timestamp")
-        .with_timezone(&chrono::Utc);
+    let issued_at = "2026-01-01T00:00:00Z"
+        .parse::<arkret_canonical::Timestamp>()
+        .expect("fixture timestamp");
     let receipt = arkret_models_identity::AccountBindingReceipt {
         binding_state: arkret_models_identity::AccountBindingState::Bound,
         binding_kind: arkret_models_identity::AccountBindingKind::IdentityCreation,

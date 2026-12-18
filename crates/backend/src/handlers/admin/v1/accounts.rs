@@ -352,9 +352,7 @@ pub async fn lock_account(
         req,
         depot,
         AdminUserPatch {
-            status: Some(
-                arkret_models_kernel::objects::account_status::AccountStatus::Locked,
-            ),
+            status: Some(arkret_models_kernel::objects::account_status::AccountStatus::Locked),
             locked: Some(true),
             ..AdminUserPatch::default()
         },
@@ -374,9 +372,7 @@ pub async fn disable_account(
         req,
         depot,
         AdminUserPatch {
-            status: Some(
-                arkret_models_kernel::objects::account_status::AccountStatus::Deactivated,
-            ),
+            status: Some(arkret_models_kernel::objects::account_status::AccountStatus::Deactivated),
             deactivated: Some(true),
             ..AdminUserPatch::default()
         },
@@ -418,9 +414,7 @@ pub async fn reset_recovery(
         req,
         depot,
         AdminUserPatch {
-            status: Some(
-                arkret_models_kernel::objects::account_status::AccountStatus::Locked,
-            ),
+            status: Some(arkret_models_kernel::objects::account_status::AccountStatus::Locked),
             locked: Some(true),
             ..AdminUserPatch::default()
         },

@@ -194,7 +194,6 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> KeyedLimiter<K> {
     /// Create a new keyed limiter from a [`RateLimiterConfiguration`].
     fn from_config(cfg: &RateLimiterConfiguration) -> Option<Self> {
         let (limit, period) = cfg.to_limit_and_period()?;
-        let period_secs = period.as_secs_f64();
         // Use up to 10 cells for sliding-window granularity. We MUST clamp
         // `cells` to `limit` ourselves: SlidingGuard internally clamps the
         // stored quota's `cells` to `limit`, but then compares the stored
@@ -204,14 +203,14 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> KeyedLimiter<K> {
         // sliding window, effectively disabling the limiter. Pre-clamping
         // keeps both sides equal so the window persists across calls.
         let cells = limit.min(10);
-        let quota = CelledQuota::new(limit, cells, time::Duration::seconds_f64(period_secs));
+        let quota = CelledQuota::new(limit, cells, period.try_into().ok()?);
         Some(Self {
             state: Mutex::new(KeyedLimiterState {
                 guards: HashMap::new(),
-                next_sweep: Instant::now() + Duration::from_secs_f64(period_secs),
+                next_sweep: Instant::now() + period,
             }),
             quota,
-            period: Duration::from_secs_f64(period_secs),
+            period,
         })
     }
 

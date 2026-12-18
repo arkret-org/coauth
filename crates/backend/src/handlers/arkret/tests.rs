@@ -1,11 +1,10 @@
+use arkret_models_identity::{
+    SessionGrantAdminIntrospectionStatus, SessionGrantCredentialClass, SessionGrantHolderBinding,
+};
 use arkret_models_kernel::session_grants::{
     AuthenticationSessionTerminationResponseBody, SessionGrantHolderProofClaims,
     SessionGrantValidationResponseBody,
 };
-use arkret_models_identity::{
-    SessionGrantAdminIntrospectionStatus, SessionGrantCredentialClass, SessionGrantHolderBinding,
-};
-use chrono::{Duration, Utc};
 use coauth_config::{ArkretConfig, DeploymentProfileConfig, PrincipalMethodConfig, StationConfig};
 use coauth_data::{BrowserSession, Clock, RepositoryAccess, SessionGrant, SystemClock, User};
 use coauth_iana::jose::{JsonWebKeyOperation, JsonWebKeyUse, JsonWebSignatureAlg};
@@ -13,6 +12,7 @@ use coauth_jose::jwk::{JsonWebKey, JsonWebKeyPublicParameters, PublicJsonWebKey}
 use coauth_jose::jwt::{JsonWebSignatureHeader, Jwt};
 use coauth_keyring::{JsonWebKeySet, Keyring, PrivateKey};
 use hyper::{Request, StatusCode};
+use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::SeedableRng;
 use salvo::test::{ResponseExt as SalvoResponseExt, TestClient};
@@ -194,7 +194,7 @@ fn test_session_thumbprint(key: &PrivateKey) -> String {
 
 /// A structurally valid issuer record for metadata-view/status unit tests.
 /// Integration tests below obtain records through the real atomic ledger.
-fn metadata_record_fixture(now: chrono::DateTime<Utc>, subject: &str) -> SessionGrant {
+fn metadata_record_fixture(now: arkret_canonical::Timestamp, subject: &str) -> SessionGrant {
     let now = arkret_canonical::normalize_timestamp_canonical(now);
     let issuer = arkret_identifiers::DidCoreId::new("ak:did_core:web:auth.example.com").unwrap();
     let audience =
@@ -202,14 +202,14 @@ fn metadata_record_fixture(now: chrono::DateTime<Utc>, subject: &str) -> Session
     let subject = arkret_identifiers::DidCoreId::new(subject).unwrap();
     let device =
         arkret_wire::DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap();
-    let id = arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.timestamp_millis()).unwrap());
+    let id = arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.as_millisecond()).unwrap());
     let mut rng = ChaChaRng::seed_from_u64(11);
     let key = PrivateKey::generate_ed25519(&mut rng);
     let public_key = arkret_models_identity::CanonicalSessionPublicJwk::new(
         serde_json::to_string(&test_session_public_jwk(&key, "metadata-test-holder")).unwrap(),
     )
     .unwrap();
-    let expires_at = now + Duration::minutes(5);
+    let expires_at = now + SignedDuration::from_mins(5);
     let metadata = arkret_models_identity::SessionGrantMetadata {
         id: id.clone(),
         issuer_id: issuer.clone(),
@@ -368,7 +368,7 @@ fn service_and_user_identifiers_follow_arkret_shape() {
         None,
     );
     let mut rng = ChaChaRng::seed_from_u64(7);
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let user = User::samples(now, &mut rng).into_iter().next().unwrap();
 
     // There is no host-derived `did:web` fallback: the owning Station DID is
@@ -556,7 +556,9 @@ fn session_grant_is_opaque_for_the_bound_principal_id() {
     );
     assert_eq!(
         payload.expires_at - payload.not_before,
-        Duration::try_hours(8).unwrap()
+        jiff::SignedDuration::from_secs(8)
+            .checked_mul(3600)
+            .unwrap()
     );
     assert_opaque_credential(&grant.session_grant);
     let raw_payload = serde_json::to_value(&grant.metadata).unwrap();
@@ -574,13 +576,13 @@ fn session_grant_is_opaque_for_the_bound_principal_id() {
 fn recovery_session_grant_is_candidate_bound_short_lived_and_scope_closed() {
     let url_builder = UrlBuilder::new("https://example.com/".parse().unwrap(), None, None);
     let arkret_config = personal_node_did_web_config();
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let seed = SessionGrantIssuanceSeed::new(
-        arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.timestamp_millis()).unwrap()),
+        arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.as_millisecond()).unwrap()),
         arkret_wire::SessionGrantSecret::from_bytes([0x33; 32]),
         "recovery-session-chain-1",
         now,
-        now + Duration::minutes(15),
+        now + SignedDuration::from_mins(15),
     )
     .unwrap();
     let mut signing_rng = ChaChaRng::seed_from_u64(77);
@@ -627,7 +629,7 @@ fn recovery_session_grant_is_candidate_bound_short_lived_and_scope_closed() {
     assert!(payload.scope_details.is_none());
     assert_eq!(
         payload.expires_at - payload.not_before,
-        Duration::minutes(15)
+        SignedDuration::from_mins(15)
     );
     let mut expected_scopes = arkret_models_identity::RECOVERY_SESSION_GRANT_OPERATIONS
         .map(str::to_owned)
@@ -636,11 +638,11 @@ fn recovery_session_grant_is_candidate_bound_short_lived_and_scope_closed() {
     assert_eq!(payload.scopes, expected_scopes);
 
     let overlong_seed = SessionGrantIssuanceSeed::new(
-        arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.timestamp_millis()).unwrap()),
+        arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.as_millisecond()).unwrap()),
         arkret_wire::SessionGrantSecret::from_bytes([0x44; 32]),
         "recovery-session-chain-2",
         now,
-        now + Duration::minutes(15) + Duration::milliseconds(1),
+        now + SignedDuration::from_mins(15) + SignedDuration::from_millis(1),
     )
     .unwrap();
     assert!(
@@ -682,7 +684,7 @@ fn session_grant_uses_configured_ttl() {
         deployment_profile: DeploymentProfileConfig::PersonalNode,
         principal_method: PrincipalMethodConfig::DidWebvh,
         admin_audience: Some("ak:did_core:web:principal.example.com".to_owned()),
-        session_grant_ttl: Duration::try_minutes(15).unwrap(),
+        session_grant_ttl: jiff::SignedDuration::from_secs(15).checked_mul(60).unwrap(),
         ..ArkretConfig::default()
     };
     let now = clock.now();
@@ -731,14 +733,14 @@ fn session_grant_uses_configured_ttl() {
     payload.validate().unwrap();
     assert_eq!(
         payload.expires_at - payload.not_before,
-        Duration::try_minutes(15).unwrap()
+        jiff::SignedDuration::from_secs(15).checked_mul(60).unwrap()
     );
     assert_eq!(grant.expires_at_timestamp, payload.expires_at);
 }
 
 #[test]
 fn session_grant_record_exposes_metadata_without_secrets() {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let grant = metadata_record_fixture(
         now,
         "ak:did_core:web:auth.example.com:users:01J44Q10GR4AMTFZEEF936DTCP",
@@ -758,7 +760,7 @@ fn session_grant_record_exposes_metadata_without_secrets() {
 
 #[test]
 fn session_grant_introspection_statuses_are_minimal_and_standardized() {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let mut rng = ChaChaRng::seed_from_u64(14);
     let mut user = User::samples(now, &mut rng).into_iter().next().unwrap();
     let mut grant = metadata_record_fixture(
@@ -811,7 +813,7 @@ fn session_grant_introspection_statuses_are_minimal_and_standardized() {
 #[test]
 fn recovery_candidate_introspection_uses_policy_without_activating_ordinary_grants() {
     use arkret_models_kernel::objects::account_status::AccountStatus;
-    let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let mut rng = ChaChaRng::seed_from_u64(140);
     let mut user = User::samples(now, &mut rng).into_iter().next().unwrap();
     user.locked_at = None;
@@ -1131,7 +1133,7 @@ fn session_grant_introspection_proof(
     session_key: &PrivateKey,
     challenge: &str,
 ) -> String {
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let signer = session_key
         .signing_key_for_alg(&JsonWebSignatureAlg::Ed25519)
         .unwrap();
@@ -1146,7 +1148,7 @@ fn session_grant_introspection_proof(
         audience_id: grant.audience_id.clone(),
         challenge: challenge.to_owned(),
         issued_at: now,
-        expires_at: now + Duration::try_minutes(1).unwrap(),
+        expires_at: now + jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap(),
     };
     Jwt::sign(header, claims, &signer).unwrap().into_string()
 }
@@ -1267,12 +1269,13 @@ async fn session_budget_returns_original_start_only_for_live_grant() {
     assert!(before.get("activity_at").is_none());
     {
         use arkret_models_kernel::session_grants::SessionBudgetCheck;
-        let started_at: chrono::DateTime<Utc> =
+        let started_at: arkret_canonical::Timestamp =
             serde_json::from_value(before["started_at"].clone()).unwrap();
-        let rolled_back = coauth_data::clock::MockClock::new(started_at - Duration::seconds(1));
-        struct FixedInstant(chrono::DateTime<Utc>);
+        let rolled_back =
+            coauth_data::clock::MockClock::new(started_at - SignedDuration::from_secs(1));
+        struct FixedInstant(arkret_canonical::Timestamp);
         impl coauth_data::clock::Clock for FixedInstant {
-            fn now(&self) -> chrono::DateTime<Utc> {
+            fn now(&self) -> arkret_canonical::Timestamp {
                 self.0
             }
         }
@@ -1575,7 +1578,7 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
     let audience =
         arkret_identifiers::DidCoreId::new("ak:did_core:web:session-grant-static.test").unwrap();
     // Grant liveness is evaluated against the wall clock the handlers read.
-    let now = chrono::Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     // The issuing authorization ref rides the signed payload's
     // `scope_details`; introspection's use-time gate re-reads the row by it.
     let authorization_event_id = "ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK";
@@ -1621,11 +1624,11 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
     assert_eq!(scope_details["participations"], serde_json::json!([]));
     assert!(!scope_details.contains_key("participation"));
     let issuance_seed = SessionGrantIssuanceSeed::new(
-        arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.timestamp_millis()).unwrap()),
+        arkret_wire::SessionGrantId::new_v7_at(u64::try_from(now.as_millisecond()).unwrap()),
         arkret_wire::SessionGrantSecret::from_bytes([0x41; 32]),
         "agent-test-session",
         now,
-        now + Duration::try_minutes(15).unwrap(),
+        now + jiff::SignedDuration::from_secs(15).checked_mul(60).unwrap(),
     )
     .unwrap();
     let mut material = mint_agent_session_grant(
@@ -2189,7 +2192,7 @@ fn parse_local_handle_round_trips_local_user_handle() {
         None,
     );
     let mut rng = ChaChaRng::seed_from_u64(12);
-    let now = Utc::now();
+    let now = arkret_canonical::Timestamp::now();
     let user = User::samples(now, &mut rng).into_iter().next().unwrap();
 
     // Canonical `<localpart>:<domain>` form (spec 7157ee8 §3.1).

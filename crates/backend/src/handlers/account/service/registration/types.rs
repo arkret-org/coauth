@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use anyhow::Error as AnyhowError;
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_account_types::PostAuthAction;
 use coauth_data::{
     BrowserSession, RepositoryError, UpstreamOAuthAuthorizationSession, UpstreamOAuthLink,
@@ -151,7 +151,7 @@ pub enum RegistrationWorkflowEventKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistrationWorkflowEvent {
     pub kind: RegistrationWorkflowEventKind,
-    pub occurred_at: DateTime<Utc>,
+    pub occurred_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,7 +162,7 @@ pub enum RegistrationWorkflowDeadlineKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RegistrationWorkflowDeadline {
     pub kind: RegistrationWorkflowDeadlineKind,
-    pub due_at: DateTime<Utc>,
+    pub due_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

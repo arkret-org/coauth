@@ -1,7 +1,7 @@
 //! PostgreSQL implementation of [`AccountRepository`].
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::account::{AccountRepository, AccountSecuritySummary};
 use coauth_data::audit::AccountSecurityEvent;
 use coauth_data::{
@@ -44,7 +44,7 @@ struct UserEmailRow {
     id: Uuid,
     user_id: Uuid,
     email: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -53,7 +53,7 @@ struct UserPhoneRow {
     id: Uuid,
     user_id: Uuid,
     phone: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -65,7 +65,7 @@ struct AccountSecurityEventRow {
     metadata: serde_json::Value,
     ip_address: Option<ipnetwork::IpNetwork>,
     user_agent: Option<String>,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<AccountSecurityEventRow> for AccountSecurityEvent {
@@ -185,7 +185,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     ) -> Result<Vec<AccountIdentityBinding>, Self::Error> {
         let user_uuid = Uuid::from(user_id);
 
-        let rows: Vec<(Uuid, Uuid, String, DateTime<Utc>, Option<String>, Uuid)> =
+        let rows: Vec<(Uuid, Uuid, String, Timestamp, Option<String>, Uuid)> =
             upstream_oauth_links::table
                 .inner_join(
                     upstream_oauth_providers::table

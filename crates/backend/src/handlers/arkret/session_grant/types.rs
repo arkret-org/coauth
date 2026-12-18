@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, SessionGrantId};
-use chrono::{DateTime, Utc};
 use coauth_data::SessionGrant;
 use salvo::http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -22,11 +22,11 @@ pub(crate) struct SessionGrantRecord {
     audience_id: DidCoreId,
     scopes: Vec<String>,
     #[serde(serialize_with = "arkret_canonical::serialize_canonical_timestamp")]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[serde(serialize_with = "arkret_canonical::serialize_canonical_timestamp")]
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     #[serde(serialize_with = "arkret_canonical::serialize_optional_canonical_timestamp")]
-    revoked_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
 }
 
 impl From<SessionGrant> for SessionGrantRecord {
@@ -79,6 +79,6 @@ pub(crate) fn account_lifecycle_status(
 pub struct PrimaryHandlePreferenceOutcome {
     pub primary_handle: Option<String>,
     #[serde(serialize_with = "arkret_canonical::serialize_canonical_timestamp")]
-    pub effective_at: DateTime<Utc>,
+    pub effective_at: Timestamp,
     pub source_claim_id: Option<String>,
 }

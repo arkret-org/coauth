@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_admin_types::{
     DeviceListResBody, DeviceMfaState, DeviceRecord, DeviceRevocationStatusView, DeviceRiskLevel,
     RevokeDeviceRequestBody,
@@ -61,8 +61,8 @@ struct DeviceDraft {
     id: String,
     account_id: Option<String>,
     display_name: Option<String>,
-    registered_at: Option<DateTime<Utc>>,
-    revoked_at: Option<DateTime<Utc>>,
+    registered_at: Option<Timestamp>,
+    revoked_at: Option<Timestamp>,
 }
 
 impl DeviceDraft {
@@ -449,7 +449,7 @@ async fn apply_device_revocation_audit(
         let revoked_at = log
             .details
             .get("revoked_at")
-            .and_then(|v| serde_json::from_value::<DateTime<Utc>>(v.clone()).ok())
+            .and_then(|v| serde_json::from_value::<Timestamp>(v.clone()).ok())
             .unwrap_or(log.created_at);
 
         let entry = match devices.entry(device_id.to_owned()) {
@@ -468,7 +468,7 @@ async fn apply_device_revocation_audit(
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone as _;
+
     use hyper::{Request, StatusCode};
 
     use super::*;
@@ -495,8 +495,8 @@ mod tests {
 
     #[test]
     fn device_draft_keeps_earliest_registration_and_latest_revoke() {
-        let first = Utc.timestamp_opt(1_700_000_000, 0).unwrap();
-        let second = Utc.timestamp_opt(1_700_100_000, 0).unwrap();
+        let first = arkret_canonical::Timestamp::from_parts(1_700_000_000, 0).unwrap();
+        let second = arkret_canonical::Timestamp::from_parts(1_700_100_000, 0).unwrap();
         let mut draft = DeviceDraft::new("device-1".to_owned());
 
         draft.registered_at = Some(second);
@@ -592,7 +592,8 @@ mod tests {
         .unwrap();
         repo.save().await.unwrap();
 
-        let cascade_at = DateTime::from_timestamp(grant.created_at.timestamp() + 1, 0).unwrap();
+        let cascade_at =
+            arkret_canonical::Timestamp::from_parts(grant.created_at.as_second() + 1, 0).unwrap();
         let frozen_clock = coauth_data::clock::MockClock::new(cascade_at);
         let mut repo = state.repository().await.unwrap();
         let first = cascade_revoke_session_grants(&mut repo, &frozen_clock, device_id, None)
@@ -640,7 +641,7 @@ mod tests {
         let body: serde_json::Value = response.json();
         assert_eq!(body["device"]["id"], device_id);
         assert_eq!(body["revoked_session_grants"], 1);
-        let revoked_at: DateTime<Utc> =
+        let revoked_at: Timestamp =
             serde_json::from_value(body["device"]["revoked_at"].clone()).unwrap();
 
         let mut repo = state.repository().await.unwrap();
@@ -675,7 +676,7 @@ mod tests {
             .find(|log| log.details["device_id"] == device_id)
             .expect("the same transaction records the device revocation audit");
         assert_eq!(log.details["revoked_session_grants"], 1);
-        let audit_at: DateTime<Utc> =
+        let audit_at: Timestamp =
             serde_json::from_value(log.details["revoked_at"].clone()).unwrap();
         assert_eq!(audit_at, revoked_at);
 

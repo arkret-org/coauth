@@ -11,7 +11,6 @@ pub use self::session::PgUpstreamOAuthSessionRepository;
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::clock::MockClock;
     use coauth_data::upstream_oauth::{
         UpstreamOAuthLinkFilter, UpstreamOAuthLinkRepository, UpstreamOAuthProviderFilter,
@@ -24,6 +23,7 @@ mod tests {
     };
     use coauth_iana::jose::JsonWebSignatureAlg;
     use coauth_oauth_types::scope::{OPENID, Scope};
+    use jiff::SignedDuration;
     use rand_core::SeedableRng;
 
     use crate::PgRepositoryFactory;
@@ -372,7 +372,7 @@ mod tests {
                 .await
                 .unwrap();
             ids.push(provider.id);
-            clock.advance(Duration::microseconds(10 * 1000 * 1000));
+            clock.advance(SignedDuration::from_micros(10 * 1000 * 1000));
         }
 
         // Now we have 20 providers
@@ -566,7 +566,7 @@ mod tests {
                 .await
                 .unwrap();
             ids.push(session.id);
-            clock.advance(Duration::microseconds(10 * 1000 * 1000));
+            clock.advance(SignedDuration::from_micros(10 * 1000 * 1000));
         }
 
         // Now we have 20 sessions
@@ -745,7 +745,7 @@ mod tests {
             .await
             .unwrap();
 
-        clock.advance(Duration::seconds(5));
+        clock.advance(SignedDuration::from_secs(5));
 
         let updated = repo
             .upstream_oauth_link()

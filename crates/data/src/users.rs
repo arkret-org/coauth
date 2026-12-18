@@ -1,9 +1,9 @@
 use std::net::IpAddr;
 
+use arkret_canonical::Timestamp;
 use arkret_locale::UiLocale;
-use arkret_models_kernel::objects::account_status::AccountStatus;
 use arkret_models_identity::Handle;
-use chrono::{DateTime, Utc};
+use arkret_models_kernel::objects::account_status::AccountStatus;
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
@@ -28,11 +28,11 @@ pub struct User {
     /// the field name `handle` for the value the user types.
     pub localpart: String,
     pub sub: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     pub status: AccountStatus,
-    pub locked_at: Option<DateTime<Utc>>,
-    pub deactivated_at: Option<DateTime<Utc>>,
+    pub locked_at: Option<Timestamp>,
+    pub deactivated_at: Option<Timestamp>,
     pub can_request_admin: bool,
     // Profile fields synced to the downstream principal projection.
     pub display_name: Option<String>,
@@ -60,12 +60,12 @@ pub struct UserPrimaryHandlePreference {
     pub id: Ulid,
     pub user_id: Ulid,
     pub handle: Option<String>,
-    pub effective_at: DateTime<Utc>,
-    pub replaced_at: Option<DateTime<Utc>>,
+    pub effective_at: Timestamp,
+    pub replaced_at: Option<Timestamp>,
     pub source_claim_id: Option<Ulid>,
     pub actor_user_id: Option<Ulid>,
     pub source: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// Verified handle-claim evidence that can back a primary-handle preference.
@@ -74,7 +74,7 @@ pub struct VerifiedUserHandleClaim {
     pub id: Ulid,
     pub user_id: Ulid,
     pub handle: String,
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
 }
 
 /// Insert parameters for a new primary-handle preference version.
@@ -178,7 +178,10 @@ impl User {
 impl User {
     #[doc(hidden)]
     #[must_use]
-    pub fn samples(now: chrono::DateTime<Utc>, rng: &mut (impl RngCore + ?Sized)) -> Vec<Self> {
+    pub fn samples(
+        now: arkret_canonical::Timestamp,
+        rng: &mut (impl RngCore + ?Sized),
+    ) -> Vec<Self> {
         vec![User {
             id: new_id(now, rng),
             localpart: "john".to_owned(),
@@ -203,7 +206,7 @@ pub struct UserProfile {
     pub display_name: Option<String>,
     pub avatar_url: Option<String>,
     pub preferred_locale: Option<UiLocale>,
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// coauth extension: a patch object for updating user profile fields.
@@ -304,13 +307,13 @@ pub struct Password {
     pub id: Ulid,
     pub hashed_password: String,
     pub version: u16,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Authentication {
     pub id: Ulid,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     pub authentication_method: AuthenticationMethod,
 }
 
@@ -334,8 +337,8 @@ pub struct UserRecoverySession {
     pub user_agent: String,
     pub ip_address: Option<IpAddr>,
     pub locale: String,
-    pub created_at: DateTime<Utc>,
-    pub consumed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub consumed_at: Option<Timestamp>,
 }
 
 /// A single recovery ticket for a user recovery session
@@ -349,13 +352,13 @@ pub struct UserRecoveryTicket {
     pub user_recovery_session_id: Ulid,
     pub user_email_id: Ulid,
     pub ticket: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl UserRecoveryTicket {
     #[must_use]
-    pub fn active(&self, now: DateTime<Utc>) -> bool {
+    pub fn active(&self, now: Timestamp) -> bool {
         now < self.expires_at
     }
 }
@@ -367,8 +370,8 @@ pub struct UserEmailAuthentication {
     pub user_session_id: Option<Ulid>,
     pub user_registration_id: Option<Ulid>,
     pub email: String,
-    pub created_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
 }
 
 /// coauth extension: a user email authentication code
@@ -377,18 +380,18 @@ pub struct UserEmailAuthenticationCode {
     pub id: Ulid,
     pub user_email_authentication_id: Ulid,
     pub code: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BrowserSession {
     pub id: Ulid,
     pub user: User,
-    pub created_at: DateTime<Utc>,
-    pub finished_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub finished_at: Option<Timestamp>,
     pub user_agent: Option<String>,
-    pub last_active_at: Option<DateTime<Utc>>,
+    pub last_active_at: Option<Timestamp>,
     pub last_active_ip: Option<IpAddr>,
 }
 
@@ -401,7 +404,10 @@ impl BrowserSession {
 
 impl BrowserSession {
     #[must_use]
-    pub fn samples(now: chrono::DateTime<Utc>, rng: &mut (impl RngCore + ?Sized)) -> Vec<Self> {
+    pub fn samples(
+        now: arkret_canonical::Timestamp,
+        rng: &mut (impl RngCore + ?Sized),
+    ) -> Vec<Self> {
         User::samples(now, rng)
             .into_iter()
             .map(|user| BrowserSession {
@@ -424,15 +430,18 @@ pub struct UserEmail {
     pub id: Ulid,
     pub user_id: Ulid,
     pub email: String,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub confirmed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub confirmed_at: Option<Timestamp>,
     pub is_primary: bool,
 }
 
 impl UserEmail {
     #[must_use]
-    pub fn samples(now: chrono::DateTime<Utc>, rng: &mut (impl RngCore + ?Sized)) -> Vec<Self> {
+    pub fn samples(
+        now: arkret_canonical::Timestamp,
+        rng: &mut (impl RngCore + ?Sized),
+    ) -> Vec<Self> {
         vec![
             Self {
                 id: new_id(now, rng),
@@ -485,16 +494,16 @@ pub struct UserRegistrationToken {
     pub token: String,
     pub usage_limit: Option<u32>,
     pub times_used: u32,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub expires_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
+    pub expires_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 impl UserRegistrationToken {
     /// Returns `true` if the token is still valid and can be used
     #[must_use]
-    pub fn is_valid(&self, now: DateTime<Utc>) -> bool {
+    pub fn is_valid(&self, now: Timestamp) -> bool {
         // Check if revoked
         if self.revoked_at.is_some() {
             return false;
@@ -536,8 +545,8 @@ pub struct UserRegistration {
     pub post_auth_action: Option<coauth_account_types::PostAuthAction>,
     pub ip_address: Option<IpAddr>,
     pub user_agent: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
 }
 
 /// coauth extension: a phone number associated with a user
@@ -546,7 +555,7 @@ pub struct UserPhone {
     pub id: Ulid,
     pub user_id: Ulid,
     pub phone: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 /// coauth extension: an authentication session for a phone number
@@ -555,8 +564,8 @@ pub struct UserPhoneAuthentication {
     pub id: Ulid,
     pub user_registration_id: Option<Ulid>,
     pub phone: String,
-    pub created_at: DateTime<Utc>,
-    pub completed_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub completed_at: Option<Timestamp>,
 }
 
 /// coauth extension: a verification code for phone authentication
@@ -565,8 +574,8 @@ pub struct UserPhoneAuthenticationCode {
     pub id: Ulid,
     pub user_phone_authentication_id: Ulid,
     pub code: String,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 /// Verified binding between a coauth service account and a principal DID.
@@ -595,8 +604,8 @@ pub struct PrincipalDidBinding {
     /// installed this exact account binding. Lifecycle authoring must use
     /// this frozen authority basis and must never rediscover or guess a PCR.
     pub principal_control_realm_id: arkret_identifiers::RealmId,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// Parse a wire-supplied locale preference into the controlled set.

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
@@ -41,7 +41,7 @@ pub struct PolicyData {
     /// Unique identifier for this policy data revision.
     pub id: Ulid,
     /// When this revision was persisted.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Policy payload consumed by the policy engine.
     pub data: PolicyDataDocument,
 }

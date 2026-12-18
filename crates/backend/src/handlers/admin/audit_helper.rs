@@ -364,7 +364,7 @@ fn parse_audit_signature(value: &str) -> Result<ParsedAuditSignature<'_>, ()> {
 
 #[cfg(test)]
 mod tests {
-    use chrono::TimeZone as _;
+
     use coauth_data::RepositoryFactory as _;
     use coauth_data::audit::{AdminOperation, AdminOperationFilter, AdminOperationLog};
     use coauth_data::clock::MockClock;
@@ -399,9 +399,7 @@ mod tests {
             }),
             ip_address: Some("203.0.113.10".parse().unwrap()),
             user_agent: Some("coauth-test/1.0".to_owned()),
-            created_at: chrono::Utc
-                .with_ymd_and_hms(2026, 5, 30, 12, 34, 56)
-                .single()
+            created_at: arkret_canonical::Timestamp::from_utc_calendar(2026, 5, 30, 12, 34, 56)
                 .unwrap(),
             audit_signature,
         }
@@ -505,7 +503,7 @@ mod tests {
         );
 
         let mut replayed_time = log;
-        replayed_time.created_at += chrono::Duration::seconds(1);
+        replayed_time.created_at += jiff::SignedDuration::from_secs(1);
         assert_eq!(
             verify_admin_operation_signature(&replayed_time, &keyring, &service_did),
             AuditSignatureStatus::Invalid

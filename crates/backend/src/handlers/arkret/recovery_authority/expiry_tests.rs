@@ -104,7 +104,7 @@ async fn seed_first_attempt(
     request: &RecoveryCompletionGrantRequestBody,
     completion: &arkret_wire::RecoveryCompletionAttestation,
     clock: &MockClock,
-    proof_deadline: DateTime<Utc>,
+    proof_deadline: Timestamp,
 ) -> Result<Vec<u8>, Box<coauth_data::SessionGrantOperation>> {
     let issuer = &fixture_issuer();
     let account = &request.accepted_device_possession_proof.account_id;
@@ -118,7 +118,7 @@ async fn seed_first_attempt(
     let canonical_request = arkret_canonical::canonical_json_bytes(request).unwrap();
     let identity = arkret_canonical::sha256_digest(request.operation_identity(issuer).unwrap());
     let not_before = clock.now();
-    let expires_at = not_before + Duration::minutes(15);
+    let expires_at = not_before + jiff::SignedDuration::from_mins(15);
     let operation = repo
         .oauth_session_grant()
         .reserve_operation(
@@ -134,7 +134,7 @@ async fn seed_first_attempt(
                 target_session_grant_id: None,
                 grant_not_before: Some(not_before),
                 grant_expires_at: Some(expires_at),
-                retained_until: expires_at + Duration::days(7),
+                retained_until: expires_at + jiff::SignedDuration::from_hours(24 * 7),
             },
         )
         .await
@@ -330,7 +330,7 @@ async fn old_request_waiting_for_the_business_lock_cannot_accept_after_expiry() 
         result
     });
     wait_for_completion_business_lock(&pool, &observed_request, &observed_issuer).await;
-    clock.advance(Duration::minutes(6));
+    clock.advance(jiff::SignedDuration::from_mins(6));
     holder.cancel().await.unwrap();
     assert!(matches!(
         tokio::time::timeout(WaitDuration::from_secs(10), waiting)
@@ -377,7 +377,7 @@ async fn accepted_before_the_expiry_probe_replays_original_bytes_after_old_pop_e
         result
     });
     wait_for_completion_business_lock(&pool, &observed_request, &observed_issuer).await;
-    clock.advance(Duration::minutes(6));
+    clock.advance(jiff::SignedDuration::from_mins(6));
     holder.save().await.unwrap();
     let CompletionAttempt::Accepted(record) =
         tokio::time::timeout(WaitDuration::from_secs(10), waiting)
@@ -403,7 +403,7 @@ async fn seed_handoff(
     factory: &coauth_storage_postgres::PgRepositoryFactory,
     request: &RecoveryCompletionGrantRequestBody,
     clock: &MockClock,
-    expires_at: DateTime<Utc>,
+    expires_at: Timestamp,
     tag: u64,
 ) -> coauth_data::AccountHandoffGrant {
     let mut repo = factory.create().await.unwrap();
@@ -495,7 +495,7 @@ async fn late_business_lock_cannot_extend_handoff_even_while_inner_pop_is_valid(
         &factory,
         &request,
         &clock,
-        clock.now() + Duration::seconds(10),
+        clock.now() + jiff::SignedDuration::from_secs(10),
         101,
     )
     .await;
@@ -533,7 +533,7 @@ async fn late_business_lock_cannot_extend_handoff_even_while_inner_pop_is_valid(
             .await
             .is_err()
     );
-    clock.advance(Duration::seconds(20));
+    clock.advance(jiff::SignedDuration::from_secs(20));
     assert!(clock.now() < proof_expires_at, "only the handoff expired");
     holder.cancel().await.unwrap();
     let result = tokio::time::timeout(WaitDuration::from_secs(10), waiting)
@@ -568,7 +568,7 @@ async fn revoked_handoff_during_business_lock_wait_is_not_fresh_authentication()
         &factory,
         &request,
         &clock,
-        clock.now() + Duration::minutes(5),
+        clock.now() + jiff::SignedDuration::from_mins(5),
         102,
     )
     .await;
@@ -693,9 +693,9 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
             &clock,
             clock.now()
                 + if case == 4 {
-                    Duration::seconds(10)
+                    jiff::SignedDuration::from_secs(10)
                 } else {
-                    Duration::minutes(15)
+                    jiff::SignedDuration::from_mins(15)
                 },
             110 + case,
         )
@@ -761,7 +761,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                     "decision": if allow { "allow" } else { decision },
                     "linearization_seq": 1,
                     "linearized_at": now,
-                    "expires_at": now + Duration::seconds(30),
+                    "expires_at": now + jiff::SignedDuration::from_secs(30),
                     "accepted_commit_id": completion.device_authorization_event_ref.commit_id,
                 });
                 if !allow {
@@ -772,7 +772,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                 if decision == "allow" {
                     // The one RPC was requested while the original proof was
                     // fresh. Its return cannot extend that first-use window.
-                    peer_clock.advance(Duration::minutes(6));
+                    peer_clock.advance(jiff::SignedDuration::from_mins(6));
                 }
                 ResponseTemplate::new(200).set_body_json(response)
             })
@@ -879,7 +879,7 @@ async fn accepted_replay_handoff_remains_fresh_without_readmitting_the_historica
         &factory,
         &request,
         &clock,
-        clock.now() + Duration::minutes(10),
+        clock.now() + jiff::SignedDuration::from_mins(10),
         120,
     )
     .await;
@@ -892,7 +892,7 @@ async fn accepted_replay_handoff_remains_fresh_without_readmitting_the_historica
     );
     repo.save().await.unwrap();
     let before = issuer_and_handoff_snapshot(&pool).await;
-    clock.advance(Duration::minutes(6));
+    clock.advance(jiff::SignedDuration::from_mins(6));
     assert!(clock.now() >= request.accepted_device_possession_proof.expires_at);
     let mut repo = factory.create().await.unwrap();
     assert_eq!(
@@ -912,7 +912,7 @@ async fn accepted_replay_handoff_remains_fresh_without_readmitting_the_historica
     assert_eq!(before, issuer_and_handoff_snapshot(&pool).await);
 }
 
-async fn first_commit_waits_past_qualification(delta: Duration) {
+async fn first_commit_waits_past_qualification(delta: jiff::SignedDuration) {
     use horme::RunQueryDsl as _;
     use wiremock::matchers::{header, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -961,10 +961,15 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
         .respond_with(move |_: &wiremock::Request| {
             let mut body = response_base.clone();
             body["linearized_at"] = serde_json::json!(peer_clock.now());
-            body["expires_at"] = serde_json::json!(peer_clock.now() + Duration::seconds(30));
+            body["expires_at"] =
+                serde_json::json!(peer_clock.now() + jiff::SignedDuration::from_secs(30));
             ResponseTemplate::new(200).set_body_json(body)
         })
-        .expect(if delta < Duration::minutes(5) { 2 } else { 1 })
+        .expect(if delta < jiff::SignedDuration::from_mins(5) {
+            2
+        } else {
+            1
+        })
         .mount(&peer)
         .await;
     let observation = acquire_private_current_device_admission(
@@ -1088,7 +1093,7 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
         .await
         .unwrap();
         repo.save().await.unwrap();
-        clock.advance(Duration::minutes(6));
+        clock.advance(jiff::SignedDuration::from_mins(6));
         let mut replay = factory.create().await.unwrap();
         let CompletionAttempt::Accepted(record) =
             inspect_completion_attempt(&mut replay, &request, &issuer, &*clock)
@@ -1105,12 +1110,12 @@ async fn first_commit_waits_past_qualification(delta: Duration) {
 
 #[tokio::test]
 async fn issuer_subject_lock_cannot_extend_first_pop_after_business_and_head_checks() {
-    first_commit_waits_past_qualification(Duration::minutes(6)).await;
+    first_commit_waits_past_qualification(jiff::SignedDuration::from_mins(6)).await;
 }
 
 #[tokio::test]
 async fn issuer_subject_lock_cannot_extend_device_witness_and_exact_retry_still_commits_once() {
-    first_commit_waits_past_qualification(Duration::seconds(31)).await;
+    first_commit_waits_past_qualification(jiff::SignedDuration::from_secs(31)).await;
 }
 
 #[tokio::test]
@@ -1128,7 +1133,7 @@ async fn final_handoff_row_wait_requires_a_new_clock_and_rollback_before_pop_ren
         &factory,
         &request,
         &clock,
-        clock.now() + Duration::minutes(10),
+        clock.now() + jiff::SignedDuration::from_mins(10),
         150,
     )
     .await;
@@ -1192,7 +1197,7 @@ async fn final_handoff_row_wait_requires_a_new_clock_and_rollback_before_pop_ren
             .await
             .is_err()
     );
-    clock.advance(Duration::minutes(6));
+    clock.advance(jiff::SignedDuration::from_mins(6));
     holder.batch_execute("ROLLBACK").await.unwrap();
     drop(holder);
     tokio::time::timeout(WaitDuration::from_secs(10), waiting)
@@ -1206,7 +1211,7 @@ async fn final_handoff_row_wait_requires_a_new_clock_and_rollback_before_pop_ren
 /// a fabricated VerifiedDpopProof or a caller-supplied deadline.
 fn near_expiry_outer(
     handoff: &coauth_data::AccountHandoffGrant,
-    now: DateTime<Utc>,
+    now: Timestamp,
     jti: &str,
 ) -> arkret_signatures::dpop::VerifiedDpopProof {
     use arkret_signatures::dpop::{VerifiedDpopClaims, dpop_access_token_hash};
@@ -1225,7 +1230,7 @@ fn near_expiry_outer(
         jti: jti.into(),
         htm: "POST".into(),
         htu: "https://station.example/_arkret/gate/account/recovery-completion-grants/issue".into(),
-        iat: now.timestamp() - 29,
+        iat: now.as_second() - 29,
         ath: Some(dpop_access_token_hash(&handoff.account_handoff_grant)),
         nonce: None,
     };
@@ -1247,7 +1252,7 @@ fn near_expiry_outer(
     assert_eq!(proof.jkt, handoff.cnf_jkt);
     assert_eq!(
         crate::services::dpop::verified_proof_valid_through(&proof).unwrap(),
-        DateTime::from_timestamp(now.timestamp() + 1, 0).unwrap()
+        arkret_canonical::Timestamp::from_parts(now.as_second() + 1, 0).unwrap()
     );
     proof
 }
@@ -1269,7 +1274,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
         &factory,
         &request,
         &clock,
-        clock.now() + Duration::minutes(10),
+        clock.now() + jiff::SignedDuration::from_mins(10),
         151,
     )
     .await;
@@ -1298,7 +1303,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
             "authorization_event_id":expected.authorization_event_id,"device_generation_ref":expected.model_generation_ref,
             "action_class":"session_grant_issue_or_refresh","intent_digest":request.accepted_device_possession_proof.session_intent_digest,
             "accepted_device_possession_proof_digest":proof.proof_digest().unwrap(),"decision":"allow","linearization_seq":1,
-            "linearized_at":clock.now(),"expires_at":clock.now()+Duration::seconds(30),
+            "linearized_at":clock.now(),"expires_at":clock.now()+jiff::SignedDuration::from_secs(30),
             "accepted_commit_id":completion.device_authorization_event_ref.commit_id,
         })))
         .expect(1).mount(&peer).await;
@@ -1368,7 +1373,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
             tokio::time::sleep(WaitDuration::from_millis(10)).await;
         }
     }).await.expect("the real final issuer subject lock must block");
-    clock.advance(Duration::seconds(2));
+    clock.advance(jiff::SignedDuration::from_secs(2));
     holder.batch_execute("ROLLBACK").await.unwrap();
     drop(holder);
     let result = tokio::time::timeout(WaitDuration::from_secs(10), &mut waiting)
@@ -1403,7 +1408,7 @@ async fn outer_expiry_while_waiting_for_jti(accepted_history: bool) {
         &factory,
         &request,
         &clock,
-        clock.now() + Duration::minutes(15),
+        clock.now() + jiff::SignedDuration::from_mins(15),
         152,
     )
     .await;
@@ -1412,7 +1417,7 @@ async fn outer_expiry_while_waiting_for_jti(accepted_history: bool) {
         seed_accepted(&mut repo, &request, &completion, &clock).await;
         repo.save().await.unwrap();
     }
-    clock.advance(Duration::minutes(6));
+    clock.advance(jiff::SignedDuration::from_mins(6));
     let outer = near_expiry_outer(&handoff, clock.now(), "completion-final-jti-outer");
     let replay_row = crate::services::dpop::dpop_replay_record(&outer.claims.jti, clock.now());
     let before = issuer_and_handoff_snapshot(&pool).await;
@@ -1473,7 +1478,7 @@ async fn outer_expiry_while_waiting_for_jti(accepted_history: bool) {
             tokio::time::sleep(WaitDuration::from_millis(10)).await;
         }
     }).await.expect("actual JTI uniqueness admission must wait");
-    clock.advance(Duration::seconds(2));
+    clock.advance(jiff::SignedDuration::from_secs(2));
     holder.batch_execute("ROLLBACK").await.unwrap();
     drop(holder);
     let result = tokio::time::timeout(WaitDuration::from_secs(10), &mut waiting)

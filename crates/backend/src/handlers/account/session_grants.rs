@@ -147,7 +147,7 @@ pub async fn revoke_session_grant(
                 target_session_grant_id: None,
                 grant_not_before: None,
                 grant_expires_at: None,
-                retained_until: now + chrono::Duration::days(7),
+                retained_until: now + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;
@@ -194,7 +194,7 @@ pub async fn revoke_session_grant(
                 coauth_data::SessionGrantProofAuthorization {
                     authorization_ref: &request_identity,
                     checkpoint: &checkpoint,
-                    proof_expires_at: now + chrono::Duration::days(7),
+                    proof_expires_at: now + jiff::SignedDuration::from_hours((7) * 24),
                 },
                 coauth_data::SessionGrantRevokeSelector::Grant(&grant.grant_id),
             )

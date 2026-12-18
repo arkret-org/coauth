@@ -250,8 +250,8 @@ where
 /// Controls how temporal claims (`nbf`, `exp`, `iat`) are validated.
 #[derive(Debug, Clone)]
 pub struct TimeOptions {
-    when: chrono::DateTime<chrono::Utc>,
-    leeway: chrono::Duration,
+    when: arkret_canonical::Timestamp,
+    leeway: jiff::SignedDuration,
 }
 
 /// Default leeway: 5 minutes expressed in whole seconds.
@@ -259,16 +259,16 @@ const DEFAULT_LEEWAY_SECS: i64 = 5 * 60;
 
 impl TimeOptions {
     #[must_use]
-    pub fn new(when: chrono::DateTime<chrono::Utc>) -> Self {
+    pub fn new(when: arkret_canonical::Timestamp) -> Self {
         Self {
             when,
-            leeway: chrono::Duration::try_seconds(DEFAULT_LEEWAY_SECS)
+            leeway: Some(jiff::SignedDuration::from_secs(DEFAULT_LEEWAY_SECS))
                 .expect("5-minute leeway is always representable"),
         }
     }
 
     #[must_use]
-    pub fn leeway(mut self, leeway: chrono::Duration) -> Self {
+    pub fn leeway(mut self, leeway: jiff::SignedDuration) -> Self {
         self.leeway = leeway;
         self
     }
@@ -529,18 +529,20 @@ impl<'a, T> From<&'a T> for Contains<'a, T> {
 /// A UTC timestamp that serializes as a UNIX epoch integer (seconds).
 #[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(transparent)]
-pub struct Timestamp(#[serde(with = "chrono::serde::ts_seconds")] chrono::DateTime<chrono::Utc>);
+pub struct Timestamp(
+    #[serde(with = "arkret_canonical::timestamp::unix_seconds")] arkret_canonical::Timestamp,
+);
 
 impl Deref for Timestamp {
-    type Target = chrono::DateTime<chrono::Utc>;
+    type Target = arkret_canonical::Timestamp;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl From<chrono::DateTime<chrono::Utc>> for Timestamp {
-    fn from(value: chrono::DateTime<chrono::Utc>) -> Self {
+impl From<arkret_canonical::Timestamp> for Timestamp {
+    fn from(value: arkret_canonical::Timestamp) -> Self {
         Timestamp(value)
     }
 }
@@ -725,7 +727,6 @@ mod tests {
     use std::collections::HashMap;
 
     use base64ct::{Base64UrlUnpadded, Encoding};
-    use chrono::TimeZone;
     use sha2::{Digest, Sha512};
 
     const NBF: Claim<Timestamp, TimeNotBefore> = Claim::new("nbf");
@@ -738,12 +739,10 @@ mod tests {
 
     /// Builds a standard set of JWT claims at a known point in time.
     fn standard_claims_fixture() -> (
-        chrono::DateTime<chrono::Utc>,
+        arkret_canonical::Timestamp,
         HashMap<String, serde_json::Value>,
     ) {
-        let now = chrono::Utc
-            .with_ymd_and_hms(2018, 1, 18, 1, 30, 22)
-            .unwrap();
+        let now = arkret_canonical::Timestamp::from_utc_calendar(2018, 1, 18, 1, 30, 22).unwrap();
         let claims = serde_json::json!({
             "iss": "https://foo.com",
             "sub": "johndoe",
@@ -757,10 +756,8 @@ mod tests {
     }
 
     /// Reference time used across multiple tests.
-    fn reference_time() -> chrono::DateTime<chrono::Utc> {
-        chrono::Utc
-            .with_ymd_and_hms(2018, 1, 18, 1, 30, 22)
-            .unwrap()
+    fn reference_time() -> arkret_canonical::Timestamp {
+        arkret_canonical::Timestamp::from_utc_calendar(2018, 1, 18, 1, 30, 22).unwrap()
     }
 
     /// Builds claims with deliberately wrong types for negative testing.
@@ -859,8 +856,8 @@ mod tests {
     #[test]
     fn extract_all_standard_claims() {
         let (now, mut claims) = standard_claims_fixture();
-        let expiration = now + chrono::Duration::try_seconds(300).unwrap();
-        let time_options = TimeOptions::new(now).leeway(chrono::Duration::zero());
+        let expiration = now + Some(jiff::SignedDuration::from_secs(300)).unwrap();
+        let time_options = TimeOptions::new(now).leeway(jiff::SignedDuration::ZERO);
 
         let iss = ISS
             .extract_required_with_options(&mut claims, "https://foo.com")
@@ -910,17 +907,17 @@ mod tests {
         // Scenario 1: exactly at claim time, zero leeway => all pass
         {
             let mut c = base.clone();
-            let opts = TimeOptions::new(now).leeway(chrono::Duration::zero());
+            let opts = TimeOptions::new(now).leeway(jiff::SignedDuration::ZERO);
             assert!(IAT.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(NBF.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(EXP.extract_required_with_options(&mut c, &opts).is_ok());
         }
 
         // Scenario 2: 1 minute before claim time, zero leeway => iat/nbf fail
-        let earlier = now - chrono::Duration::try_seconds(60).unwrap();
+        let earlier = now - Some(jiff::SignedDuration::from_secs(60)).unwrap();
         {
             let mut c = base.clone();
-            let opts = TimeOptions::new(earlier).leeway(chrono::Duration::zero());
+            let opts = TimeOptions::new(earlier).leeway(jiff::SignedDuration::ZERO);
             assert!(matches!(
                 IAT.extract_required_with_options(&mut c, &opts),
                 Err(ClaimError::ValidationError { claim: "iat", .. }),
@@ -935,18 +932,18 @@ mod tests {
         // Scenario 3: 1 minute before, 2-minute leeway => all pass
         {
             let mut c = base.clone();
-            let opts =
-                TimeOptions::new(earlier).leeway(chrono::Duration::try_seconds(120).unwrap());
+            let opts = TimeOptions::new(earlier)
+                .leeway(Some(jiff::SignedDuration::from_secs(120)).unwrap());
             assert!(IAT.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(NBF.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(EXP.extract_required_with_options(&mut c, &opts).is_ok());
         }
 
         // Scenario 4: well past expiration, zero leeway => exp fails
-        let later = now + chrono::Duration::try_seconds(7 * 60).unwrap();
+        let later = now + Some(jiff::SignedDuration::from_secs(7 * 60)).unwrap();
         {
             let mut c = base.clone();
-            let opts = TimeOptions::new(later).leeway(chrono::Duration::zero());
+            let opts = TimeOptions::new(later).leeway(jiff::SignedDuration::ZERO);
             assert!(IAT.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(NBF.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(matches!(
@@ -958,7 +955,8 @@ mod tests {
         // Scenario 5: past expiration but within 2-minute leeway
         {
             let mut c = base;
-            let opts = TimeOptions::new(later).leeway(chrono::Duration::try_minutes(2).unwrap());
+            let opts = TimeOptions::new(later)
+                .leeway(jiff::SignedDuration::from_secs(2).checked_mul(60).unwrap());
             assert!(IAT.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(NBF.extract_required_with_options(&mut c, &opts).is_ok());
             assert!(EXP.extract_required_with_options(&mut c, &opts).is_ok());
@@ -972,7 +970,7 @@ mod tests {
     #[test]
     fn rejects_wrong_typed_claims() {
         let now = reference_time();
-        let opts = TimeOptions::new(now).leeway(chrono::Duration::zero());
+        let opts = TimeOptions::new(now).leeway(jiff::SignedDuration::ZERO);
         let mut claims = invalid_type_claims_fixture();
 
         assert!(matches!(

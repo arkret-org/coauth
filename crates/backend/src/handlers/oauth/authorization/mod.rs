@@ -343,7 +343,7 @@ async fn handle_authorization(
                     claims::IAT
                         .extract_required_with_options(
                             &mut payload,
-                            claims::TimeOptions::new(now).leeway(chrono::Duration::zero()),
+                            claims::TimeOptions::new(now).leeway(jiff::SignedDuration::ZERO),
                         )
                         .map_err(|_| ())?;
                     let _: claims::Timestamp =
@@ -370,7 +370,7 @@ async fn handle_authorization(
                     parameters
                         .auth
                         .max_age
-                        .map(|seconds| now - chrono::Duration::seconds(i64::from(seconds)))
+                        .map(|seconds| now - jiff::SignedDuration::from_secs(i64::from(seconds)))
                 },
                 subject_hint,
             };

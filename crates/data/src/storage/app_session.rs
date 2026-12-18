@@ -1,6 +1,6 @@
 //! Repositories to interact with all kinds of sessions
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::{BrowserSession, Clock, Session, User};
 
 use crate::{Page, Pagination, repository_impl};
@@ -42,7 +42,7 @@ pub struct AppSessionFilter<'a> {
     browser_session: Option<&'a BrowserSession>,
     state: Option<AppSessionState>,
     device_id: Option<&'a str>,
-    last_active_before: Option<DateTime<Utc>>,
+    last_active_before: Option<Timestamp>,
 }
 
 impl<'a> AppSessionFilter<'a> {
@@ -93,7 +93,7 @@ impl<'a> AppSessionFilter<'a> {
 
     /// Only return sessions with a last active time before the given time
     #[must_use]
-    pub fn with_last_active_before(mut self, last_active_before: DateTime<Utc>) -> Self {
+    pub fn with_last_active_before(mut self, last_active_before: Timestamp) -> Self {
         self.last_active_before = Some(last_active_before);
         self
     }
@@ -102,7 +102,7 @@ impl<'a> AppSessionFilter<'a> {
     ///
     /// Returns [`None`] if no client filter was set
     #[must_use]
-    pub fn last_active_before(&self) -> Option<DateTime<Utc>> {
+    pub fn last_active_before(&self) -> Option<Timestamp> {
         self.last_active_before
     }
 

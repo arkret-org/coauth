@@ -1,6 +1,6 @@
 //! Durable DPoP proof replay repository.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 
 use crate::repository_impl;
 
@@ -10,9 +10,9 @@ pub struct NewDpopJtiReplay {
     /// SHA-256 digest of the caller-supplied `jti`.
     pub jti_digest: String,
     /// Time the verifier accepted the proof.
-    pub seen_at: DateTime<Utc>,
+    pub seen_at: Timestamp,
     /// Replay-window expiry. The row can be pruned after this instant.
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 repository_impl! {

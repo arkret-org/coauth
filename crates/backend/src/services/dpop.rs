@@ -31,38 +31,39 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
+use arkret_canonical::Timestamp;
 use arkret_signatures::dpop::{DpopVerificationRequest, VerifiedDpopProof, verify_dpop_proof};
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::{NewDpopJtiReplay, RepositoryAccess as _, RepositoryFactory as _};
 use coauth_jose::jwk::PublicJsonWebKey;
 use coauth_storage_postgres::PgRepositoryFactory;
+use jiff::SignedDuration;
 use thiserror::Error;
 use tokio::sync::Mutex;
 
 /// Accepted proof freshness and future-clock leeway (`ak.dpop.freshness.v1`).
-const MAX_PROOF_AGE: Duration = Duration::seconds(30);
-const MAX_FUTURE_SKEW: Duration = Duration::seconds(30);
+const MAX_PROOF_AGE: SignedDuration = SignedDuration::from_secs(30);
+const MAX_FUTURE_SKEW: SignedDuration = SignedDuration::from_secs(30);
 
 /// Inclusive upper bound of the already verified proof's existing iat window.
 /// This is host-local timing evidence, never a token or a caller assertion.
 pub(crate) fn verified_proof_valid_through(
     proof: &VerifiedDpopProof,
-) -> Result<DateTime<Utc>, DpopError> {
-    DateTime::from_timestamp(proof.claims.iat, 0)
-        .and_then(|issued| issued.checked_add_signed(MAX_PROOF_AGE))
+) -> Result<Timestamp, DpopError> {
+    arkret_canonical::Timestamp::from_parts(proof.claims.iat, 0)
+        .and_then(|issued| issued.checked_add(MAX_PROOF_AGE))
         .ok_or_else(|| arkret_signatures::dpop::DpopVerificationError::IssuedAtOutOfRange.into())
 }
 
 /// Preserve the SDK's inclusive iat boundaries and future-clock leeway after
 /// blocking native admission work, without rechecking any historical inner PoP.
 pub(crate) fn require_proof_fresh_at(
-    valid_through: DateTime<Utc>,
-    now: DateTime<Utc>,
+    valid_through: Timestamp,
+    now: Timestamp,
 ) -> Result<(), DpopError> {
     let valid_from = valid_through
-        .checked_sub_signed(MAX_PROOF_AGE)
-        .and_then(|issued| issued.checked_sub_signed(MAX_FUTURE_SKEW))
+        .checked_sub(MAX_PROOF_AGE)
+        .and_then(|issued| issued.checked_sub(MAX_FUTURE_SKEW))
         .ok_or(arkret_signatures::dpop::DpopVerificationError::IssuedAtOutOfRange)?;
     if now < valid_from || now > valid_through {
         return Err(arkret_signatures::dpop::DpopVerificationError::IssuedAtOutOfRange.into());
@@ -117,7 +118,7 @@ pub trait JtiReplayStore: Send + Sync + std::fmt::Debug {
     async fn check_and_record(
         &self,
         jti: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         ttl: StdDuration,
     ) -> Result<(), DpopError>;
 }
@@ -127,7 +128,7 @@ pub trait JtiReplayStore: Send + Sync + std::fmt::Debug {
 /// a shared backend in multi-replica production.
 #[derive(Debug)]
 pub struct InMemoryJtiStore {
-    seen: Mutex<HashMap<String, DateTime<Utc>>>,
+    seen: Mutex<HashMap<String, Timestamp>>,
     max_entries: usize,
 }
 
@@ -145,7 +146,7 @@ impl JtiReplayStore for InMemoryJtiStore {
     async fn check_and_record(
         &self,
         jti: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         ttl: StdDuration,
     ) -> Result<(), DpopError> {
         let mut guard = self.seen.lock().await;
@@ -158,7 +159,8 @@ impl JtiReplayStore for InMemoryJtiStore {
                 "in-memory DPoP replay store capacity exhausted".to_owned(),
             ));
         }
-        let expiry = now + Duration::from_std(ttl).expect("NONCE_TTL fits in chrono::Duration");
+        let expiry =
+            now + SignedDuration::try_from(ttl).expect("NONCE_TTL fits in jiff::SignedDuration");
         guard.insert(jti.to_owned(), expiry);
         Ok(())
     }
@@ -190,10 +192,11 @@ impl JtiReplayStore for RepositoryJtiStore {
     async fn check_and_record(
         &self,
         jti: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         ttl: StdDuration,
     ) -> Result<(), DpopError> {
-        let expires_at = now + Duration::from_std(ttl).expect("NONCE_TTL fits in chrono::Duration");
+        let expires_at =
+            now + SignedDuration::try_from(ttl).expect("NONCE_TTL fits in jiff::SignedDuration");
         let jti_digest = dpop_jti_digest(jti);
         let mut repo = self
             .repository_factory
@@ -271,7 +274,7 @@ impl DpopVerifier {
     pub(crate) async fn check_and_record_replay_key(
         &self,
         key: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         ttl: StdDuration,
     ) -> Result<(), DpopError> {
         self.jti_store.check_and_record(key, now, ttl).await
@@ -299,7 +302,7 @@ impl DpopVerifier {
         dpop_header: &str,
         htm: &str,
         htu: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         access_token: Option<&str>,
     ) -> Result<VerifiedDpopProof, DpopError> {
         let verification = Self::verify_without_replay(dpop_header, htm, htu, now, access_token)?;
@@ -317,7 +320,7 @@ impl DpopVerifier {
         dpop_header: &str,
         htm: &str,
         htu: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
         access_token: Option<&str>,
     ) -> Result<VerifiedDpopProof, DpopError> {
         let trimmed = dpop_header.trim();
@@ -356,12 +359,12 @@ impl DpopVerifier {
     }
 }
 
-pub(crate) fn dpop_replay_record(jti: &str, now: DateTime<Utc>) -> NewDpopJtiReplay {
+pub(crate) fn dpop_replay_record(jti: &str, now: Timestamp) -> NewDpopJtiReplay {
     NewDpopJtiReplay {
         jti_digest: dpop_jti_digest(jti),
         seen_at: now,
         expires_at: now
-            + Duration::from_std(NONCE_TTL).expect("NONCE_TTL fits in chrono::Duration"),
+            + SignedDuration::try_from(NONCE_TTL).expect("NONCE_TTL fits in jiff::SignedDuration"),
     }
 }
 
@@ -507,13 +510,13 @@ mod tests {
 
     #[test]
     fn delayed_admission_preserves_verified_iat_boundaries_and_checked_arithmetic() {
-        let issued = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let issued = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let claims = VerifiedDpopClaims {
             jti: "last-admission-window".into(),
             htm: "POST".into(),
             htu: "https://example.test/issue".into(),
-            iat: issued.timestamp(),
+            iat: issued.as_second(),
             ath: None,
             nonce: None,
         };
@@ -527,8 +530,8 @@ mod tests {
             DpopVerifier::verify_without_replay(&proof, "POST", &claims.htu, now, None).unwrap();
         }
         for now in [
-            issued - MAX_FUTURE_SKEW - Duration::nanoseconds(1),
-            through + Duration::nanoseconds(1),
+            issued - MAX_FUTURE_SKEW - SignedDuration::from_nanos(1),
+            through + SignedDuration::from_nanos(1),
         ] {
             assert!(require_proof_fresh_at(through, now).is_err());
             assert!(
@@ -539,18 +542,18 @@ mod tests {
         let mut impossible = verified;
         impossible.claims.iat = i64::MAX;
         assert!(verified_proof_valid_through(&impossible).is_err());
-        assert!(require_proof_fresh_at(DateTime::<Utc>::MIN_UTC, issued).is_err());
+        assert!(require_proof_fresh_at(arkret_canonical::Timestamp::MIN, issued).is_err());
     }
 
     #[tokio::test]
     async fn verifies_well_formed_proof_and_extracts_jkt() {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-1".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
-            iat: now.timestamp(),
+            iat: now.as_second(),
             ath: None,
             nonce: None,
         };
@@ -573,12 +576,12 @@ mod tests {
     #[tokio::test]
     async fn rejects_replayed_jti() {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-replay".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
-            iat: now.timestamp(),
+            iat: now.as_second(),
             ath: None,
             nonce: None,
         };
@@ -611,12 +614,12 @@ mod tests {
     #[tokio::test]
     async fn rejects_htm_mismatch() {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-htm".to_owned(),
             htm: "GET".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
-            iat: now.timestamp(),
+            iat: now.as_second(),
             ath: None,
             nonce: None,
         };
@@ -643,12 +646,12 @@ mod tests {
     #[tokio::test]
     async fn rejects_iat_outside_skew() {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-iat".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
-            iat: (now - Duration::seconds(600)).timestamp(),
+            iat: (now - SignedDuration::from_secs(600)).as_second(),
             ath: None,
             nonce: None,
         };
@@ -675,13 +678,13 @@ mod tests {
     #[tokio::test]
     async fn enforces_ath_when_access_token_present() {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let token = "some-access-token";
         let claims = VerifiedDpopClaims {
             jti: "test-jti-ath".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
-            iat: now.timestamp(),
+            iat: now.as_second(),
             ath: Some(dpop_access_token_hash(token)),
             nonce: None,
         };
@@ -703,12 +706,12 @@ mod tests {
     #[tokio::test]
     async fn rejects_ath_for_a_different_access_token() {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
             jti: "test-jti-ath-mismatch".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
-            iat: now.timestamp(),
+            iat: now.as_second(),
             ath: Some(dpop_access_token_hash("bound-access-token")),
             nonce: None,
         };

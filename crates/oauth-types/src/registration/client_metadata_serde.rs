@@ -1,7 +1,7 @@
-use chrono::Duration;
 use coauth_iana::jose::{JsonWebEncryptionAlg, JsonWebEncryptionEnc, JsonWebSignatureAlg};
 use coauth_iana::oauth::OAuthClientAuthenticationMethod;
 use coauth_jose::jwk::PublicJsonWebKeySet;
+use jiff::SignedDuration;
 use language_tags::LanguageTag;
 use serde::de::{self, DeserializeOwned, MapAccess, Visitor};
 use serde::ser::SerializeMap;
@@ -125,8 +125,8 @@ struct FlatFields {
     request_object_signing_alg: Option<JsonWebSignatureAlg>,
     request_object_encryption_alg: Option<JsonWebEncryptionAlg>,
     request_object_encryption_enc: Option<JsonWebEncryptionEnc>,
-    #[serde_as(as = "Option<DurationSeconds<i64>>")]
-    default_max_age: Option<Duration>,
+    #[serde(with = "arkret_canonical::timestamp::duration_seconds::option")]
+    default_max_age: Option<SignedDuration>,
     require_auth_time: Option<bool>,
     default_acr_values: Option<Vec<String>>,
     initiate_login_uri: Option<Url>,

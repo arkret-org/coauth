@@ -55,7 +55,9 @@ fn empty() -> SessionRevokeRequestBody {
         target_session_grant_id: None,
         target_device_id: None,
         all_sessions: None,
-        request_id: arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64),
+        request_id: arkret_wire::RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond() as u64,
+        ),
     }
 }
 
@@ -200,7 +202,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
         &arkret_signatures::webvh::RealmActorInceptionInput {
             principal_endpoint: &endpoint,
             local_id: "revoke-sdk",
-            version_created_at: Utc::now(),
+            version_created_at: arkret_canonical::Timestamp::now(),
             root_seed: &[82; 32],
             next_root_public_key_multibase: "z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG",
             controller_public_key: &lifecycle_key.verifying_key().to_bytes(),
@@ -245,12 +247,12 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
         crate::services::did_binding::policy_digest(&state.arkret_config).unwrap(),
         None,
         &crate::services::did_binding::high_risk_freshness(),
-        Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .unwrap();
     let mut repo = state.repository().await.unwrap();
     crate::services::did_binding::shared_verified_did_binding_store()
-        .persist(&mut repo, &binding, Utc::now())
+        .persist(&mut repo, &binding, arkret_canonical::Timestamp::now())
         .await
         .unwrap();
     repo.save().await.unwrap();
@@ -271,7 +273,9 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
 
     let mut request = empty();
     request.target_session_grant_id = Some(foreign.grant_id.clone());
-    request.request_id = arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64);
+    request.request_id = arkret_wire::RequestId::new_v7_at(
+        arkret_canonical::Timestamp::now().as_millisecond() as u64,
+    );
     let before = footprint(&pool).await;
     refusal(
         sdk.session_grant_revoke(&grant.grant_id, &request)
@@ -300,7 +304,9 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     assert_eq!(footprint(&pool).await, before);
     assert!(active(&state, &target.grant_id).await);
 
-    request.request_id = arkret_wire::RequestId::new_v7_at(Utc::now().timestamp_millis() as u64);
+    request.request_id = arkret_wire::RequestId::new_v7_at(
+        arkret_canonical::Timestamp::now().as_millisecond() as u64,
+    );
     let attempt = sdk
         .prepare_session_grant_revoke(&grant.grant_id, &request)
         .unwrap();

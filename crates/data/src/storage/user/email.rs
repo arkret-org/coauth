@@ -258,7 +258,7 @@ repository_impl! {
             &mut self,
             rng: &mut (dyn RngCore + Send),
             clock: &dyn Clock,
-            duration: chrono::Duration,
+            duration: jiff::SignedDuration,
             authentication: &UserEmailAuthentication,
             code: String,
         ) -> Result<UserEmailAuthenticationCode, Self::Error>;

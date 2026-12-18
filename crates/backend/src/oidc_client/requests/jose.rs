@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_jose::claims::{self, TimeOptions};
 use coauth_jose::jwk::PublicJsonWebKeySet;
@@ -177,7 +177,7 @@ pub fn verify_signed_jwt<'a>(
 pub fn verify_id_token<'a>(
     id_token: &'a str,
     verification_data: JwtVerificationData<'_>,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<IdToken<'a>, IdTokenError> {
     let id_token = verify_signed_jwt(id_token, verification_data)?;
 

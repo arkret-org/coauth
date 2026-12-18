@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::Timestamp;
 use diesel::QueryableByName;
 use diesel::sql_types::{
     Array, BigInt, Bool, Bytea, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid,
@@ -15,6 +15,7 @@ use diesel::sql_types::{
 use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
 use horme::{OptionalExtension as _, RunQueryDsl as _};
+use jiff::SignedDuration;
 use thiserror::Error;
 use ulid::Ulid;
 use uuid::Uuid;
@@ -26,7 +27,7 @@ use webauthn_rs::{Webauthn, WebauthnBuilder};
 
 pub type WebauthnServiceHandle = Arc<dyn WebauthnService>;
 
-const CHALLENGE_TTL: Duration = Duration::minutes(10);
+const CHALLENGE_TTL: SignedDuration = SignedDuration::from_mins(10);
 const MAX_LABEL_CHARS: usize = 80;
 const REGISTRATION_KIND: &str = "registration";
 const AUTHENTICATION_KIND: &str = "authentication";
@@ -43,9 +44,9 @@ pub struct WebauthnCredentialRecord {
     pub backup_eligible: bool,
     pub backup_state: bool,
     pub user_verified: bool,
-    pub created_at: DateTime<Utc>,
-    pub last_used_at: Option<DateTime<Utc>>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub last_used_at: Option<Timestamp>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug)]
@@ -119,7 +120,7 @@ pub trait WebauthnService: Send + Sync {
         username: &str,
         display_name: &str,
         binding_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<CeremonyStart<CreationChallengeResponse>, WebauthnError>;
 
     async fn register_finish(
@@ -129,14 +130,14 @@ pub trait WebauthnService: Send + Sync {
         binding_id: &str,
         attestation: &RegisterPublicKeyCredential,
         label: Option<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<WebauthnCredentialRecord, WebauthnError>;
 
     async fn auth_start(
         &self,
         account_id: Ulid,
         binding_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<CeremonyStart<RequestChallengeResponse>, WebauthnError>;
 
     async fn auth_finish(
@@ -144,7 +145,7 @@ pub trait WebauthnService: Send + Sync {
         ceremony_id: Ulid,
         binding_id: &str,
         assertion: &PublicKeyCredential,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<WebauthnAuthentication, WebauthnError>;
 
     async fn list(&self, account_id: Ulid) -> Result<Vec<WebauthnCredentialRecord>, WebauthnError>;
@@ -160,7 +161,7 @@ pub trait WebauthnService: Send + Sync {
         &self,
         account_id: Ulid,
         credential_id: Ulid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), WebauthnError>;
 }
 
@@ -232,7 +233,7 @@ impl PgWebauthnService {
         kind: &str,
         binding_id: &str,
         state: &S,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<Ulid, WebauthnError> {
         let id = Uuid::now_v7();
         let expires_at = now + CHALLENGE_TTL;
@@ -271,7 +272,7 @@ impl PgWebauthnService {
         ceremony_id: Ulid,
         kind: &str,
         binding_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(Ulid, S), WebauthnError> {
         let mut conn = self.connection();
         let row = diesel::sql_query(
@@ -332,11 +333,11 @@ struct CredentialRow {
     #[diesel(sql_type = Bool)]
     user_verified: bool,
     #[diesel(sql_type = Timestamptz)]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    last_used_at: Option<DateTime<Utc>>,
+    last_used_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    revoked_at: Option<DateTime<Utc>>,
+    revoked_at: Option<Timestamp>,
 }
 
 #[derive(QueryableByName)]
@@ -457,7 +458,7 @@ impl WebauthnService for PgWebauthnService {
         username: &str,
         display_name: &str,
         binding_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<CeremonyStart<CreationChallengeResponse>, WebauthnError> {
         let existing = self.load_passkeys(account_id).await?;
         let exclude: Vec<CredentialID> = existing.iter().map(|pk| pk.cred_id().clone()).collect();
@@ -480,7 +481,7 @@ impl WebauthnService for PgWebauthnService {
         binding_id: &str,
         attestation: &RegisterPublicKeyCredential,
         label: Option<String>,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<WebauthnCredentialRecord, WebauthnError> {
         let label = normalize_label(label)?;
         let (ceremony_account_id, state): (Ulid, PasskeyRegistration) = self
@@ -548,7 +549,7 @@ impl WebauthnService for PgWebauthnService {
         &self,
         account_id: Ulid,
         binding_id: &str,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<CeremonyStart<RequestChallengeResponse>, WebauthnError> {
         let passkeys = self.load_passkeys(account_id).await?;
         if passkeys.is_empty() {
@@ -566,7 +567,7 @@ impl WebauthnService for PgWebauthnService {
         ceremony_id: Ulid,
         binding_id: &str,
         assertion: &PublicKeyCredential,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<WebauthnAuthentication, WebauthnError> {
         let (account_id, state): (Ulid, PasskeyAuthentication) = self
             .consume_ceremony(ceremony_id, AUTHENTICATION_KIND, binding_id, now)
@@ -701,7 +702,7 @@ impl WebauthnService for PgWebauthnService {
         &self,
         account_id: Ulid,
         credential_id: Ulid,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<(), WebauthnError> {
         let mut conn = self.connection();
         horme::transaction(&mut conn, async move |conn| {
@@ -875,7 +876,7 @@ mod tests {
         let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
             return;
         };
-        let now = Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let account_id = Uuid::now_v7();
         let mut conn = pool.get().await.unwrap();
         diesel::sql_query("INSERT INTO users (id, localpart, created_at) VALUES ($1, $2, $3)")
@@ -995,7 +996,7 @@ mod tests {
                 expired,
                 AUTHENTICATION_KIND,
                 "browser-a",
-                now + CHALLENGE_TTL + Duration::seconds(1),
+                now + CHALLENGE_TTL + SignedDuration::from_secs(1),
             )
             .await;
         assert!(matches!(expired_result, Err(WebauthnError::NoChallenge(_))));

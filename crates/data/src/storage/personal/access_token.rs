@@ -1,7 +1,7 @@
-use chrono::Duration;
 use coauth_data::Clock;
 use coauth_data::personal::PersonalAccessToken;
 use coauth_data::personal::session::PersonalSession;
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use ulid::Ulid;
 
@@ -81,7 +81,7 @@ repository_impl! {
             clock: &dyn Clock,
             session: &PersonalSession,
             access_token: &str,
-            expires_after: Option<Duration>,
+            expires_after: Option<SignedDuration>,
         ) -> Result<PersonalAccessToken, Self::Error>;
 
         /// Revoke an access token

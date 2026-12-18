@@ -1,8 +1,8 @@
 //! PostgreSQL implementation of the accountability grant repository.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::accountability::{
     AccountabilityGrant, AccountabilityGrantRepository, AccountabilitySubjectKind,
     AccountabilitySubjectRevocation, NewAccountabilityGrant,
@@ -357,18 +357,18 @@ struct AccountabilityGrantRow {
     capabilities: Vec<String>,
     capabilities_digest: String,
     reason: Option<String>,
-    issued_at: DateTime<Utc>,
-    revoked_at: Option<DateTime<Utc>>,
+    issued_at: Timestamp,
+    revoked_at: Option<Timestamp>,
     revoked_reason: Option<String>,
     raw_payload_digest: String,
     coland_fanout_state: String,
     coland_fanout_idempotency_key: String,
     coland_fanout_payload: serde_json::Value,
     coland_fanout_attempt: i32,
-    coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    coland_fanout_next_retry_at: Option<Timestamp>,
     coland_fanout_dead_letter_reason: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl TryFrom<AccountabilityGrantRow> for AccountabilityGrant {
@@ -417,16 +417,16 @@ struct InsertableAccountabilityGrant {
     capabilities: Vec<String>,
     capabilities_digest: String,
     reason: Option<String>,
-    issued_at: DateTime<Utc>,
+    issued_at: Timestamp,
     raw_payload_digest: String,
     coland_fanout_state: String,
     coland_fanout_idempotency_key: String,
     coland_fanout_payload: serde_json::Value,
     coland_fanout_attempt: i32,
-    coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    coland_fanout_next_retry_at: Option<Timestamp>,
     coland_fanout_dead_letter_reason: Option<String>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -436,9 +436,9 @@ struct SubjectRevocationRow {
     subject_kind: String,
     subject_id: DidCoreId,
     reason: String,
-    revoked_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    revoked_at: Timestamp,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 impl TryFrom<SubjectRevocationRow> for AccountabilitySubjectRevocation {
@@ -472,9 +472,9 @@ struct InsertableSubjectRevocation {
     subject_kind: String,
     subject_id: DidCoreId,
     reason: String,
-    revoked_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
-    updated_at: DateTime<Utc>,
+    revoked_at: Timestamp,
+    created_at: Timestamp,
+    updated_at: Timestamp,
 }
 
 #[async_trait]

@@ -1,5 +1,5 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::DidCoreId;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::Ulid;
@@ -23,9 +23,9 @@ pub struct AccountabilityGrant {
     /// Optional human-readable reason.
     pub reason: Option<String>,
     /// Grant issuance timestamp.
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
     /// Timestamp when this grant was revoked.
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
     /// Reason recorded when this grant was revoked.
     pub revoked_reason: Option<String>,
     /// `sha256:<hex>` digest of the canonical fan-out payload.
@@ -39,13 +39,13 @@ pub struct AccountabilityGrant {
     /// Current fan-out attempt count.
     pub coland_fanout_attempt: i32,
     /// Next retry timestamp, if a retry is scheduled.
-    pub coland_fanout_next_retry_at: Option<DateTime<Utc>>,
+    pub coland_fanout_next_retry_at: Option<Timestamp>,
     /// Terminal failure reason, if fan-out entered dead-letter state.
     pub coland_fanout_dead_letter_reason: Option<String>,
     /// Row creation timestamp.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Row update timestamp.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }
 
 /// Durable coland fan-out state for an accountability grant.
@@ -152,9 +152,9 @@ pub struct AccountabilitySubjectRevocation {
     /// Revocation reason.
     pub reason: String,
     /// Timestamp when the subject was revoked.
-    pub revoked_at: DateTime<Utc>,
+    pub revoked_at: Timestamp,
     /// Row creation timestamp.
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     /// Row update timestamp.
-    pub updated_at: DateTime<Utc>,
+    pub updated_at: Timestamp,
 }

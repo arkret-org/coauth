@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
-use chrono::Utc;
 use coauth_email_types::Mailbox;
 use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -165,9 +164,9 @@ impl AwsSesProvider {
             .expect("AWS SES endpoint must contain a hostname");
         let body = body.unwrap_or_default();
         let payload_digest = hex_sha256(body.as_bytes());
-        let now = Utc::now();
-        let amz_date = now.format("%Y%m%dT%H%M%SZ").to_string();
-        let date_stamp = now.format("%Y%m%d").to_string();
+        let now = arkret_canonical::Timestamp::now();
+        let amz_date = now.utc_datetime().strftime("%Y%m%dT%H%M%SZ").to_string();
+        let date_stamp = now.utc_datetime().strftime("%Y%m%d").to_string();
 
         let mut canonical_headers = BTreeMap::from([
             ("host".to_owned(), host.to_owned()),

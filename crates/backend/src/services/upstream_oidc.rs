@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_config::ArkretConfig;
 use coauth_data::{UpstreamOAuthProvider, UrlBuilder};
 use coauth_jose::claims::{self, TokenHash};
@@ -142,7 +142,7 @@ pub trait UpstreamOidcService: Send + Sync {
         // mirroring the local-issuer nonce binding. `None`/empty disables the
         // check (the upstream provider did not issue a nonce-bound id_token).
         expected_nonce: Option<&str>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         rng: &mut coauth_data::BoxRng,
     ) -> Result<FederatedOidcExchange, String>;
 }
@@ -384,7 +384,7 @@ impl UpstreamOidcService for DefaultUpstreamOidcService {
         redirect_uri: Url,
         code_verifier: &str,
         expected_nonce: Option<&str>,
-        now: DateTime<Utc>,
+        now: Timestamp,
         rng: &mut coauth_data::BoxRng,
     ) -> Result<FederatedOidcExchange, String> {
         let client_credentials = crate::handlers::upstream_oauth::client_credentials_for_provider(

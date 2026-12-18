@@ -242,8 +242,8 @@ mod tests {
         SecurityRotationAaApprovalPurpose, SecurityRotationContinuationBasis,
     };
     use arkret_wire::AccountId;
-    use chrono::{Duration, Utc};
     use ed25519_dalek::Verifier as _;
+    use jiff::SignedDuration;
 
     use super::*;
 
@@ -268,7 +268,8 @@ mod tests {
 
     #[test]
     fn security_rotation_approval_create_and_continue_sign_and_verify() {
-        let now = arkret_canonical::normalize_timestamp_canonical(Utc::now());
+        let now =
+            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
         let issuer = DidCoreId::new("ak:did_core:webvh:z6mkstation").unwrap();
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
         let verifying_key = signing_key.verifying_key();
@@ -296,10 +297,10 @@ mod tests {
                 prepared_plan_digest: sample_hash('a'),
                 accepted_steps_digest: sample_hash('d'),
                 accepted_step_count: 2,
-                previous_window_expires_at: now - Duration::seconds(10),
+                previous_window_expires_at: now - SignedDuration::from_secs(10),
                 remaining_work_commitment: sample_hash('e'),
             },
-            execution_window_expires_at: now + Duration::minutes(10),
+            execution_window_expires_at: now + SignedDuration::from_mins(10),
         };
         continue_req.validate(now).unwrap();
         let continue_digest = continue_req.derive_request_intent_digest(&issuer).unwrap();
@@ -319,7 +320,7 @@ mod tests {
                 purpose:
                     SecurityRotationAaApprovalPurpose::SecurityRotationContinueIrreversiblePrefix,
                 issued_at: now,
-                expires_at: now + Duration::minutes(5),
+                expires_at: now + SignedDuration::from_mins(5),
                 verification_method: arkret_wire::DidUrl::new(
                     "did:webvh:z6mkstation:auth.example#account-authority",
                 )
@@ -332,7 +333,7 @@ mod tests {
 
         continue_req.validate_response(&approval).unwrap();
         let mut changed = approval.clone();
-        changed.execution_window_expires_at = Some(now + Duration::minutes(9));
+        changed.execution_window_expires_at = Some(now + SignedDuration::from_mins(9));
         assert!(continue_req.validate_response(&changed).is_err());
         let encoded = serde_json::to_value(&approval).unwrap();
         assert_eq!(

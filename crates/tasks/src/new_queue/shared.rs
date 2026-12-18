@@ -1,6 +1,6 @@
-use chrono::Duration;
 use coauth_data::RepositoryError;
 use coauth_storage_postgres::DatabaseError;
+use jiff::SignedDuration;
 use thiserror::Error;
 
 /// Errors that can occur while operating the queue worker.
@@ -22,7 +22,7 @@ pub enum QueueRunnerError {
     Database(#[from] DatabaseError),
 
     #[error("Invalid schedule expression")]
-    InvalidSchedule(#[from] cron::error::Error),
+    InvalidSchedule(#[from] jiff_cron::error::Error),
 
     #[error("Worker is not the leader")]
     NotLeader,
@@ -58,11 +58,11 @@ pub(super) const RETRY_POLICY: arkret_retry::RetryPolicy = arkret_retry::RetryPo
 pub(super) const MAX_ATTEMPTS: usize = RETRY_POLICY.max_retries() as usize;
 
 /// Compute the back-off delay for a given attempt number.
-pub(super) fn retry_delay(attempt: usize) -> Duration {
+pub(super) fn retry_delay(attempt: usize) -> SignedDuration {
     let retry = u32::try_from(attempt).unwrap_or(u32::MAX);
     let mut jitter = arkret_retry::Jitter::from_seed(retry_jitter_seed(retry));
-    Duration::from_std(RETRY_POLICY.delay(retry, &mut jitter))
-        .unwrap_or_else(|_| Duration::seconds(0))
+    SignedDuration::try_from(RETRY_POLICY.delay(retry, &mut jitter))
+        .unwrap_or_else(|_| SignedDuration::from_secs(0))
 }
 
 /// Per-call jitter seed so concurrent workers retrying the same attempt number

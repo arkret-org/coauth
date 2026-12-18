@@ -81,7 +81,7 @@ async fn expired_reservation_can_be_reclaimed_and_stale_worker_cannot_overwrite_
         .unwrap()
         .unwrap();
     repo.save().await.unwrap();
-    clock.advance(Duration::seconds(119));
+    clock.advance(jiff::SignedDuration::from_secs(119));
     let mut repo = factory.create().await.unwrap();
     assert!(
         repo.notification()
@@ -90,7 +90,7 @@ async fn expired_reservation_can_be_reclaimed_and_stale_worker_cannot_overwrite_
             .unwrap()
             .is_none()
     );
-    clock.advance(Duration::seconds(1));
+    clock.advance(jiff::SignedDuration::from_secs(1));
     let fresh = repo
         .notification()
         .claim_due_delivery(&clock)
@@ -109,7 +109,7 @@ async fn expired_reservation_can_be_reclaimed_and_stale_worker_cannot_overwrite_
     repo.cancel().await.unwrap();
     assert_eq!(get(&factory, delivery.id).await, fresh);
 
-    clock.advance(Duration::minutes(2));
+    clock.advance(jiff::SignedDuration::from_mins(2));
     let mut rng = ChaChaRng::seed_from_u64(2);
     assert!(
         process_single_delivery(&factory, &clock, &urls(), &mut rng, async |request| {
@@ -175,7 +175,7 @@ async fn blocked_provider_releases_only_slot_and_lost_ack_never_resends() {
         busy.cancel().await.unwrap();
     }
     let stale = get(&factory, delivery.id).await;
-    clock.advance(Duration::minutes(2));
+    clock.advance(jiff::SignedDuration::from_mins(2));
     for expected in [true, false] {
         assert_eq!(
             process_single_delivery(&factory, &clock, &urls, &mut rng, async |_| panic!(
@@ -244,7 +244,7 @@ async fn explicit_rejection_retries_only_after_the_deadline() {
     );
     assert_eq!(
         get(&factory, delivery.id).await.next_retry_at,
-        Some(clock.now() + Duration::seconds(30))
+        Some(clock.now() + jiff::SignedDuration::from_secs(30))
     );
     assert!(
         !process_single_delivery(&factory, &clock, &urls(), &mut rng, async |_| panic!(
@@ -253,7 +253,7 @@ async fn explicit_rejection_retries_only_after_the_deadline() {
         .await
         .unwrap()
     );
-    clock.advance(Duration::seconds(30));
+    clock.advance(jiff::SignedDuration::from_secs(30));
     assert!(
         process_single_delivery(&factory, &clock, &urls(), &mut rng, async |_| Ok(
             Default::default()

@@ -143,7 +143,7 @@ async fn legacy_and_fresh_encrypted_rows_are_read_by_actual_secret_consumers() {
                     method: &OAuthClientAuthenticationMethod::ClientSecretBasic,
                     client: &client,
                     expected_audience: "https://auth.example/token",
-                    now: chrono::Utc::now(),
+                    now: arkret_canonical::Timestamp::now(),
                     replay_store: &replay_store,
                 },
             )

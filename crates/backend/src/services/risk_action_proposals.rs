@@ -10,8 +10,8 @@
 
 use std::sync::Arc;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use diesel::QueryableByName;
 use diesel::sql_types::{Int4, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
 use diesel_async::pooled_connection::deadpool::{Object as PooledConnection, Pool as DieselPool};
@@ -69,7 +69,7 @@ pub struct ApprovalProof {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     /// When the approval was recorded.
-    pub recorded_at: DateTime<Utc>,
+    pub recorded_at: Timestamp,
 }
 
 #[derive(Clone, Debug)]
@@ -83,11 +83,11 @@ pub struct RiskActionProposalRecord {
     pub state: ProposalState,
     pub approval_proofs: Vec<ApprovalProof>,
     pub required_approvals: u32,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    pub approved_at: Option<DateTime<Utc>>,
-    pub executed_at: Option<DateTime<Utc>>,
-    pub cancelled_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+    pub approved_at: Option<Timestamp>,
+    pub executed_at: Option<Timestamp>,
+    pub cancelled_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,7 +98,7 @@ pub struct CreateProposal {
     pub reason: String,
     pub ticket: Option<String>,
     pub required_approvals: u32,
-    pub now: DateTime<Utc>,
+    pub now: Timestamp,
 }
 
 #[derive(Debug, Error)]
@@ -157,13 +157,13 @@ pub trait RiskActionProposalsService: Send + Sync {
     async fn mark_executed(
         &self,
         id: Ulid,
-        executed_at: DateTime<Utc>,
+        executed_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
 
     async fn cancel(
         &self,
         id: Ulid,
-        cancelled_at: DateTime<Utc>,
+        cancelled_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
 }
 
@@ -193,15 +193,15 @@ struct ProposalRow {
     #[diesel(sql_type = Int4)]
     required_approvals: i32,
     #[diesel(sql_type = Timestamptz)]
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
     #[diesel(sql_type = Timestamptz)]
-    updated_at: DateTime<Utc>,
+    updated_at: Timestamp,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    approved_at: Option<DateTime<Utc>>,
+    approved_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    executed_at: Option<DateTime<Utc>>,
+    executed_at: Option<Timestamp>,
     #[diesel(sql_type = Nullable<Timestamptz>)]
-    cancelled_at: Option<DateTime<Utc>>,
+    cancelled_at: Option<Timestamp>,
 }
 
 impl ProposalRow {
@@ -452,7 +452,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
     async fn mark_executed(
         &self,
         id: Ulid,
-        executed_at: DateTime<Utc>,
+        executed_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
         let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
 
@@ -512,7 +512,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
     async fn cancel(
         &self,
         id: Ulid,
-        cancelled_at: DateTime<Utc>,
+        cancelled_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
         let mut tx = ProposalTx::begin(&self.pool).await?;
         let existing = diesel::sql_query(

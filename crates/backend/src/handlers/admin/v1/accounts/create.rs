@@ -5,11 +5,11 @@
 //! Creation endpoints: `POST /accounts` and `POST /accounts/batch-invite`.
 
 use arkret_wire::{ConsentScope, DidCoreId};
-use chrono::Duration;
 use coauth_config::ArkretConfig;
 use coauth_data::audit::{AdminOperation, NewAdminOperationLog};
 use coauth_data::{BoxClock, BoxRepository};
 use coauth_principal::ConnectorProvisionRequest;
+use jiff::SignedDuration;
 use rand::distributions::{Alphanumeric, DistString};
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -281,7 +281,7 @@ pub async fn mint_registration_tokens(
 
     let expires_at = parameters
         .expires_in_hours
-        .and_then(|h| Duration::try_hours(h as i64))
+        .and_then(|h| jiff::SignedDuration::from_secs(h as i64).checked_mul(3600))
         .map(|d| clock.now() + d);
 
     let mut tokens = Vec::with_capacity(parameters.count as usize);

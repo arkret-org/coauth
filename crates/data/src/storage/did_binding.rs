@@ -33,7 +33,7 @@
 //! it made every lookup miss and filed every rotation as a parallel row nobody
 //! could reach. It stays a binding field inside the payload.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde_json::Value;
 
 use crate::repository_impl;
@@ -67,7 +67,7 @@ pub struct VerifiedDidBindingRow {
     /// dimension only.
     pub history_head: Option<String>,
     /// Hard expiry. `None` means the acceptance never hard-expires.
-    pub expires_at: Option<DateTime<Utc>>,
+    pub expires_at: Option<Timestamp>,
     /// The serialized `AcceptedDidBinding`. Opaque to this layer.
     pub accepted: Value,
 }
@@ -126,7 +126,7 @@ repository_impl! {
         async fn get(
             &mut self,
             key: &VerifiedDidBindingKeyColumns,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<Option<VerifiedDidBindingRow>, Self::Error>;
 
         /// Insert or replace one acceptance, and opportunistically drop rows that
@@ -138,7 +138,7 @@ repository_impl! {
         async fn upsert(
             &mut self,
             row: VerifiedDidBindingRow,
-            now: DateTime<Utc>,
+            now: Timestamp,
         ) -> Result<(), Self::Error>;
 
         /// Delete the one row filed under `key`; returns whether it existed.
@@ -173,7 +173,7 @@ repository_impl! {
         /// # Errors
         ///
         /// Returns [`Self::Error`] if the underlying repository fails.
-        async fn prune_expired(&mut self, now: DateTime<Utc>) -> Result<usize, Self::Error>;
+        async fn prune_expired(&mut self, now: Timestamp) -> Result<usize, Self::Error>;
     }
 }
 

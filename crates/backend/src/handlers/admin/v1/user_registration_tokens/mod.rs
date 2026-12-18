@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::RepositoryAccess;
 use coauth_data::audit::AdminOperation;
 use coauth_data::user::UserRegistrationTokenFilter;
@@ -33,7 +33,7 @@ pub struct AddRequestBody {
 
     /// Point in time after which the token is no longer valid. Never expires
     /// when absent.
-    expires_at: Option<DateTime<Utc>>,
+    expires_at: Option<Timestamp>,
 }
 
 /// Create a new user-registration token.
@@ -347,7 +347,7 @@ pub struct UpdateRequestBody {
         deserialize_with = "nullable_field"
     )]
     #[expect(clippy::option_option)]
-    expires_at: Option<Option<DateTime<Utc>>>,
+    expires_at: Option<Option<Timestamp>>,
 
     /// Updated usage cap, or `null` to remove the limit
     #[expect(clippy::option_option)]

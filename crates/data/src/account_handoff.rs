@@ -1,7 +1,7 @@
 //! Durable state for canonical account handoff and first-principal binding.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::WebOrigin;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::Ulid;
@@ -16,10 +16,10 @@ pub struct ControllerGateAttestationIssuance {
     pub agent_authority_id: arkret_identifiers::DidCoreId,
     pub canonical_outcome: Option<Vec<u8>>,
     pub outcome_digest: Option<arkret_identifiers::Hash>,
-    pub attestation_expires_at: Option<DateTime<Utc>>,
-    pub retained_until: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-    pub committed_at: Option<DateTime<Utc>>,
+    pub attestation_expires_at: Option<Timestamp>,
+    pub retained_until: Timestamp,
+    pub created_at: Timestamp,
+    pub committed_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug)]
@@ -28,8 +28,8 @@ pub struct NewControllerGateAttestationIssuance {
     pub canonical_intent_digest: arkret_identifiers::Hash,
     pub principal_id: arkret_identifiers::DidCoreId,
     pub agent_authority_id: arkret_identifiers::DidCoreId,
-    pub retained_until: DateTime<Utc>,
-    pub now: DateTime<Utc>,
+    pub retained_until: Timestamp,
+    pub now: Timestamp,
 }
 
 #[derive(Clone, Debug)]
@@ -112,10 +112,10 @@ pub struct AccountHandoffCreationAttempt {
     pub authorization_checkpoint: Option<AccountHandoffAuthorizationCheckpoint>,
     pub canonical_outcome: Option<Vec<u8>>,
     pub outcome_digest: Option<arkret_identifiers::Hash>,
-    pub retained_until: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
-    pub authorized_at: Option<DateTime<Utc>>,
-    pub committed_at: Option<DateTime<Utc>>,
+    pub retained_until: Timestamp,
+    pub created_at: Timestamp,
+    pub authorized_at: Option<Timestamp>,
+    pub committed_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug)]
@@ -129,8 +129,8 @@ pub struct NewAccountHandoffCreationAttempt {
     pub client_id: String,
     pub authorization_code_digest: arkret_identifiers::Hash,
     pub dpop_jti_digest: arkret_identifiers::Hash,
-    pub retained_until: DateTime<Utc>,
-    pub now: DateTime<Utc>,
+    pub retained_until: Timestamp,
+    pub now: Timestamp,
 }
 
 #[derive(Clone, Debug)]
@@ -164,10 +164,10 @@ pub struct AccountHandoffGrant {
     pub cnf_jkt: String,
     pub allowed_operations: [arkret_models_identity::AccountHandoffAllowedOperation; 6],
     pub account_handoff_grant: String,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
-    pub revoked_at: Option<DateTime<Utc>>,
-    pub consumed_at: Option<DateTime<Utc>>,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub revoked_at: Option<Timestamp>,
+    pub consumed_at: Option<Timestamp>,
 }
 
 /// Immutable candidate and the two authenticated request identities.
@@ -187,14 +187,12 @@ pub struct DevicePairingExchange {
 #[derive(Clone, Debug)]
 pub struct DevicePairingPendingRecord {
     pub exchange: Option<DevicePairingExchange>,
-    pub device_pairing_request_id:
-        arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub device_pairing_request_id: arkret_models_kernel::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
     pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
-    pub device_metadata:
-        Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
+    pub device_metadata: Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
     pub gate_audience_uri: String,
     pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     /// Only an uncommitted insert lacks a public state.
@@ -206,7 +204,7 @@ pub struct DevicePairingPendingRecord {
     pub admission: Option<DevicePairingAdmissionRecord>,
     pub authorized_device_id: Option<arkret_identifiers::DeviceId>,
     pub authorized_event_ref: Option<arkret_wire::EventId>,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -237,8 +235,7 @@ pub struct DevicePairingAdmissionRecord {
 
 #[derive(Clone, Debug)]
 pub struct NewDevicePairingAdmission {
-    pub device_pairing_request_id:
-        arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub device_pairing_request_id: arkret_models_kernel::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub approving_account_id: arkret_wire::AccountId,
     pub approving_device_id: arkret_identifiers::DeviceId,
@@ -276,19 +273,17 @@ pub struct NewDevicePairingPendingRecord {
     pub stage_idempotency_key: String,
     pub stage_request_digest: arkret_identifiers::Hash,
     pub stage_outcome: Vec<u8>,
-    pub device_pairing_request_id:
-        arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    pub device_pairing_request_id: arkret_models_kernel::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
     pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
-    pub device_metadata:
-        Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
+    pub device_metadata: Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
     pub gate_audience_uri: String,
     pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
-    pub expires_at: DateTime<Utc>,
-    pub retained_until: DateTime<Utc>,
-    pub created_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
+    pub retained_until: Timestamp,
+    pub created_at: Timestamp,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -358,10 +353,10 @@ pub struct AccountHandoffGrantInput {
     pub risk_decision: IdentityCreationLeaseRiskDecision,
     pub cnf_jkt: String,
     pub account_handoff_grant: String,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
     pub lease_id: String,
-    pub lease_expires_at: DateTime<Utc>,
+    pub lease_expires_at: Timestamp,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -377,7 +372,7 @@ pub struct IdentityCreationLeaseRecord {
     pub lease_id: String,
     pub holder_jkt: String,
     pub fence: u64,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub reserved_identity: Option<arkret_models_identity::ReservedIdentityCreation>,
     pub state: arkret_models_identity::IdentityCreationLeaseState,
     pub registry_receipt: Option<arkret_models_identity::DidOperationSubmitResponseBody>,
@@ -393,8 +388,8 @@ pub struct IdentityCreationLeaseRecord {
     pub binding_receipt: Option<arkret_models_identity::AccountBindingReceipt>,
     pub register_reservation: Option<IdentityCreationRegisterReservation>,
     pub register_ledger: Option<IdentityCreationRegisterLedger>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl IdentityCreationLeaseRecord {
@@ -459,7 +454,7 @@ pub enum AccountHandoffCreation {
     Busy {
         grant: AccountHandoffGrant,
         retry_after_ms: u64,
-        expires_at: DateTime<Utc>,
+        expires_at: Timestamp,
     },
     Bound {
         grant: AccountHandoffGrant,
@@ -503,7 +498,7 @@ pub struct IdentityBindingChallengeInput {
     pub origin: WebOrigin,
     pub trust_domain: arkret_identifiers::TrustDomainId,
     pub handoff_grant_id: Ulid,
-    pub challenge_ttl: chrono::Duration,
+    pub challenge_ttl: jiff::SignedDuration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -531,10 +526,10 @@ pub struct IdentityBindingChallengeRecord {
     pub audience_id: arkret_identifiers::DidCoreId,
     pub origin: WebOrigin,
     pub trust_domain: arkret_identifiers::TrustDomainId,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
-    pub consumed_at: Option<DateTime<Utc>>,
-    pub replaced_at: Option<DateTime<Utc>>,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
+    pub consumed_at: Option<Timestamp>,
+    pub replaced_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug)]
@@ -571,14 +566,14 @@ pub struct DidBindingChallengeInput {
     pub audience_id: arkret_identifiers::DidCoreId,
     pub origin: WebOrigin,
     pub trust_domain: arkret_identifiers::TrustDomainId,
-    pub issued_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 #[derive(Clone, Debug)]
 pub struct DidBindingChallengeRecord {
     pub input: DidBindingChallengeInput,
-    pub consumed_at: Option<DateTime<Utc>>,
+    pub consumed_at: Option<Timestamp>,
     pub register_request_digest: Option<arkret_identifiers::Hash>,
     pub register_outcome:
         Option<Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>>,

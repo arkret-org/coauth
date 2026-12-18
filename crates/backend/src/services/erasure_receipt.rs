@@ -46,7 +46,7 @@ pub async fn verify_erasure_receipt(
     did_resolver: &dyn DidResolverService,
     binding_store: &crate::services::did_binding::DurableVerifiedDidBindingStore,
     receipt: &ErasureReceipt,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<(), ErasureReceiptVerificationError> {
     receipt.validate_minimal()?;
     let proof_payload = receipt.canonical_proof_input()?;
@@ -113,7 +113,7 @@ pub async fn verify_erasure_receipt_package(
     did_resolver: &dyn DidResolverService,
     binding_store: &crate::services::did_binding::DurableVerifiedDidBindingStore,
     package: &ErasureReceiptPackage,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<(), ErasureReceiptVerificationError> {
     package.validate_bindings()?;
     verify_erasure_receipt(

@@ -5,14 +5,14 @@
 use std::str::FromStr as _;
 
 use anyhow::Context;
-use arkret_canonical::format_timestamp_canonical;
-use chrono::{DateTime, Duration, Utc};
+use arkret_canonical::{Timestamp, format_timestamp_canonical};
 use coauth_data::TokenType;
 use coauth_data::personal::PersonalSessionFilter;
 use coauth_data::personal::session::PersonalSessionOwner;
 use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
 use coauth_oauth_types::scope::{Scope, ScopeToken};
 use coauth_principal::ConnectorAdmin;
+use jiff::SignedDuration;
 use salvo::prelude::*;
 use serde::Deserialize;
 use tracing::error;
@@ -124,7 +124,7 @@ pub async fn add_session(
             &new_session,
             &raw_token,
             body.expires_in
-                .map(|secs| Duration::seconds(i64::from(secs))),
+                .map(|secs| SignedDuration::from_secs(i64::from(secs))),
         )
         .await?;
 
@@ -241,11 +241,11 @@ pub struct FilterParams {
 
     /// Upper bound on the access-token expiry timestamp
     #[serde(rename = "filter[expires_before]")]
-    expires_before: Option<DateTime<Utc>>,
+    expires_before: Option<Timestamp>,
 
     /// Lower bound on the access-token expiry timestamp
     #[serde(rename = "filter[expires_after]")]
-    expires_after: Option<DateTime<Utc>>,
+    expires_after: Option<Timestamp>,
 
     /// Whether the access token carries an expiry at all
     #[serde(rename = "filter[expires]")]
@@ -501,7 +501,7 @@ pub async fn regenerate_session(
             &entry,
             &new_token_str,
             body.expires_in
-                .map(|secs| Duration::seconds(i64::from(secs))),
+                .map(|secs| SignedDuration::from_secs(i64::from(secs))),
         )
         .await?;
 
@@ -581,11 +581,11 @@ pub async fn revoke_session(
 mod tests {
     use std::collections::BTreeSet;
 
-    use chrono::Duration;
     use coauth_data::personal::session::PersonalSessionOwner;
     use coauth_oauth_types::scope::{OPENID, Scope};
     use hyper::{Request, StatusCode};
     use insta::assert_json_snapshot;
+    use jiff::SignedDuration;
     use serde_json::{Value, json};
     use ulid::Ulid;
 
@@ -852,12 +852,14 @@ mod tests {
                 &state.clock,
                 &sess_a,
                 "mpt_hiss",
-                Some(Duration::days(42)),
+                Some(jiff::SignedDuration::from_hours((42) * 24)),
             )
             .await
             .unwrap();
 
-        state.clock.advance(Duration::days(1));
+        state
+            .clock
+            .advance(jiff::SignedDuration::from_hours((1) * 24));
 
         let sess_b = repo
             .personal_session()
@@ -877,7 +879,7 @@ mod tests {
                 &state.clock,
                 &sess_b,
                 "mpt_scratch",
-                Some(Duration::days(21)),
+                Some(jiff::SignedDuration::from_hours((21) * 24)),
             )
             .await
             .unwrap();
@@ -887,7 +889,9 @@ mod tests {
             .await
             .unwrap();
 
-        state.clock.advance(Duration::days(1));
+        state
+            .clock
+            .advance(jiff::SignedDuration::from_hours((1) * 24));
 
         let sess_c = repo
             .personal_session()
@@ -907,7 +911,7 @@ mod tests {
                 &state.clock,
                 &sess_c,
                 "mpt_meow",
-                Some(Duration::days(14)),
+                Some(jiff::SignedDuration::from_hours((14) * 24)),
             )
             .await
             .unwrap();
@@ -1136,7 +1140,7 @@ mod tests {
 
         let sess_id = created_body["data"]["id"].as_str().unwrap();
 
-        state.clock.advance(Duration::minutes(3));
+        state.clock.advance(SignedDuration::from_mins(3));
 
         let request = Request::post(format!(
             "/_coauth/admin/personal-sessions/{sess_id}/regenerate"
@@ -1227,7 +1231,7 @@ mod tests {
         ))
         .bearer(&token)
         .empty();
-        let before = chrono::Utc::now();
+        let before = arkret_canonical::Timestamp::now();
         let response = state.request(request).await;
         response.assert_status(StatusCode::OK);
         let body: serde_json::Value = response.json();
@@ -1278,7 +1282,9 @@ mod tests {
 
         repo.save().await.unwrap();
 
-        state.clock.advance(Duration::try_minutes(1).unwrap());
+        state
+            .clock
+            .advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
 
         let request = Request::post(format!(
             "/_coauth/admin/personal-sessions/{}/revoke",

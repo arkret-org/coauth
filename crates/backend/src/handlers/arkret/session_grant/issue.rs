@@ -33,7 +33,7 @@ async fn reserve_issue_operation(
     depot: &Depot,
     body: &SessionGrantRequestBody,
     holder_jkt: &str,
-    expires_at_cap: Option<chrono::DateTime<chrono::Utc>>,
+    expires_at_cap: Option<arkret_canonical::Timestamp>,
 ) -> Result<Result<SessionGrantOperation, Vec<u8>>, ArkretRouteError> {
     let exact_request = exact_session_grant_intent(body)?;
     let canonical_intent = arkret_canonical::canonical_json_bytes(&serde_json::json!({
@@ -65,7 +65,7 @@ async fn reserve_issue_operation(
                 "account_id": arkret_wire::AccountId::new(request.principal_id.clone(), request.audience_id.clone()),
                 "request_id": request.request_id,
             }),
-            Some(chrono::Duration::minutes(15)),
+            Some(jiff::SignedDuration::from_mins(15)),
         ),
         SessionGrantRequestBody::Agent(request) => (
             arkret_models_identity::SessionGrantProofKind::AgentKeyProof,
@@ -98,7 +98,8 @@ async fn reserve_issue_operation(
     // Tombstones must outlive both the issued credential and ordinary delayed
     // retry horizons. A committed operation can still retain its canonical
     // outcome longer in storage policy; this is the minimum requested here.
-    let retained_until = now + depot.arkret_config()?.session_grant_ttl + chrono::Duration::days(7);
+    let retained_until =
+        now + depot.arkret_config()?.session_grant_ttl + jiff::SignedDuration::from_hours((7) * 24);
     let issuer_id = owning_station_id_for(&depot.arkret_config()?);
     let mut rng = crate::handlers::make_rng();
     let mut repo = depot.repo().await?;
@@ -176,7 +177,7 @@ async fn reserve_issue_operation(
 async fn retained_issue_outcome(
     repo: &mut coauth_data::BoxRepository,
     operation: SessionGrantOperation,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<Vec<u8>, ArkretRouteError> {
     let grant_id = operation.result_grant_id.as_ref().ok_or_else(|| {
         ArkretRouteError::coded(
@@ -361,7 +362,7 @@ async fn validate_issue_replay_caller(
     outcome: &[u8],
     holder_jkt: &str,
     handoff_token: Option<&str>,
-) -> Result<chrono::DateTime<chrono::Utc>, ArkretRouteError> {
+) -> Result<arkret_canonical::Timestamp, ArkretRouteError> {
     let response: SessionGrantResponseBody = serde_json::from_slice(outcome)?;
     let config = depot.arkret_config()?;
     let issuer = owning_station_id_for(&config);
@@ -443,7 +444,17 @@ fn require_recovery_candidate_policy(
         policy.allow_recovery_reactivation,
         policy.allow_restricted_recovery_candidates,
     ) {
-        return Err(ArkretRouteError::coded(StatusCode::FORBIDDEN, if status == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending { arkret_wire::ErrorCode::ACCOUNT_ERASED } else { arkret_wire::ErrorCode::FAILED_PRECONDITION }, "current account lifecycle or local policy forbids a restricted recovery candidate"));
+        return Err(ArkretRouteError::coded(
+            StatusCode::FORBIDDEN,
+            if status
+                == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending
+            {
+                arkret_wire::ErrorCode::ACCOUNT_ERASED
+            } else {
+                arkret_wire::ErrorCode::FAILED_PRECONDITION
+            },
+            "current account lifecycle or local policy forbids a restricted recovery candidate",
+        ));
     }
     Ok(())
 }
@@ -453,7 +464,7 @@ async fn validate_recovery_handoff_request_before_reservation(
     handoff_token: &str,
     holder_jkt: &str,
     body: &RecoverySessionGrantRequestBody,
-) -> Result<chrono::DateTime<chrono::Utc>, ArkretRouteError> {
+) -> Result<arkret_canonical::Timestamp, ArkretRouteError> {
     use coauth_data::storage::user::BrowserSessionRepository as _;
     use coauth_data::user::UserRepository as _;
 
@@ -526,7 +537,7 @@ async fn validate_recovery_handoff_request_before_reservation(
 async fn consume_recovery_dpop_jti(
     depot: &Depot,
     dpop: &arkret_signatures::dpop::VerifiedDpopProof,
-    replay_deadline: chrono::DateTime<chrono::Utc>,
+    replay_deadline: arkret_canonical::Timestamp,
 ) -> Result<(), ArkretRouteError> {
     let clock = crate::handlers::make_clock();
     let now = arkret_canonical::normalize_timestamp_canonical(clock.now());
@@ -575,8 +586,8 @@ fn validate_human_issue_proof_before_reservation(
     holder_jkt: &str,
 ) -> Result<(), ArkretRouteError> {
     let proof = &body.accepted_device_possession_proof;
-    let now = arkret_canonical::normalize_timestamp_canonical(chrono::Utc::now());
-    if proof.issued_at > now + chrono::Duration::minutes(5) || proof.expires_at <= now {
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    if proof.issued_at > now + jiff::SignedDuration::from_mins(5) || proof.expires_at <= now {
         return Err(ArkretRouteError::coded(
             StatusCode::UNAUTHORIZED,
             arkret_wire::ReasonCode::PROOF_INVALID,
@@ -1193,7 +1204,7 @@ fn require_agent_request_binding(
 async fn consume_agent_replay_dpop(
     depot: &Depot,
     binding: &crate::handlers::account::auth::DpopSessionBinding,
-    replay_deadline: chrono::DateTime<chrono::Utc>,
+    replay_deadline: arkret_canonical::Timestamp,
 ) -> Result<(), ArkretRouteError> {
     let mut repo = depot.repo().await?;
     if !repo
@@ -1646,10 +1657,10 @@ pub(crate) fn map_oidc_exchange_error(
 }
 
 fn bounded_issue_expiry(
-    now: chrono::DateTime<chrono::Utc>,
-    ttl: chrono::Duration,
-    cap: Option<chrono::DateTime<chrono::Utc>>,
-) -> chrono::DateTime<chrono::Utc> {
+    now: arkret_canonical::Timestamp,
+    ttl: jiff::SignedDuration,
+    cap: Option<arkret_canonical::Timestamp>,
+) -> arkret_canonical::Timestamp {
     // Freeze the same canonical precision before both reservation and signing.
     // PostgreSQL handoff timestamps may contain microseconds; rounding down
     // preserves the authority's expiry bound without changing frozen material.
@@ -1666,15 +1677,15 @@ mod tests {
 
     #[test]
     fn recovery_handoff_expiry_is_frozen_at_signed_precision() {
-        let now = chrono::DateTime::parse_from_rfc3339("2026-09-08T01:00:00.123Z")
-            .unwrap()
-            .to_utc();
-        let cap = chrono::DateTime::parse_from_rfc3339("2026-09-08T01:05:00.456789Z")
-            .unwrap()
-            .to_utc();
-        let reserved = bounded_issue_expiry(now, chrono::Duration::minutes(15), Some(cap));
+        let now = "2026-09-08T01:00:00.123Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap();
+        let cap = "2026-09-08T01:05:00.456789Z"
+            .parse::<arkret_canonical::Timestamp>()
+            .unwrap();
+        let reserved = bounded_issue_expiry(now, jiff::SignedDuration::from_mins(15), Some(cap));
         assert!(reserved <= cap);
-        assert_eq!(reserved.timestamp_subsec_nanos(), 456_000_000);
+        assert_eq!(reserved.subsec_nanosecond(), 456_000_000);
         let seed = SessionGrantIssuanceSeed::new(
             arkret_identifiers::SessionGrantId::new_v7_at(1_794_657_600_000),
             arkret_identifiers::SessionGrantSecret::from_bytes([0x23; 32]),

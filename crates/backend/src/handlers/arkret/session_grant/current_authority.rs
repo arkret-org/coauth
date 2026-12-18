@@ -1,5 +1,5 @@
 //! Current qualification for byte-exact issuer outcome delivery, never new issuance.
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_data::user::PrincipalDidRepository as _;
 use coauth_data::{RepositoryAccess as _, SessionGrant};
 use salvo::prelude::*;
@@ -8,8 +8,8 @@ use super::acquire_private_current_device_admission;
 use crate::handlers::arkret::*;
 
 pub(crate) fn require_outer_dpop_fresh(
-    valid_through: DateTime<Utc>,
-    now: DateTime<Utc>,
+    valid_through: Timestamp,
+    now: Timestamp,
 ) -> Result<(), ArkretRouteError> {
     crate::services::dpop::require_proof_fresh_at(valid_through, now).map_err(|error| {
         ArkretRouteError::coded(
@@ -21,8 +21,8 @@ pub(crate) fn require_outer_dpop_fresh(
 }
 
 pub(crate) fn require_current_authority_fresh(
-    deadline: DateTime<Utc>,
-    now: DateTime<Utc>,
+    deadline: Timestamp,
+    now: Timestamp,
 ) -> Result<(), ArkretRouteError> {
     if now >= deadline {
         return Err(ArkretRouteError::coded(
@@ -36,7 +36,7 @@ pub(crate) fn require_current_authority_fresh(
 
 pub(crate) fn current_agent_key_expiry(
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
-) -> Result<Option<DateTime<Utc>>, ArkretRouteError> {
+) -> Result<Option<Timestamp>, ArkretRouteError> {
     view.current_key_authorization
         .reducer_input()
         .and_then(|event| {
@@ -58,8 +58,8 @@ pub(crate) async fn acquire_current_replay_authority(
     grant: &SessionGrant,
     holder_jkt: &str,
     intent_digest: arkret_wire::Hash,
-    now: DateTime<Utc>,
-) -> Result<DateTime<Utc>, ArkretRouteError> {
+    now: Timestamp,
+) -> Result<Timestamp, ArkretRouteError> {
     let mut valid_until = grant.expires_at;
     let config = depot.arkret_config()?;
     if grant.issuer_id != crate::services::station_trust::owning_station_id_for(&config)

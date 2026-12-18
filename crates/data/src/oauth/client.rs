@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_iana::oauth::OAuthClientAuthenticationMethod;
 use coauth_jose::jwk::PublicJsonWebKeySet;
@@ -288,7 +288,7 @@ impl Client {
     }
 
     #[doc(hidden)]
-    pub fn samples(now: DateTime<Utc>, rng: &mut impl RngCore) -> Vec<Client> {
+    pub fn samples(now: Timestamp, rng: &mut impl RngCore) -> Vec<Client> {
         vec![
             // A client with all the URIs set
             Self {

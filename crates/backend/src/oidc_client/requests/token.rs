@@ -14,7 +14,7 @@
 
 //! Requests for the Token endpoint.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_oauth_types::requests::{AccessTokenRequest, AccessTokenResponse};
 use http::header::ACCEPT;
 use mime::APPLICATION_JSON;
@@ -50,7 +50,7 @@ pub async fn request_access_token(
     client_credentials: ClientCredentials,
     token_endpoint: &Url,
     request: AccessTokenRequest,
-    now: DateTime<Utc>,
+    now: Timestamp,
     rng: &mut impl Rng,
 ) -> Result<AccessTokenResponse, TokenRequestError> {
     // Never log the full request body: it carries the single-use authorization

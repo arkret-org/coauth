@@ -22,8 +22,8 @@ use crate::handlers::arkret::is_allowed_session_grant_audience;
 /// "at least covers the proof expiry plus a replay grace window"). A consumed
 /// challenge stays in the replay table until `proof.expires_at + this` so a
 /// replay landing right after expiry is still rejected.
-const AGENT_PROOF_REPLAY_GRACE: chrono::Duration = chrono::Duration::minutes(5);
-const AGENT_REFRESH_PROOF_MAX_WINDOW: chrono::Duration = chrono::Duration::minutes(5);
+const AGENT_PROOF_REPLAY_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
+const AGENT_REFRESH_PROOF_MAX_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
 /// Rebuild the SDK refresh-intent digest from already-typed coordinates.
 ///
 /// The inputs stay in their protocol types the whole way: the SDK signature is
@@ -50,7 +50,7 @@ fn agent_session_refresh_request_digest(
 /// Spec ceiling on the default agent session TTL (AKP-0008 §4.6 / key-management
 /// §3.6.1: default SHOULD be ≤ 15 minutes). coauth caps the agent branch to
 /// this regardless of the (human-oriented) `arkret.session_grant_ttl`.
-pub const AGENT_SESSION_MAX_TTL: chrono::Duration = chrono::Duration::minutes(15);
+pub const AGENT_SESSION_MAX_TTL: jiff::SignedDuration = jiff::SignedDuration::from_mins(15);
 
 /// Read the owning Station's private controller selection for a newly minted
 /// session only. These observations never authorize an action at a later cut.
@@ -128,7 +128,7 @@ pub struct AgentSessionAuthorization {
     /// not an unsigned field in the `SessionGrantResponseBody` wire DTO.
     pub scope_details: serde_json::Map<String, serde_json::Value>,
     /// Capped agent session TTL (≤ 15 min).
-    pub ttl: chrono::Duration,
+    pub ttl: jiff::SignedDuration,
 }
 
 /// Validate the runtime-key proof used to rotate an existing Agent session.
@@ -163,7 +163,7 @@ where
     let now = clock.now();
     if expires_at <= issued_at
         || expires_at - issued_at > AGENT_REFRESH_PROOF_MAX_WINDOW
-        || issued_at > now + chrono::Duration::seconds(30)
+        || issued_at > now + jiff::SignedDuration::from_secs(30)
         || now >= expires_at
     {
         return Err(AgentAuthRejection::ProofInvalid.into());
@@ -790,7 +790,7 @@ where
 fn validate_current_agent_key_binding(
     retained: &coauth_data::agent_key::AgentKeyAuthorization,
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
     agent_id: &str,
     method: &str,
     audience: &str,
@@ -838,7 +838,7 @@ fn validate_current_agent_key_binding(
 
 fn validate_agent_key_authorization_binding(
     authorization: &coauth_data::agent_key::AgentKeyAuthorization,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
     agent_id: &str,
     verification_method: &str,
     audience: &str,
@@ -885,7 +885,7 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
     session_scope: &[String],
     _encrypter: &coauth_keyring::Encrypter,
     _arkret_config: &ArkretConfig,
-    now: chrono::DateTime<chrono::Utc>,
+    now: arkret_canonical::Timestamp,
 ) -> Result<String, AgentAuthRejection> {
     validate_issuer_signer_evidence_delivery(view)?;
     let current_event = view
@@ -1943,7 +1943,7 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
             method,
             serde_json::from_value(serde_json::to_value(jwk).unwrap()).unwrap(),
             control_commit_id.clone(),
-            chrono::Utc::now(),
+            arkret_canonical::Timestamp::now(),
         )
         .unwrap();
     let _evidence_ref = evidence.signer_evidence_ref().unwrap();
@@ -1957,7 +1957,7 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
             station_id.clone(),
         )),
         serde_json::json!({"ok": true}),
-        chrono::Utc::now(),
+        arkret_canonical::Timestamp::now(),
     )
     .unwrap();
     auth_event.event_id = auth_event_ref.clone();
@@ -1974,14 +1974,14 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
         governance_generation: 0,
         event_ref: auth_event_ref.clone(),
         authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(auth_event_ref),
-        committed_at: chrono::Utc::now(),
+        committed_at: arkret_canonical::Timestamp::now(),
         producer_signer_fact_digest: Some(sample_hash(9)),
         signature: arkret_wire::DetachedObjectSignature {
             verification_method: arkret_wire::DidUrl::new(
                 "did:web:station.example#notary-key".to_owned(),
             )
             .unwrap(),
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             signature: arkret_wire::Base64UrlString::new("A".repeat(86)).unwrap(),
         },
     };
@@ -2346,7 +2346,7 @@ mod tests {
     }
 
     fn agent_key_authorization(
-        now: chrono::DateTime<chrono::Utc>,
+        now: arkret_canonical::Timestamp,
     ) -> coauth_data::agent_key::AgentKeyAuthorization {
         coauth_data::agent_key::AgentKeyAuthorization {
             id: coauth_data::Ulid::from_string("01J44Q10GR4AMTFZEEF936DTCM").unwrap(),
@@ -2367,7 +2367,7 @@ mod tests {
             agent_key_scope: canonical_agent_key_scope(),
             audience: vec!["https://arkret.example/_arkret".to_owned()],
             issued_at: now,
-            expires_at: Some(now + chrono::Duration::minutes(15)),
+            expires_at: Some(now + jiff::SignedDuration::from_mins(15)),
             pairing_request_id: "pairing_request:01970000-0000-7000-8000-000000000020".to_owned(),
             request_canonical_digest: format!("sha256:{}", "1".repeat(64)),
             revoked_at: None,
@@ -2389,7 +2389,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_accepts_active_matching_key() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let authorization = agent_key_authorization(now);
 
         validate_agent_key_authorization_binding(
@@ -2404,7 +2404,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_rejects_revoked_key() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut authorization = agent_key_authorization(now);
         authorization.revoked_at = Some(now);
 
@@ -2422,7 +2422,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_rejects_collision_quarantine() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut authorization = agent_key_authorization(now);
         authorization.quarantined_at = Some(now);
         authorization.quarantine_reason = Some("event_hash_collision".to_owned());
@@ -2440,7 +2440,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_rejects_key_before_coland_acceptance() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut authorization = agent_key_authorization(now);
         authorization.coland_fanout_state =
             coauth_data::accountability::AccountabilityGrantFanoutState::Queued;
@@ -2459,7 +2459,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_rejects_expired_authorization() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut authorization = agent_key_authorization(now);
         authorization.expires_at = Some(now);
 
@@ -2477,8 +2477,9 @@ mod tests {
 
     #[test]
     fn authorization_binding_accepts_non_expiring_authorization() {
-        let now = chrono::Utc::now();
-        let mut authorization = agent_key_authorization(now - chrono::Duration::days(365));
+        let now = arkret_canonical::Timestamp::now();
+        let mut authorization =
+            agent_key_authorization(now - jiff::SignedDuration::from_hours((365) * 24));
         authorization.expires_at = None;
 
         validate_agent_key_authorization_binding(
@@ -2493,7 +2494,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_rejects_revoked_key_before_expiry_check() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let mut authorization = agent_key_authorization(now);
         authorization.expires_at = Some(now);
         authorization.revoked_at = Some(now);
@@ -2513,7 +2514,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_rejects_wrong_audience() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let authorization = agent_key_authorization(now);
 
         let err = validate_agent_key_authorization_binding(
@@ -2530,7 +2531,7 @@ mod tests {
 
     #[test]
     fn authorization_binding_rejects_mismatched_verification_method() {
-        let now = chrono::Utc::now();
+        let now = arkret_canonical::Timestamp::now();
         let authorization = agent_key_authorization(now);
 
         let err = validate_agent_key_authorization_binding(
@@ -3060,11 +3061,16 @@ mod tests {
                     track_names: Vec::new(),
                 },
             proof: arkret_models_kernel::session_grants::AgentSessionGrantProof {
-              holder_jkt:arkret_canonical::base64url_encode([2u8;32]),
-              issuer_id:arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
-              operation_id:arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
-              http_method:"POST".into(),canonical_target_uri:"https://coland.example/_arkret/gate/account/session-grants".into(),
-                proof_kind: arkret_models_kernel::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
+                holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
+                issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+                operation_id:
+                    arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+                        .into(),
+                http_method: "POST".into(),
+                canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
+                    .into(),
+                proof_kind:
+                    arkret_models_kernel::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
                 challenge: "AAECAwQFBgcICQoLDA0ODw".to_owned(),
                 request_canonical_digest: arkret_identifiers::Hash::new(format!(
                     "sha256:{}",
@@ -3076,8 +3082,10 @@ mod tests {
                 issued_at: "2026-09-09T00:00:00.000Z".parse().unwrap(),
                 expires_at: "2026-09-09T00:05:00.000Z".parse().unwrap(),
                 signature: "signature-a".to_owned(),
-                verification_method:
-                    arkret_wire::DidUrl::new("did:web:agent.example#runtime-key-1").unwrap(),
+                verification_method: arkret_wire::DidUrl::new(
+                    "did:web:agent.example#runtime-key-1",
+                )
+                .unwrap(),
             },
         };
         let digest = canonical_session_grant_request_digest_without_signature(&body)

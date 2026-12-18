@@ -42,9 +42,9 @@ use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 
 use arc_swap::ArcSwap;
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
 use cedar_policy::{Authorizer, Context, Decision, Entities, EntityUid, PolicySet, Request};
-use chrono::{DateTime, Datelike, Timelike, Utc};
 use coauth_data::{Clock, PolicyData, SystemClock};
 
 use crate::policy::model::{
@@ -276,7 +276,7 @@ impl CedarEvaluator {
         &self,
         action_name: &str,
         input: &impl serde::Serialize,
-        now: DateTime<Utc>,
+        now: Timestamp,
     ) -> Result<EvaluationResult, EvaluationError> {
         self.validate_required_dynamic_data(action_name)?;
 
@@ -284,19 +284,19 @@ impl CedarEvaluator {
             serde_json::to_value(input).map_err(EvaluationError::Serialization)?;
 
         // Inject time context fields for time-based policy evaluation.
-        let day_of_week = match now.weekday() {
-            chrono::Weekday::Mon => "monday",
-            chrono::Weekday::Tue => "tuesday",
-            chrono::Weekday::Wed => "wednesday",
-            chrono::Weekday::Thu => "thursday",
-            chrono::Weekday::Fri => "friday",
-            chrono::Weekday::Sat => "saturday",
-            chrono::Weekday::Sun => "sunday",
+        let day_of_week = match now.utc_datetime().weekday() {
+            jiff::civil::Weekday::Monday => "monday",
+            jiff::civil::Weekday::Tuesday => "tuesday",
+            jiff::civil::Weekday::Wednesday => "wednesday",
+            jiff::civil::Weekday::Thursday => "thursday",
+            jiff::civil::Weekday::Friday => "friday",
+            jiff::civil::Weekday::Saturday => "saturday",
+            jiff::civil::Weekday::Sunday => "sunday",
         };
         if let serde_json::Value::Object(ref mut map) = context_json {
             map.insert(
                 "current_hour".to_owned(),
-                serde_json::Value::from(now.hour()),
+                serde_json::Value::from(now.utc_datetime().hour()),
             );
             map.insert(
                 "current_day_of_week".to_owned(),
@@ -304,7 +304,7 @@ impl CedarEvaluator {
             );
             map.insert(
                 "current_timestamp".to_owned(),
-                serde_json::Value::from(now.timestamp()),
+                serde_json::Value::from(now.as_second()),
             );
             if let Some(policy_data) = self.dynamic_data.as_ref().as_ref() {
                 map.insert("data".to_owned(), policy_data.data.as_ref().clone());
@@ -460,7 +460,6 @@ fn strip_json_nulls(value: &mut serde_json::Value) {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use chrono::TimeZone as _;
     use coauth_data::{Client, LocalizedClientMetadata, PolicyData};
     use coauth_oauth_types::scope::{OPENID, Scope};
     use ulid::Ulid;
@@ -471,7 +470,7 @@ mod tests {
     fn make_policy_data(value: serde_json::Value) -> PolicyData {
         PolicyData {
             id: Ulid::generate(),
-            created_at: Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             data: value.into(),
         }
     }
@@ -604,7 +603,8 @@ mod tests {
         };
         let input = sample_register_input(None);
 
-        let allowed_time = Utc.with_ymd_and_hms(2026, 12, 11, 12, 0, 0).unwrap();
+        let allowed_time =
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 12, 11, 12, 0, 0).unwrap();
         assert!(
             evaluator
                 .evaluate_action_at("register", &input, allowed_time)
@@ -613,7 +613,8 @@ mod tests {
         );
 
         for hour in [2, 22] {
-            let denied_time = Utc.with_ymd_and_hms(2026, 12, 11, hour, 0, 0).unwrap();
+            let denied_time =
+                arkret_canonical::Timestamp::from_utc_calendar(2026, 12, 11, hour, 0, 0).unwrap();
             let res = evaluator
                 .evaluate_action_at("register", &input, denied_time)
                 .unwrap();

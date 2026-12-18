@@ -7,12 +7,12 @@
 //! codmin can render the full organization control state from these DTOs
 //! without touching the database or parsing any product-private fields.
 
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{Did, DidCoreId};
 use arkret_models_kernel::{
     RealmOrganizationControlScope, RealmOrganizationIssuerRole, RealmOrganizationRelationship,
     RealmOrganizationStatus,
 };
-use chrono::{DateTime, Utc};
 pub use coauth_data_model::{OrganizationBootstrapAuthorization, OrganizationDelegationStatus};
 use serde::{Deserialize, Serialize};
 
@@ -44,8 +44,8 @@ pub struct OrganizationPrincipalControl {
     pub executed_by: Option<DidCoreId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bootstrap_proof_digest: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 impl From<coauth_data_model::OrganizationPrincipalControl> for OrganizationPrincipalControl {
@@ -95,16 +95,16 @@ pub struct OrganizationDelegation {
     #[cfg_attr(feature = "openapi", salvo(schema(value_type = Vec<String>)))]
     pub covered_control_scopes: Vec<RealmOrganizationControlScope>,
     pub status: OrganizationDelegationStatus,
-    pub valid_from: DateTime<Utc>,
+    pub valid_from: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub valid_until: Option<DateTime<Utc>>,
+    pub valid_until: Option<Timestamp>,
     #[cfg_attr(feature = "openapi", schemars(with = "String"))]
     #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub created_by: DidCoreId,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revoked_at: Option<DateTime<Utc>>,
+    pub revoked_at: Option<Timestamp>,
 }
 
 impl From<coauth_data_model::OrganizationDelegation> for OrganizationDelegation {
@@ -208,10 +208,10 @@ pub struct RecordOrganizationDelegationRequest {
     pub covered_control_scopes: Vec<RealmOrganizationControlScope>,
     /// Start of the validity window. Defaults to now when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub valid_from: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_from: Option<arkret_canonical::Timestamp>,
     /// End of the validity window. `None` means no expiry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_until: Option<arkret_canonical::Timestamp>,
 }
 
 /// Request body for
@@ -224,7 +224,7 @@ pub struct RecordOrganizationDelegationRequest {
 pub struct RenewOrganizationDelegationRequest {
     /// New validity-window end. `None` clears the expiry (no expiry).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub valid_until: Option<chrono::DateTime<chrono::Utc>>,
+    pub valid_until: Option<arkret_canonical::Timestamp>,
 }
 
 /// Request body for
@@ -284,9 +284,9 @@ pub struct IssueOrganizationStatementRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delegation_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub not_before: Option<chrono::DateTime<chrono::Utc>>,
+    pub not_before: Option<arkret_canonical::Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub expires_at: Option<arkret_canonical::Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub supersedes_statement_id: Option<String>,
     /// REQUIRED when `status == revoked`.

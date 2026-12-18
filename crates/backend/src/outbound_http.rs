@@ -711,10 +711,9 @@ fn retry_after_hint(response: &reqwest::Response) -> Option<Duration> {
     if let Ok(seconds) = raw.parse::<u64>() {
         return Some(Duration::from_secs(seconds));
     }
-    let deadline = chrono::DateTime::parse_from_rfc2822(raw).ok()?;
-    (deadline.with_timezone(&chrono::Utc) - chrono::Utc::now())
-        .to_std()
-        .ok()
+    let deadline =
+        arkret_canonical::Timestamp::from_jiff(jiff::fmt::rfc2822::parse(raw).ok()?.timestamp());
+    std::time::Duration::try_from(deadline - arkret_canonical::Timestamp::now()).ok()
 }
 
 /// A fresh per-call jitter seed, folding a monotonic counter into a wall-clock

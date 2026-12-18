@@ -1,7 +1,7 @@
 //! Durable single-outcome recovery-completion issuer projection.
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, Hash, TransactionId};
 use arkret_wire::{AccountId, CommittedEventRef};
-use chrono::{DateTime, Utc};
 
 /// The business key is the issuer, this operation, full Account and R.transaction_id.
 #[derive(Clone, PartialEq)]
@@ -18,7 +18,7 @@ pub struct RecoveryCompletionGrantIssuance {
     pub canonical_request: Vec<u8>,
     pub session_grant_operation_id: crate::Ulid,
     pub canonical_outcome: Vec<u8>,
-    pub issued_at: DateTime<Utc>,
+    pub issued_at: Timestamp,
 }
 
 impl std::fmt::Debug for RecoveryCompletionGrantIssuance {

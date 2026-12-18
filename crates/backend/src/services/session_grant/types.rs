@@ -1,9 +1,9 @@
+use arkret_canonical::Timestamp;
 use arkret_identifiers::{DeviceId, DidCoreId, EventId, SessionGrantId, SessionGrantSecret};
 use arkret_models_identity::{
     SessionGrantDeviceBinding, SessionGrantMetadata, SessionGrantProofKind,
 };
 use arkret_wire::DidUrl;
-use chrono::{DateTime, Utc};
 use coauth_data::{BrowserSession, LocalAccountId};
 use coauth_jose::jwk::PublicJsonWebKey;
 use serde::{Deserialize, Serialize};
@@ -17,8 +17,8 @@ pub struct SessionGrantMaterial {
     pub session_public_key: String,
     pub credential_class: String,
     pub expires_at: String,
-    pub expires_at_timestamp: DateTime<Utc>,
-    pub not_before_timestamp: DateTime<Utc>,
+    pub expires_at_timestamp: Timestamp,
+    pub not_before_timestamp: Timestamp,
     pub issuer_id: DidCoreId,
     pub account_id: arkret_wire::AccountId,
     pub subject_id: DidCoreId,
@@ -37,8 +37,8 @@ pub(crate) struct SessionGrantIssuanceSeed {
     pub grant_id: SessionGrantId,
     pub session_grant: SessionGrantSecret,
     pub session_id: String,
-    pub not_before: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
+    pub not_before: Timestamp,
+    pub expires_at: Timestamp,
 }
 
 impl SessionGrantIssuanceSeed {
@@ -46,10 +46,10 @@ impl SessionGrantIssuanceSeed {
     pub(crate) fn allocate(
         rng: &mut (dyn rand_core::RngCore + Send),
         session_id: impl Into<String>,
-        not_before: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        not_before: Timestamp,
+        expires_at: Timestamp,
     ) -> Result<Self, arkret_wire::WireError> {
-        let unix_ms = u64::try_from(not_before.timestamp_millis()).map_err(|_| {
+        let unix_ms = u64::try_from(not_before.as_millisecond()).map_err(|_| {
             arkret_wire::WireError::Protocol("issuer clock is outside UUIDv7 range".into())
         })?;
         let mut secret = [0_u8; 32];
@@ -67,8 +67,8 @@ impl SessionGrantIssuanceSeed {
         grant_id: SessionGrantId,
         session_grant: SessionGrantSecret,
         session_id: impl Into<String>,
-        not_before: DateTime<Utc>,
-        expires_at: DateTime<Utc>,
+        not_before: Timestamp,
+        expires_at: Timestamp,
     ) -> Result<Self, arkret_wire::WireError> {
         let not_before = arkret_canonical::normalize_timestamp_canonical(not_before);
         let expires_at = arkret_canonical::normalize_timestamp_canonical(expires_at);

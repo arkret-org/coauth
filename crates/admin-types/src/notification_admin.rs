@@ -11,7 +11,7 @@
 //! backend and the admin SPA into a compile error rather than a silent
 //! serde-default empty UI.
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
 
 // ── notification channels ───────────────────────────────────────────
@@ -143,9 +143,9 @@ pub struct PublishedTemplateOutcome {
     pub subject_template: Option<String>,
     #[serde(default)]
     pub body_template: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub published_at: Option<DateTime<Utc>>,
+    pub published_at: Option<Timestamp>,
 }
 
 #[cfg(test)]

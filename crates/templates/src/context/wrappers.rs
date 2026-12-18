@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use arkret_canonical::Timestamp;
 use coauth_i18n::Locale;
 use rand_chacha::ChaCha8Rng;
 use rand_core::{RngCore as Rng, SeedableRng};
@@ -23,7 +23,7 @@ pub trait TemplateContext: Serialize {
 
     /// Produce sample values for template validation.
     fn sample<R: Rng>(
-        now: DateTime<Utc>,
+        now: Timestamp,
         rng: &mut R,
         locales: &[Locale],
     ) -> BTreeMap<SampleIdentifier, Self>
@@ -87,7 +87,7 @@ impl<T> std::ops::Deref for WithLanguage<T> {
 
 impl<T: TemplateContext> TemplateContext for WithLanguage<T> {
     fn sample<R: Rng>(
-        now: DateTime<Utc>,
+        now: Timestamp,
         rng: &mut R,
         locales: &[Locale],
     ) -> BTreeMap<SampleIdentifier, Self>
@@ -131,7 +131,7 @@ impl Serialize for EmptyContext {
 
 impl TemplateContext for EmptyContext {
     fn sample<R: Rng>(
-        _now: DateTime<Utc>,
+        _now: Timestamp,
         _rng: &mut R,
         _locales: &[Locale],
     ) -> BTreeMap<SampleIdentifier, Self>

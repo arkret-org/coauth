@@ -9,7 +9,6 @@ pub use session::PgPersonalSessionRepository;
 
 #[cfg(test)]
 mod tests {
-    use chrono::Duration;
     use coauth_data::clock::MockClock;
     use coauth_data::personal::session::PersonalSessionOwner;
     use coauth_data::personal::{
@@ -18,6 +17,7 @@ mod tests {
     use coauth_data::user::UserRepository;
     use coauth_data::{Clock, Pagination, RepositoryAccess as _, RepositoryFactory as _};
     use coauth_oauth_types::scope::{OPENID, PROFILE, Scope};
+    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
 
@@ -219,7 +219,7 @@ mod tests {
                 &clock,
                 &session1,
                 "mpt_hiss",
-                Some(Duration::days(42)),
+                Some(jiff::SignedDuration::from_hours((42) * 24)),
             )
             .await
             .unwrap();
@@ -335,7 +335,7 @@ mod tests {
                 &clock,
                 &session,
                 FIRST_TOKEN,
-                Some(Duration::try_minutes(1).unwrap()),
+                Some(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap()),
             )
             .await
             .unwrap();
@@ -357,7 +357,7 @@ mod tests {
                         &clock,
                         &session,
                         FIRST_TOKEN,
-                        Some(Duration::try_minutes(1).unwrap()),
+                        Some(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap()),
                     )
                     .await
                     .is_err()
@@ -394,7 +394,7 @@ mod tests {
         // Token is currently valid
         assert!(token.is_valid(clock.now()));
 
-        clock.advance(Duration::try_minutes(1).unwrap());
+        clock.advance(jiff::SignedDuration::from_secs(1).checked_mul(60).unwrap());
         // Token should have expired
         assert!(!token.is_valid(clock.now()));
 

@@ -1,8 +1,9 @@
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Duration, Utc};
 use coauth_data::{AccessToken, AccessTokenState, Clock, Session, new_id};
 use diesel::prelude::*;
 use horme::{OptionalExtension, RunQueryDsl};
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use ulid::Ulid;
 use uuid::Uuid;
@@ -33,10 +34,10 @@ struct OAuthAccessTokenRow {
     id: Uuid,
     oauth_session_id: Uuid,
     access_token: String,
-    expires_at: Option<DateTime<Utc>>,
-    revoked_at: Option<DateTime<Utc>>,
-    first_used_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    expires_at: Option<Timestamp>,
+    revoked_at: Option<Timestamp>,
+    first_used_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl From<OAuthAccessTokenRow> for AccessToken {
@@ -65,8 +66,8 @@ struct NewOAuthAccessToken {
     id: Uuid,
     oauth_session_id: Uuid,
     access_token: String,
-    expires_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    expires_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 /// Row type for cleanup query results via raw SQL
@@ -75,7 +76,7 @@ struct CleanupResult {
     #[diesel(sql_type = diesel::sql_types::BigInt)]
     count: i64,
     #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>)]
-    last_ts: Option<DateTime<Utc>>,
+    last_ts: Option<Timestamp>,
 }
 
 #[async_trait]
@@ -132,7 +133,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         clock: &dyn Clock,
         session: &Session,
         access_token: String,
-        expires_after: Option<Duration>,
+        expires_after: Option<SignedDuration>,
     ) -> Result<AccessToken, Self::Error> {
         let created_at = clock.now();
         let expires_at = expires_after.map(|d| created_at + d);
@@ -232,10 +233,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     )]
     async fn cleanup_revoked(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        until: DateTime<Utc>,
+        since: Option<Timestamp>,
+        until: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
 
         let res: CleanupResult = diesel::sql_query(
@@ -286,10 +287,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     )]
     async fn cleanup_expired(
         &mut self,
-        since: Option<DateTime<Utc>>,
-        until: DateTime<Utc>,
+        since: Option<Timestamp>,
+        until: Timestamp,
         limit: usize,
-    ) -> Result<(usize, Option<DateTime<Utc>>), Self::Error> {
+    ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
 
         let res: CleanupResult = diesel::sql_query(

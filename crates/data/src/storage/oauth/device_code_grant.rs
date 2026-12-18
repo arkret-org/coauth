@@ -1,8 +1,8 @@
 use std::net::IpAddr;
 
-use chrono::Duration;
 use coauth_data::{BrowserSession, Client, Clock, DeviceCodeGrant, Session};
 use coauth_oauth_types::scope::Scope;
+use jiff::SignedDuration;
 use rand_core::RngCore;
 use ulid::Ulid;
 
@@ -23,7 +23,7 @@ pub struct OAuthDeviceCodeGrantParams<'a> {
     pub user_code: String,
 
     /// After how long the device code expires
-    pub expires_in: Duration,
+    pub expires_in: SignedDuration,
 
     /// IP address from which the request was made
     pub ip_address: Option<IpAddr>,

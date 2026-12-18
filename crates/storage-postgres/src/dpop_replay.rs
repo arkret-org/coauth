@@ -1,7 +1,7 @@
 //! PostgreSQL implementation of the DPoP proof replay repository.
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_data::dpop_replay::{DpopReplayRepository, NewDpopJtiReplay};
 use diesel::prelude::*;
 use horme::RunQueryDsl;
@@ -28,9 +28,9 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 #[diesel(table_name = dpop_jti_replay)]
 struct InsertableDpopJtiReplay {
     jti_digest: String,
-    seen_at: DateTime<Utc>,
-    expires_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
+    seen_at: Timestamp,
+    expires_at: Timestamp,
+    created_at: Timestamp,
 }
 
 #[async_trait]

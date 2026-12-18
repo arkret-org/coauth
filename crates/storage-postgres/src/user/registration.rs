@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
+use arkret_canonical::Timestamp;
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use coauth_account_types::PostAuthAction;
 use coauth_data::user::UserRegistrationRepository;
 use coauth_data::{
@@ -52,8 +52,8 @@ struct UserRegistrationRow {
     hashed_password: Option<String>,
     hashed_password_version: Option<i32>,
     upstream_oauth_authorization_session_id: Option<Uuid>,
-    completed_at: Option<DateTime<Utc>>,
-    created_at: DateTime<Utc>,
+    completed_at: Option<Timestamp>,
+    created_at: Timestamp,
 }
 
 impl TryFrom<UserRegistrationRow> for UserRegistration {
@@ -134,7 +134,7 @@ struct NewUserRegistration {
     user_agent: Option<String>,
     post_auth_action: Option<serde_json::Value>,
     localpart: String,
-    created_at: DateTime<Utc>,
+    created_at: Timestamp,
 }
 
 #[async_trait]
@@ -730,7 +730,7 @@ mod tests {
             hashed_password: None,
             hashed_password_version: None,
             upstream_oauth_authorization_session_id: None,
-            created_at: chrono::Utc::now(),
+            created_at: arkret_canonical::Timestamp::now(),
             completed_at: None,
         };
 
