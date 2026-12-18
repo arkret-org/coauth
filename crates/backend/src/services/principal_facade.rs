@@ -311,7 +311,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
         );
         anyhow::ensure!(
             package.receipt.trigger
-                == arkret_models_collaboration::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord {
+                == arkret_models_kernel::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord {
                     account_status_record_id: request.triggering_status_record_id().clone(),
                 },
             "receipt triggering status record mismatch"

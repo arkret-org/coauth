@@ -1,10 +1,7 @@
 use arkret_models_kernel::account_operations::AccountRegisterRequestBody;
-use arkret_models_collaboration::events_payloads::{
-    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
-    FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
-    FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose, SignatureMaterial,
-    device_authorize_payload_digest,
-};
+use arkret_models_kernel::events_payloads::device_identity::{DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef, device_authorize_payload_digest};
+use arkret_models_kernel::events_payloads::realm::{FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm, FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose};
+use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use arkret_models_identity::{
     AccountHandoffBinding, AccountHandoffResponseBody, CanonicalSessionPublicJwk, W3cDidDocument,
     IdentityBindingPurpose, IdentityCreationControlProofKind, IdentityCreationLease,
@@ -398,7 +395,7 @@ fn pcr_outcome(
         Base64UrlString, DetachedObjectSignature, DetachedSignatureContext, DidUrl, StreamCommit,
         StreamCommitAuthorityRef, StreamCommitId, StreamRef,
     };
-    let descriptor: arkret_models_collaboration::events_payloads::realm::FoundingDeviceDescriptor =
+    let descriptor: arkret_models_kernel::events_payloads::realm::FoundingDeviceDescriptor =
         serde_json::from_value(
             request
                 .genesis_unit

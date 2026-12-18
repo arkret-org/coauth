@@ -1162,7 +1162,7 @@ fn verify_founding_generation(
         EndpointAuthBundle, EndpointAuthorityMethod, EndpointGenerationEntry, WireError,
     };
     let invalid = || WireError::Protocol("invalid founding endpoint certificate".into());
-    let p: arkret_models_collaboration::events_payloads::DeviceAuthorizePayload =
+    let p: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
         serde_json::from_value(serde_json::to_value(&event.payload).map_err(|_| invalid())?)
             .map_err(|_| invalid())?;
     let cert = p.account_generation_cert.ok_or_else(invalid)?;

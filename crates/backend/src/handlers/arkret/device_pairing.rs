@@ -1,9 +1,7 @@
 //! Account Authority-owned device-pairing atomic creation and code-claim boundary.
 
 use arkret_identity::DidBindingPurpose;
-use arkret_models_collaboration::events_payloads::{
-    DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef,
-};
+use arkret_models_kernel::events_payloads::device_identity::{DeviceAuthorizationBindingKind, DeviceAuthorizePayload, DeviceOrPrincipalRef};
 use arkret_models_identity::{
     AccountHandoffAllowedOperation, SessionGrantCredentialClass, SessionGrantHolderBinding,
 };
