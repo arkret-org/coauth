@@ -66,5 +66,5 @@ pub fn runtime_var_os(key: &str) -> Option<OsString> {
 }
 
 fn is_managed_key(key: &str) -> bool {
-    key.starts_with("COAUTH_") || key == "DATABASE_URL"
+    key.starts_with("COAUTH_") || matches!(key, "DATABASE_URL" | "SSL_CERT_FILE" | "SSL_CERT_DIR")
 }

@@ -43,29 +43,6 @@ pub(crate) fn personal_session_owner_from_caller(caller: &CallerSession) -> Pers
     }
 }
 
-/// Request body accepted by `POST /_coauth/admin/personal-sessions`.
-#[derive(Deserialize)]
-#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
-#[serde(rename = "CreatePersonalSessionRequest")]
-pub struct AddRequestBody {
-    /// The user this session acts on behalf of
-    #[cfg_attr(
-        feature = "openapi",
-        schemars(with = "crate::handlers::admin::schema::Ulid")
-    )]
-    actor_user_id: Ulid,
-
-    /// A human-friendly label for the session
-    human_name: String,
-
-    /// Space-separated OAuth scopes
-    scope: String,
-
-    /// How long (in seconds) before the access token expires.
-    /// Omit for a non-expiring token.
-    expires_in: Option<u32>,
-}
-
 /// Create a new personal session and its initial access token.
 #[endpoint]
 #[tracing::instrument(name = "handler.admin.v1.personal_sessions.add", skip_all)]
@@ -82,13 +59,28 @@ pub async fn add_session(
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
     let station = depot.station()?;
-    let body: AddRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: coauth_admin_types::CreatePersonalSessionRequest = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("Invalid personal session request"))?;
+    let actor_user_id = body
+        .actor_user_id
+        .parse::<Ulid>()
+        .map_err(|_| AppError::bad_request("Invalid actor user ID"))?;
+    if body.human_name.trim().is_empty()
+        || body.scope.trim().is_empty()
+        || body.expires_in == Some(0)
+    {
+        return Err(AppError::bad_request(
+            "Invalid personal session name, scope or lifetime",
+        ));
+    }
     let owner = personal_session_owner_from_caller(&caller_session);
 
     // Look up the target user
     let target_user = repo
         .user()
-        .lookup(body.actor_user_id)
+        .lookup(actor_user_id)
         .await?
         .ok_or_else(|| AppError::not_found("Specified user does not exist"))?;
 
@@ -433,15 +425,6 @@ pub async fn list_sessions(
     Ok(Json(result))
 }
 
-/// Optional payload for the regenerate endpoint.
-#[derive(Deserialize)]
-#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
-#[serde(rename = "RegeneratePersonalSessionRequest")]
-pub struct RegenerateRequestBody {
-    /// Lifetime of the new token in seconds; omit for a non-expiring token.
-    expires_in: Option<u32>,
-}
-
 /// Rotate the access token for an existing personal session.
 #[endpoint]
 #[tracing::instrument(name = "handler.admin.v1.personal_sessions.add", skip_all)]
@@ -458,10 +441,13 @@ pub async fn regenerate_session(
     } = ctx;
     let target_id = extract_ulid_param(req)?;
     let mut rng = crate::handlers::account::make_rng();
-    let body: RegenerateRequestBody = req
+    let body: coauth_admin_types::RegeneratePersonalSessionRequest = req
         .parse_json()
         .await
-        .unwrap_or(RegenerateRequestBody { expires_in: None });
+        .map_err(|_| AppError::bad_request("Invalid personal session rotation request"))?;
+    if body.expires_in == Some(0) {
+        return Err(AppError::bad_request("Invalid personal session lifetime"));
+    }
 
     let entry = repo
         .personal_session()

@@ -523,23 +523,6 @@ pub(crate) fn station_internal_channel_caller<'a>(
     Some(caller)
 }
 
-fn internal_error_envelope(
-    error: &(dyn std::error::Error + Send + Sync + 'static),
-    development_mode: bool,
-) -> Problem {
-    let message = if development_mode {
-        format!("internal server error: {error}")
-    } else {
-        "internal server error".to_owned()
-    };
-    let envelope = Problem::from_code(arkret_wire::ErrorCode::INTERNAL_ERROR, message);
-    if development_mode {
-        envelope.with_extension("cause", serde_json::json!(error.to_string()))
-    } else {
-        envelope
-    }
-}
-
 pub(crate) fn render_problem(res: &mut Response, status: StatusCode, envelope: Problem) {
     let problem = envelope.with_status(status.as_u16());
     let mut output = salvo::http::Problem::new(status)
@@ -573,10 +556,12 @@ impl Scribe for ArkretRouteError {
         let (status, envelope) = match self {
             Self::Internal(error) => {
                 tracing::error!(request_id = request_id.as_deref().unwrap_or("unavailable"), error = %error, "Arkret route failed internally");
-                let development_mode = crate::error::development_mode_from_env();
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    internal_error_envelope(error.as_ref(), development_mode),
+                    Problem::from_code(
+                        arkret_wire::ErrorCode::INTERNAL_ERROR,
+                        "internal server error",
+                    ),
                 )
             }
             Self::NotFound => (

@@ -142,7 +142,7 @@ pub async fn resolve_verified_webvh_service_document_at(
     did: &arkret_identifiers::Did,
     decided_at: arkret_canonical::Timestamp,
 ) -> Result<W3cDidDocument, DidResolveError> {
-    let verified = resolve_verified_webvh_service_history(egress, did).await?;
+    let verified = resolve_verified_webvh_service_history(egress, did, decided_at).await?;
     verified_webvh_document_at(did, &verified, decided_at)
 }
 
@@ -165,13 +165,14 @@ pub async fn resolve_verified_webvh_service_document_at_from_current(
             "historical service core differs from current lineage".into(),
         ));
     }
-    let verified = resolve_verified_webvh_service_history(egress, current_did).await?;
+    let verified = resolve_verified_webvh_service_history(egress, current_did, decided_at).await?;
     verified_webvh_document_at(original_did, &verified, decided_at)
 }
 
 async fn resolve_verified_webvh_service_history(
     egress: &ResolverEgressPolicy,
     did: &arkret_identifiers::Did,
+    decided_at: arkret_canonical::Timestamp,
 ) -> Result<arkret_identity::VerifiedDidWebvhLog, DidResolveError> {
     if !did.as_str().starts_with("did:webvh:") {
         return Err(DidResolveError::UnsupportedMethod);
@@ -205,22 +206,30 @@ async fn resolve_verified_webvh_service_history(
         }
         history.extend_from_slice(&chunk);
     }
-    verify_historical_webvh_service_chain(did, &history)
+    verify_historical_webvh_service_chain(did, &history, decided_at)
 }
 
 fn verify_historical_webvh_service_chain(
     did: &arkret_identifiers::Did,
     history: &[u8],
+    decided_at: arkret_canonical::Timestamp,
 ) -> Result<arkret_identity::VerifiedDidWebvhLog, DidResolveError> {
     // Gate receipts are signed by the Station's service DID. Service
     // documents intentionally publish verification methods, so they require
     // generic WebVH chain verification rather than the human-principal
     // profile, which forbids device and business authority keys.
-    arkret_identity::verify_did_webvh_v1_chain_bytes(did, history).map_err(|error| {
-        DidResolveError::BadResolverResponse(format!(
-            "historical did:webvh service log failed verification: {error}"
-        ))
-    })
+    let entries = history
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+        .map(serde_json::from_slice)
+        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    arkret_identity::verify_did_webvh_v1_history_at(did, &entries, decided_at, false).map_err(
+        |error| {
+            DidResolveError::BadResolverResponse(format!(
+                "historical did:webvh service log failed verification: {error}"
+            ))
+        },
+    )
 }
 
 fn verified_webvh_document_at(
@@ -233,10 +242,17 @@ fn verified_webvh_document_at(
         .iter()
         .rev()
         .find(|entry| entry.version_created_at <= decided_at)
+        .filter(|entry| {
+            entry
+                .parameters
+                .get("deactivated")
+                .and_then(serde_json::Value::as_bool)
+                != Some(true)
+        })
         .map(|entry| entry.state.clone())
         .ok_or_else(|| {
             DidResolveError::BadResolverResponse(
-                "receipt predates the first verified did:webvh version".to_owned(),
+                "no active did:webvh document at receipt time".to_owned(),
             )
         })?;
     let document: W3cDidDocument = serde_json::from_value(state)?;
@@ -1272,6 +1288,11 @@ mod tests {
             )
             .is_err()
         );
+
+        let mut retired = verified;
+        retired.entries.last_mut().unwrap().parameters = serde_json::json!({"deactivated": true});
+        assert!(verified_webvh_document_at(&did, &retired, old_time).is_ok());
+        assert!(verified_webvh_document_at(&did, &retired, rotated_time).is_err());
     }
 
     #[test]
@@ -1299,7 +1320,12 @@ mod tests {
             arkret_identity::verify_did_webvh_v1_log_bytes(&did, &history).is_err(),
             "the human-principal profile must reject service authority keys"
         );
-        let verified = verify_historical_webvh_service_chain(&did, &history).unwrap();
+        let verified = verify_historical_webvh_service_chain(
+            &did,
+            &history,
+            arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 18, 0, 0, 1).unwrap(),
+        )
+        .unwrap();
         let document = verified_webvh_document_at(
             &did,
             &verified,

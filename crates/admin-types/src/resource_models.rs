@@ -148,6 +148,31 @@ impl_resource!(
     "/_coauth/admin/upstream-oauth-providers"
 );
 
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
+#[serde(deny_unknown_fields)]
+pub struct CreatePersonalSessionRequest {
+    pub actor_user_id: String,
+    pub human_name: String,
+    pub scope: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
+#[serde(deny_unknown_fields)]
+pub struct RegeneratePersonalSessionRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "openapi",

@@ -45,24 +45,6 @@ async fn rate_limited_error_fixture() -> Result<(), ArkretRouteError> {
     Err(ArkretRouteError::rate_limited("slow down", 59_728))
 }
 
-#[test]
-fn internal_error_details_are_development_only() {
-    let error = std::io::Error::other("database exploded");
-    let production = internal_error_envelope(&error, false);
-    assert_eq!(production.detail, "internal server error");
-    assert!(production.extensions.is_empty());
-
-    let development = internal_error_envelope(&error, true);
-    assert_eq!(
-        development.detail,
-        "internal server error: database exploded"
-    );
-    assert_eq!(
-        development.extensions.get("cause"),
-        Some(&serde_json::json!("database exploded"))
-    );
-}
-
 #[tokio::test]
 async fn arkret_errors_receive_a_server_generated_request_id() {
     let service = salvo::Service::new(
