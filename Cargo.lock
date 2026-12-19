@@ -556,9 +556,11 @@ dependencies = [
  "arkret-canonical",
  "arkret-models-identity",
  "arkret-wire",
+ "icu_casemap",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]
