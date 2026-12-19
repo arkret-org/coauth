@@ -1971,6 +1971,11 @@ async fn canonical_session_revoke_commits_exact_grant_to_issuer_ledger() {
         crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&signing_key.to_bytes());
     let path = "/_arkret/gate/account/session-grants/revoke";
     let htu = format!("https://example.com{path}");
+    let revoke_body = serde_json::json!({
+        "request_id": arkret_wire::RequestId::new_v7_at(
+            arkret_canonical::Timestamp::now().as_millisecond() as u64
+        )
+    });
     let proof = build_dpop_proof(
         &DpopProofRequest::new("POST", &htu).access_token(material.session_grant.as_str()),
         &sdk_signing_key,
@@ -1984,7 +1989,7 @@ async fn canonical_session_revoke_commits_exact_grant_to_issuer_ledger() {
                     "authorization",
                     format!("DPoP {}", material.session_grant.as_str()),
                 )
-                .empty(),
+                .json(revoke_body.clone()),
         )
         .await;
     assert_eq!(missing_proof.status(), StatusCode::UNAUTHORIZED);
@@ -1997,7 +2002,7 @@ async fn canonical_session_revoke_commits_exact_grant_to_issuer_ledger() {
                     format!("DPoP {}", material.session_grant.as_str()),
                 )
                 .header("dpop", proof.header_value)
-                .empty(),
+                .json(revoke_body.clone()),
         )
         .await;
     response.assert_status(StatusCode::OK);
@@ -2036,10 +2041,15 @@ async fn canonical_session_revoke_commits_exact_grant_to_issuer_ledger() {
                     format!("DPoP {}", material.session_grant.as_str()),
                 )
                 .header("dpop", retry_proof.header_value)
-                .empty(),
+                .json(revoke_body.clone()),
         )
         .await;
-    assert_eq!(retry.status(), StatusCode::CONFLICT);
+    retry.assert_status(StatusCode::OK);
+    let replay: serde_json::Value = retry.json();
+    assert_eq!(
+        replay["revoked_session_grant_ids"],
+        serde_json::json!([grant.grant_id])
+    );
 }
 
 /// Field names of a JSON object response, sorted.

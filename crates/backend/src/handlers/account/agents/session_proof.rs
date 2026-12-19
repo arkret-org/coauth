@@ -2243,9 +2243,9 @@ mod tests {
             "ak.self.committed_event.read.scan.v1",
             "ak.self.committed_event.resource.get.v1",
             "ak.self.committed_event.stream.subscribe.v1",
-            "ak.self.keys.keypackages.command.consume.v1",
             "ak.self.keys.keypackage_claim.read.resolve.v1",
             "ak.self.keys.keypackage_disposal.read.resolve.v1",
+            "ak.self.keys.keypackages.command.consume.v1",
             "ak.self.keys.keypackages.command.upload.v1",
             "ak.self.signal.command.send.v1",
         ]
@@ -2574,9 +2574,9 @@ mod tests {
                 "ak.self.device_messages.command.ack.v1".to_owned(),
                 "ak.self.device_messages.read.list.v1".to_owned(),
                 "ak.self.events.command.submit.v1".to_owned(),
-                "ak.self.keys.keypackages.command.consume.v1".to_owned(),
                 "ak.self.keys.keypackage_claim.read.resolve.v1".to_owned(),
                 "ak.self.keys.keypackage_disposal.read.resolve.v1".to_owned(),
+                "ak.self.keys.keypackages.command.consume.v1".to_owned(),
                 "ak.self.keys.keypackages.command.upload.v1".to_owned(),
                 "ak.self.signal.command.send.v1".to_owned(),
             ]
@@ -2588,9 +2588,9 @@ mod tests {
         let requested_scope = [
             "ak.self.device_messages.command.ack.v1",
             "ak.self.device_messages.read.list.v1",
-            "ak.self.keys.keypackages.command.consume.v1",
             "ak.self.keys.keypackage_claim.read.resolve.v1",
             "ak.self.keys.keypackage_disposal.read.resolve.v1",
+            "ak.self.keys.keypackages.command.consume.v1",
             "ak.self.keys.keypackages.command.upload.v1",
         ]
         .map(str::to_owned);

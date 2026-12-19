@@ -1164,14 +1164,7 @@ async fn malformed_authorization_queries_return_safe_400_pages_without_a_callbac
             .await;
         response.assert_status(StatusCode::BAD_REQUEST);
         assert!(!response.headers().contains_key("location"));
-        assert_eq!(
-            response.body(),
-            if missing == "response_type" {
-                "missing required response_type parameter"
-            } else {
-                "invalid authorization parameters"
-            }
-        );
+        assert_eq!(response.body(), "Invalid authorization request");
     }
     for (invalid, value) in [
         ("max_age", "PRIVATE_AUTHORIZATION_VALUE_SENTINEL"),
@@ -1190,7 +1183,7 @@ async fn malformed_authorization_queries_return_safe_400_pages_without_a_callbac
             .await;
         response.assert_status(StatusCode::BAD_REQUEST);
         assert!(!response.headers().contains_key("location"));
-        assert_eq!(response.body(), "invalid authorization parameters");
+        assert_eq!(response.body(), "Invalid authorization request");
         assert!(
             !response
                 .body()

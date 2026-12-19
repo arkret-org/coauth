@@ -48,6 +48,28 @@ async fn footprint(
         .get_result::<Snapshot>(&mut connection).await.unwrap().body
 }
 
+fn assert_replayed_footprint(before: &str, after: &str) {
+    let mut before: serde_json::Value = serde_json::from_str(before).unwrap();
+    let mut after: serde_json::Value = serde_json::from_str(after).unwrap();
+    let old = before.as_object_mut().unwrap().remove("dpop").unwrap();
+    let new = after.as_object_mut().unwrap().remove("dpop").unwrap();
+    assert!(
+        before == after,
+        "exact replay changed the issuer grant or operation ledger"
+    );
+    let old = old.as_array().unwrap();
+    let new = new.as_array().unwrap();
+    assert_eq!(
+        new.len(),
+        old.len() + 1,
+        "exact replay consumes precisely one fresh DPoP proof"
+    );
+    assert!(
+        old.iter().all(|entry| new.contains(entry)),
+        "exact replay removed a prior DPoP proof record"
+    );
+}
+
 const DEVICE: &str = "ak:device:01964137-0000-7000-8000-000000000001";
 
 fn empty() -> SessionRevokeRequestBody {
@@ -61,7 +83,7 @@ fn empty() -> SessionRevokeRequestBody {
     }
 }
 
-fn client(base: &str, token: &str, key: &PrivateKey) -> Client {
+fn client(base: &str, token: &str, key: &PrivateKey, principal: &str) -> Client {
     let PrivateKey::OkpEd25519(key) = key else {
         panic!("Ed25519 holder")
     };
@@ -69,6 +91,14 @@ fn client(base: &str, token: &str, key: &PrivateKey) -> Client {
     Client::builder(base.parse().unwrap())
         .allow_insecure_localhost()
         .timeout(std::time::Duration::from_secs(2))
+        .retry_identity(
+            arkret_wire::ActorId::account(test_account_id(
+                principal,
+                crate::handlers::test_utils::TEST_STATION_AUDIENCE,
+            )),
+            arkret_wire::DidCoreId::new(crate::handlers::test_utils::TEST_STATION_AUDIENCE)
+                .unwrap(),
+        )
         .retry(arkret_http_client::RetryConfig::standard(1))
         .auth(Auth::Dpop(DpopAuth::with_dpop_token(
             token,
@@ -261,7 +291,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     let (target, _) = mint(&state, &user, principal.as_str(), DEVICE).await;
     let (foreign, foreign_key) =
         mint(&state, &other, "ak:did_core:web:other.example", DEVICE).await;
-    let sdk = client(&base, grant.session_grant.as_str(), &key);
+    let sdk = client(&base, grant.session_grant.as_str(), &key, principal.as_str());
     let loss = LoseResponse {
         armed: Arc::new(AtomicBool::new(false)),
         hits: Arc::new(AtomicUsize::new(0)),
@@ -291,7 +321,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
 
     request.target_session_grant_id = Some(target.grant_id.clone());
     let before = footprint(&pool).await;
-    let impostor = client(&base, grant.session_grant.as_str(), &foreign_key);
+    let impostor = client(&base, grant.session_grant.as_str(), &foreign_key, principal.as_str());
     refusal(
         impostor
             .session_grant_revoke(&grant.grant_id, &request)
@@ -317,7 +347,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     );
     let committed = footprint(&pool).await;
     assert_eq!(attempt.send().await.unwrap(), first);
-    assert_eq!(footprint(&pool).await, committed);
+    assert_replayed_footprint(&committed, &footprint(&pool).await);
     assert!(!active(&state, &target.grant_id).await);
     assert!(active(&state, &grant.grant_id).await);
     let mut conflict = request.clone();
@@ -346,7 +376,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     );
     let committed = footprint(&pool).await;
     assert_eq!(current.send().await.unwrap(), result);
-    assert_eq!(footprint(&pool).await, committed);
+    assert_replayed_footprint(&committed, &footprint(&pool).await);
     assert!(!active(&state, &grant.grant_id).await);
 
     let (device_grant, device_key) = mint(&state, &user, principal.as_str(), DEVICE).await;
@@ -358,7 +388,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
         "ak:device:01964137-0000-7000-8000-000000000002",
     )
     .await;
-    let device_sdk = client(&base, device_grant.session_grant.as_str(), &device_key);
+    let device_sdk = client(&base, device_grant.session_grant.as_str(), &device_key, principal.as_str());
     let mut device_request = empty();
     device_request.target_device_id = Some(DeviceId::new(DEVICE).unwrap());
     let result = device_sdk
@@ -370,7 +400,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     assert!(active(&state, &spared.grant_id).await);
 
     let (all_grant, all_key) = mint(&state, &user, principal.as_str(), DEVICE).await;
-    let all_sdk = client(&base, all_grant.session_grant.as_str(), &all_key);
+    let all_sdk = client(&base, all_grant.session_grant.as_str(), &all_key, principal.as_str());
     let mut all_request = empty();
     all_request.all_sessions = Some(true);
     let result = all_sdk
