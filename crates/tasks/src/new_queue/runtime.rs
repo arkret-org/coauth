@@ -336,20 +336,23 @@ pub(super) fn spawn_reserved_jobs(
     tracker: &mut JobTracker,
     state: &State,
     cancellation_token: &tokio_util::sync::CancellationToken,
+    worker_id: ulid::Ulid,
     jobs: impl IntoIterator<Item = coauth_data::queue::Job>,
 ) {
     for job in jobs {
-        let context = build_context(cancellation_token, &job);
+        let context = build_context(cancellation_token, worker_id, &job);
         tracker.spawn_job(state.clone(), context, job.payload);
     }
 }
 
 fn build_context(
     cancellation_token: &tokio_util::sync::CancellationToken,
+    worker_id: ulid::Ulid,
     job: &coauth_data::queue::Job,
 ) -> JobContext {
     JobContext {
         id: job.id,
+        worker_id,
         metadata: job.metadata.clone(),
         queue_name: job.queue_name.clone(),
         attempt: job.attempt,

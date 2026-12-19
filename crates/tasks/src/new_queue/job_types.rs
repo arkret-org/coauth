@@ -16,6 +16,8 @@ pub(super) type JobPayload = serde_json::Value;
 pub struct JobContext {
     /// Unique identifier for this job.
     pub id: Ulid,
+    /// Worker holding the reservation.
+    pub worker_id: Ulid,
     /// Tracing metadata carried from the enqueue site.
     pub metadata: JobMetadata,
     /// Name of the queue this job belongs to.
@@ -109,11 +111,20 @@ where
     }
 }
 
+/// Successful disposition of a reserved queue row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobCompletion {
+    /// All work finished.
+    Completed,
+    /// A bounded step advanced a durable checkpoint. Release the same row.
+    ContinueImmediately,
+}
+
 /// A job that can be executed by the worker.
 #[async_trait]
 pub trait RunnableJob: Send + 'static {
     /// Execute the job.
-    async fn run(&self, state: &State, context: JobContext) -> Result<(), JobError>;
+    async fn run(&self, state: &State, context: JobContext) -> Result<JobCompletion, JobError>;
 
     /// Optional per-job timeout. When elapsed the job's cancellation token is
     /// triggered so the implementation can shut down gracefully.

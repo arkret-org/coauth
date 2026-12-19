@@ -48,7 +48,7 @@ macro_rules! cleanup_time_cursor_job {
                 &self,
                 state: &crate::State,
                 context: crate::new_queue::JobContext,
-            ) -> Result<(), crate::new_queue::JobError> {
+            ) -> Result<crate::new_queue::JobCompletion, crate::new_queue::JobError> {
                 let cutoff = ($cutoff)(state);
                 let mut processed = 0usize;
                 let mut cursor = None;
@@ -76,7 +76,7 @@ macro_rules! cleanup_time_cursor_job {
                 }
 
                 super::log_cleanup_result(processed, $empty, $done);
-                Ok(())
+                Ok(crate::new_queue::JobCompletion::Completed)
             }
 
             fn timeout(&self) -> Option<std::time::Duration> {
@@ -105,7 +105,7 @@ macro_rules! cleanup_ulid_cursor_job {
                 &self,
                 state: &crate::State,
                 context: crate::new_queue::JobContext,
-            ) -> Result<(), crate::new_queue::JobError> {
+            ) -> Result<crate::new_queue::JobCompletion, crate::new_queue::JobError> {
                 let cutoff = ($cutoff)(state);
                 let upper_bound = super::ulid_upper_bound(cutoff);
                 let mut processed = 0usize;
@@ -134,7 +134,7 @@ macro_rules! cleanup_ulid_cursor_job {
                 }
 
                 super::log_cleanup_result(processed, $empty, $done);
-                Ok(())
+                Ok(crate::new_queue::JobCompletion::Completed)
             }
 
             fn timeout(&self) -> Option<std::time::Duration> {

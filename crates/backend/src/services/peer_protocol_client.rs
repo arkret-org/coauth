@@ -38,8 +38,6 @@ const DESTINATION_SERVICE_ID_HEADER: &str = "Destination-Service-ID";
 
 #[derive(Debug, Error)]
 pub enum PeerProtocolClientError {
-    #[error("peer protocol base URL is not configured")]
-    BaseUrlNotConfigured,
     #[error("invalid peer protocol URL: {0}")]
     InvalidUrl(String),
     #[error("canonical JSON encoding failed: {0}")]
@@ -84,17 +82,23 @@ pub struct PeerProtocolClient<'a> {
 
 impl<'a> PeerProtocolClient<'a> {
     pub fn new(
-        base_url: Option<&'a Url>,
+        target: &'a coauth_config::StationConfig,
         http_client: &'a reqwest::Client,
         keyring: &'a Keyring,
         source_did: Did,
         identity: KeyPackagesClaimServiceBinding,
         source_trust_domain: arkret_identifiers::TrustDomainId,
-        destination_trust_domain: arkret_identifiers::TrustDomainId,
     ) -> Result<Self, PeerProtocolClientError> {
-        let Some(base_url) = base_url else {
-            return Err(PeerProtocolClientError::BaseUrlNotConfigured);
-        };
+        let base_url = &target.endpoint;
+        let destination_trust_domain = arkret_identifiers::TrustDomainId::new(
+            target.trust_domain.clone().ok_or_else(|| {
+                PeerProtocolClientError::InvalidUrl(format!(
+                    "Station {} trust_domain is not configured",
+                    target.name
+                ))
+            })?,
+        )
+        .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?;
         let projected = arkret_identifiers::project_did_to_core_id(&source_did)
             .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?;
         if projected.as_str() != identity.source_id.as_str() {
@@ -152,20 +156,8 @@ impl<'a> PeerProtocolClient<'a> {
                 .to_owned(),
         )
         .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?;
-        let destination_trust_domain = arkret_identifiers::TrustDomainId::new(
-            target
-                .trust_domain
-                .as_deref()
-                .ok_or_else(|| {
-                    PeerProtocolClientError::InvalidUrl(
-                        "owning Station trust_domain is not configured".to_owned(),
-                    )
-                })?
-                .to_owned(),
-        )
-        .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?;
         Self::new(
-            Some(&target.endpoint),
+            target,
             http_client,
             keyring,
             delegated.did,
@@ -174,7 +166,6 @@ impl<'a> PeerProtocolClient<'a> {
                 destination_id,
             },
             source_trust_domain,
-            destination_trust_domain,
         )
     }
 
@@ -606,6 +597,16 @@ mod tests {
         arkret_identifiers::Did::new("did:web:auth.example".to_owned()).unwrap()
     }
 
+    fn station(endpoint: Url) -> coauth_config::StationConfig {
+        coauth_config::StationConfig {
+            name: "receiver".to_owned(),
+            endpoint,
+            internal_authority_shared_secret: None,
+            embedded_webvh_registration_bearer: None,
+            trust_domain: Some("ak:trust_domain:receiver.example".to_owned()),
+        }
+    }
+
     fn trust_domain() -> arkret_identifiers::TrustDomainId {
         arkret_identifiers::TrustDomainId::new("ak:trust_domain:auth.example".to_owned()).unwrap()
     }
@@ -616,13 +617,13 @@ mod tests {
         let client = reqwest::Client::new();
         let keyring = test_keyring();
         let identity = peer_identity();
+        let target = station(base.clone());
         let peer = PeerProtocolClient::new(
-            Some(&base),
+            &target,
             &client,
             &keyring,
             source_did(),
             identity,
-            trust_domain(),
             trust_domain(),
         )
         .unwrap();
@@ -653,6 +654,14 @@ mod tests {
         assert_eq!(
             header("Source-Service-ID"),
             Some("ak:did_core:web:auth.example")
+        );
+        assert_eq!(
+            header("Source-Trust-Domain"),
+            Some("ak:trust_domain:auth.example")
+        );
+        assert_eq!(
+            header("Destination-Trust-Domain"),
+            Some("ak:trust_domain:receiver.example")
         );
         assert!(header("Content-Digest").is_some());
         assert_eq!(header("Idempotency-Key"), Some("idem-1"));
@@ -756,13 +765,13 @@ mod tests {
         let base = Url::parse("https://server.example/").unwrap();
         let client = reqwest::Client::new();
         let keyring = test_keyring();
+        let target = station(base.clone());
         let peer = PeerProtocolClient::new(
-            Some(&base),
+            &target,
             &client,
             &keyring,
             source_did(),
             peer_identity(),
-            trust_domain(),
             trust_domain(),
         )
         .unwrap();
@@ -797,13 +806,13 @@ mod tests {
         let client = reqwest::Client::new();
         let keyring = test_keyring();
         let identity = peer_identity();
+        let target = station(base.clone());
         let peer = PeerProtocolClient::new(
-            Some(&base),
+            &target,
             &client,
             &keyring,
             source_did(),
             identity,
-            trust_domain(),
             trust_domain(),
         )
         .unwrap();

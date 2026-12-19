@@ -13,7 +13,9 @@ mod runtime;
 mod shared;
 mod tracker;
 
-pub(crate) use self::job_types::{FromJob, JobContext, JobError, JobErrorDecision, RunnableJob};
+pub(crate) use self::job_types::{
+    FromJob, JobCompletion, JobContext, JobError, JobErrorDecision, RunnableJob,
+};
 use self::leader::ScheduleDefinition;
 use self::repository as repo_runtime;
 use self::runtime::{ListenerRuntime, WorkerMetrics};

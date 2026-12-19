@@ -2,14 +2,14 @@
 
 use arkret_canonical::canonical_sha256;
 use async_trait::async_trait;
-use coauth_data::queue::{AccountStatusPublicationJob, QueueJobRepositoryExt as _};
-use coauth_principal::PublicationRejection;
-
+use coauth_data::queue::AccountStatusPublicationJob;
 use coauth_data::storage::RepositoryAccess as _;
-use coauth_principal::{PrincipalAccountStatusPublicationRequest, PrincipalErasureReceiptRequest};
+use coauth_principal::{
+    PrincipalAccountStatusPublicationRequest, PrincipalErasureReceiptRequest, PublicationRejection,
+};
 
 use crate::State;
-use crate::new_queue::{JobContext, JobError, RunnableJob};
+use crate::new_queue::{JobCompletion, JobContext, JobError, RunnableJob};
 
 fn publication_error(error: anyhow::Error) -> JobError {
     match error.downcast_ref::<PublicationRejection>() {
@@ -43,7 +43,7 @@ impl RunnableJob for AccountStatusPublicationJob {
         ),
         skip_all,
     )]
-    async fn run(&self, state: &State, _ctx: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _ctx: JobContext) -> Result<JobCompletion, JobError> {
         self.body().validate_shape().map_err(JobError::fail)?;
         if self.record_id() != &self.body().record().account_status_record_id {
             return Err(JobError::fail(anyhow::anyhow!(
@@ -148,11 +148,7 @@ impl RunnableJob for AccountStatusPublicationJob {
                 }
                 // One bounded page per job. A confirmed advance schedules fresh
                 // work without consuming the transient failure retry budget.
-                let mut repo = state.repository().await.map_err(JobError::retry)?;
-                repo.queue_job().schedule_job(&mut state.rng(), state.clock(), self.clone())
-                    .await.map_err(JobError::retry)?;
-                repo.save().await.map_err(JobError::retry)?;
-                return Ok(());
+                return Ok(JobCompletion::ContinueImmediately);
             }
         }
 
@@ -160,7 +156,7 @@ impl RunnableJob for AccountStatusPublicationJob {
         if record.status
             != arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending
         {
-            return Ok(());
+            return Ok(JobCompletion::Completed);
         }
         let receipt_request = PrincipalErasureReceiptRequest::new(
             self.destination_name().to_owned(),
@@ -183,7 +179,7 @@ impl RunnableJob for AccountStatusPublicationJob {
             outcome = ?package.receipt.outcome,
             "verified terminal physical-erasure receipt"
         );
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }
 

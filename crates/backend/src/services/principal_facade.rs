@@ -229,12 +229,11 @@ impl ConnectorAdmin for DbConnectorAdmin {
             destination_id,
         };
         let client = crate::services::peer_protocol_client::PeerProtocolClient::new(
-            Some(&target.endpoint),
+            target,
             &self.http_client,
             &signing.keyring,
             source_did,
             identity,
-            signing.source_trust_domain.clone(),
             signing.source_trust_domain.clone(),
         )?;
         let outcome = client
@@ -303,12 +302,11 @@ impl ConnectorAdmin for DbConnectorAdmin {
             destination_id,
         };
         let client = crate::services::peer_protocol_client::PeerProtocolClient::new(
-            Some(&target.endpoint),
+            target,
             &self.http_client,
             &signing.keyring,
             source_did,
             identity,
-            signing.source_trust_domain.clone(),
             signing.source_trust_domain.clone(),
         )?;
         let receipt_id = account_erasure_receipt_id(

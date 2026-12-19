@@ -3,7 +3,7 @@
 use coauth_data::queue::{CleanupQueueJobsJob, PruneStalePolicyDataJob};
 
 use crate::State;
-use crate::new_queue::{JobContext, JobError, RunnableJob};
+use crate::new_queue::{JobCompletion, JobContext, JobError, RunnableJob};
 
 cleanup_ulid_cursor_job!(
     job = CleanupQueueJobsJob,
@@ -20,7 +20,7 @@ cleanup_ulid_cursor_job!(
 #[async_trait::async_trait]
 impl RunnableJob for PruneStalePolicyDataJob {
     #[tracing::instrument(name = "job.prune_stale_policy_data", skip_all)]
-    async fn run(&self, state: &State, _context: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _context: JobContext) -> Result<JobCompletion, JobError> {
         let mut repo = state.repository().await.map_err(JobError::retry)?;
         let retained_snapshots = 10;
 
@@ -37,6 +37,6 @@ impl RunnableJob for PruneStalePolicyDataJob {
             "pruned stale policy data",
         );
 
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }

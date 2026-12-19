@@ -166,6 +166,13 @@ repository_impl! {
             count: usize,
         ) -> Result<Vec<Job>, Self::Error>;
 
+        /// Release a running reservation for another bounded step without
+        /// replacing its job ID or consuming a retry.
+        ///
+        /// # Errors
+        /// Returns an error if the reservation is no longer owned by the worker.
+        async fn release_for_continuation(&mut self, id: Ulid, worker_id: Ulid) -> Result<(), Self::Error>;
+
         /// Mark a job as completed
         ///
         /// # Parameters

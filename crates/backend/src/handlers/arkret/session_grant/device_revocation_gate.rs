@@ -198,13 +198,13 @@ fn map_peer_gate_error(error: PeerProtocolClientError) -> ArkretRouteError {
                 "origin Station rejected the device revocation gate request",
             )
         }
-        PeerProtocolClientError::Status { .. }
-        | PeerProtocolClientError::Http(_)
-        | PeerProtocolClientError::BaseUrlNotConfigured => ArkretRouteError::coded(
-            StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
-            "origin Station device revocation gate is unavailable",
-        ),
+        PeerProtocolClientError::Status { .. } | PeerProtocolClientError::Http(_) => {
+            ArkretRouteError::coded(
+                StatusCode::SERVICE_UNAVAILABLE,
+                arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+                "origin Station device revocation gate is unavailable",
+            )
+        }
         PeerProtocolClientError::Response(error) => ArkretRouteError::coded(
             StatusCode::BAD_GATEWAY,
             arkret_wire::ErrorCode::FAILED_PRECONDITION,

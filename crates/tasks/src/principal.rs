@@ -18,7 +18,7 @@ use coauth_principal::ConnectorProvisionRequest;
 use tracing::info;
 
 use crate::State;
-use crate::new_queue::{JobContext, JobError, RunnableJob};
+use crate::new_queue::{JobCompletion, JobContext, JobError, RunnableJob};
 
 // ── Provision user ───────────────────────────────────────────────────
 
@@ -31,7 +31,7 @@ impl RunnableJob for ProvisionUserJob {
         fields(user.id = %self.user_id()),
         skip_all,
     )]
-    async fn run(&self, state: &State, _ctx: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _ctx: JobContext) -> Result<JobCompletion, JobError> {
         let principal = state.principal_connection();
         let mut repo = state.repository().await.map_err(JobError::retry)?;
         let mut rng = state.rng();
@@ -89,7 +89,7 @@ impl RunnableJob for ProvisionUserJob {
             .map_err(JobError::retry)?;
 
         repo.save().await.map_err(JobError::retry)?;
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }
 
@@ -104,7 +104,7 @@ impl RunnableJob for SyncDevicesJob {
         fields(user.id = %self.user_id()),
         skip_all,
     )]
-    async fn run(&self, state: &State, _ctx: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _ctx: JobContext) -> Result<JobCompletion, JobError> {
         let principal = state.principal_connection();
         let mut repo = state.repository().await.map_err(JobError::retry)?;
 
@@ -138,7 +138,7 @@ impl RunnableJob for SyncDevicesJob {
 
         // Release the advisory lock by saving the connection.
         repo.save().await.map_err(JobError::retry)?;
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }
 

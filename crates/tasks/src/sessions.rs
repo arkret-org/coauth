@@ -13,7 +13,7 @@ use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 
 use crate::State;
-use crate::new_queue::{JobContext, JobError, RunnableJob};
+use crate::new_queue::{JobCompletion, JobContext, JobError, RunnableJob};
 
 const SESSION_BATCH_SIZE: usize = 100;
 const INITIAL_DEVICE_SYNC_DELAY: SignedDuration = SignedDuration::from_mins(1);
@@ -116,9 +116,9 @@ fn browser_inactivity_filter(threshold: Timestamp) -> BrowserSessionFilter<'stat
 
 #[async_trait]
 impl RunnableJob for ExpireInactiveSessionsJob {
-    async fn run(&self, state: &State, _context: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _context: JobContext) -> Result<JobCompletion, JobError> {
         if state.site_config().session_expiration.is_none() {
-            return Ok(());
+            return Ok(JobCompletion::Completed);
         }
 
         let clock = state.clock();
@@ -130,13 +130,13 @@ impl RunnableJob for ExpireInactiveSessionsJob {
             repo.save().await.map_err(JobError::retry)?;
         }
 
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }
 
 #[async_trait]
 impl RunnableJob for ExpireInactiveOAuthSessionsJob {
-    async fn run(&self, state: &State, _context: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _context: JobContext) -> Result<JobCompletion, JobError> {
         let clock = state.clock();
         let mut rng = state.rng();
         let mut repo = state.repository().await.map_err(JobError::retry)?;
@@ -186,13 +186,13 @@ impl RunnableJob for ExpireInactiveOAuthSessionsJob {
 
         repo.save().await.map_err(JobError::retry)?;
 
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }
 
 #[async_trait]
 impl RunnableJob for ExpireInactiveUserSessionsJob {
-    async fn run(&self, state: &State, _context: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _context: JobContext) -> Result<JobCompletion, JobError> {
         let clock = state.clock();
         let mut rng = state.rng();
         let mut repo = state.repository().await.map_err(JobError::retry)?;
@@ -224,6 +224,6 @@ impl RunnableJob for ExpireInactiveUserSessionsJob {
 
         repo.save().await.map_err(JobError::retry)?;
 
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }

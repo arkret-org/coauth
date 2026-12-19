@@ -1232,7 +1232,6 @@ fn map_pairing_peer_error(error: PeerProtocolClientError) -> ArkretRouteError {
         PeerProtocolClientError::Status { .. }
         | PeerProtocolClientError::Http(_)
         | PeerProtocolClientError::Response(_)
-        | PeerProtocolClientError::BaseUrlNotConfigured
         | PeerProtocolClientError::InternalChannelNotConfigured(_)
         | PeerProtocolClientError::InvalidUrl(_)
         | PeerProtocolClientError::NoSigningKey

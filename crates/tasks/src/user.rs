@@ -18,7 +18,7 @@ use coauth_data::{BoxRepository, Clock, Pagination, RepositoryAccess};
 use tracing::info;
 
 use crate::State;
-use crate::new_queue::{JobContext, JobError, RunnableJob};
+use crate::new_queue::{JobCompletion, JobContext, JobError, RunnableJob};
 
 /// Terminate every active session that belongs to `target` and log the counts.
 ///
@@ -169,7 +169,7 @@ impl RunnableJob for DeactivateUserJob {
         fields(user.id = %self.user_id(), erase = %self.principal_erase()),
         skip_all,
     )]
-    async fn run(&self, state: &State, _ctx: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _ctx: JobContext) -> Result<JobCompletion, JobError> {
         let wall_clock = state.clock();
         let principal = state.principal_connection();
         let mut repo = state.repository().await.map_err(JobError::retry)?;
@@ -222,7 +222,7 @@ impl RunnableJob for DeactivateUserJob {
                 .map_err(JobError::retry)?;
         }
 
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }
 
@@ -237,7 +237,7 @@ impl RunnableJob for AccountProjectionRewriteJob {
         fields(user.id = %self.user_id(), erase_private_state = %self.erase_private_state()),
         skip_all,
     )]
-    async fn run(&self, state: &State, _ctx: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _ctx: JobContext) -> Result<JobCompletion, JobError> {
         let wall_clock = state.clock();
         let mut repo = state.repository().await.map_err(JobError::retry)?;
 
@@ -268,6 +268,6 @@ impl RunnableJob for AccountProjectionRewriteJob {
         }
 
         repo.save().await.map_err(JobError::retry)?;
-        Ok(())
+        Ok(JobCompletion::Completed)
     }
 }

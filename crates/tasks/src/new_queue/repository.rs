@@ -134,7 +134,7 @@ pub(super) async fn tick_worker(
             );
         }
 
-        runtime::spawn_reserved_jobs(tracker, state, cancellation_token, jobs);
+        runtime::spawn_reserved_jobs(tracker, state, cancellation_token, registration.id, jobs);
     }
 
     Ok(leader)

@@ -297,6 +297,28 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         Ok(jobs)
     }
 
+    async fn release_for_continuation(
+        &mut self,
+        id: Ulid,
+        worker_id: Ulid,
+    ) -> Result<(), Self::Error> {
+        let rows = diesel::update(
+            queue_jobs::table
+                .filter(queue_jobs::id.eq(Uuid::from(id)))
+                .filter(queue_jobs::status.eq("running"))
+                .filter(queue_jobs::started_by.eq(Some(Uuid::from(worker_id)))),
+        )
+        .set((
+            queue_jobs::status.eq("available"),
+            queue_jobs::started_at.eq(None::<Timestamp>),
+            queue_jobs::started_by.eq(None::<Uuid>),
+        ))
+        .execute(self.conn)
+        .await?;
+        DatabaseError::ensure_affected_rows_usize(rows, 1)?;
+        Ok(())
+    }
+
     #[tracing::instrument(
         name = "db.queue_job.mark_as_completed",
         skip_all,

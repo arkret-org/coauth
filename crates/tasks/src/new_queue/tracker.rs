@@ -11,11 +11,12 @@ use tracing::Instrument as _;
 
 use super::job_types::{JobPayload, box_runnable_job};
 use super::{
-    FromJob, JobContext, JobError, JobErrorDecision, MAX_ATTEMPTS, RunnableJob, retry_delay,
+    FromJob, JobCompletion, JobContext, JobError, JobErrorDecision, MAX_ATTEMPTS, RunnableJob,
+    retry_delay,
 };
 use crate::{METER, State};
 
-type JobResult = (std::time::Duration, Result<(), JobError>);
+type JobResult = (std::time::Duration, Result<JobCompletion, JobError>);
 type JobFactory = Arc<dyn Fn(JobPayload) -> Box<dyn RunnableJob> + Send + Sync>;
 
 /// Manages running job tasks and records their outcomes.
@@ -107,12 +108,13 @@ impl JobTracker {
                 };
 
                 match &result {
-                    Ok(()) => {
+                    Ok(completion) => {
                         tracing::info!(
                             job.id = %context.id,
                             job.queue.name = %context.queue_name,
                             job.attempt = %context.attempt,
-                            "Job completed"
+                            ?completion,
+                            "Job step finished"
                         );
                     }
 
@@ -208,7 +210,7 @@ impl JobTracker {
 
         while let Some(result) = self.last_join_result.take() {
             match result {
-                Ok((id, (elapsed, Ok(())))) => {
+                Ok((id, (elapsed, Ok(completion)))) => {
                     let context = self
                         .job_contexts
                         .remove(&id)
@@ -224,13 +226,28 @@ impl JobTracker {
                         elapsed_ms,
                         &[
                             KeyValue::new("job.queue.name", context.queue_name),
-                            KeyValue::new("job.result", "success"),
+                            KeyValue::new(
+                                "job.result",
+                                match completion {
+                                    JobCompletion::Completed => "success",
+                                    JobCompletion::ContinueImmediately => "continued",
+                                },
+                            ),
                         ],
                     );
 
-                    repo.queue_job()
-                        .mark_as_completed(clock, context.id)
-                        .await?;
+                    match completion {
+                        JobCompletion::Completed => {
+                            repo.queue_job()
+                                .mark_as_completed(clock, context.id)
+                                .await?
+                        }
+                        JobCompletion::ContinueImmediately => {
+                            repo.queue_job()
+                                .release_for_continuation(context.id, context.worker_id)
+                                .await?
+                        }
+                    }
                 }
 
                 Ok((id, (elapsed, Err(e)))) => {
@@ -378,7 +395,85 @@ mod pool_wait_tests {
     use rand_core::SeedableRng as _;
     use tokio_util::sync::CancellationToken;
 
-    use super::{JobContext, JobTracker};
+    use super::{JobCompletion, JobContext, JobTracker};
+
+    #[tokio::test]
+    async fn publication_pages_reuse_the_reserved_row_and_attempt() {
+        let Some(database) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let mut repo = PgRepository::new(
+            coauth_storage_postgres::pool::get_connection(&*database)
+                .await
+                .unwrap(),
+        );
+        let clock = SystemClock::default();
+        let mut rng = rand_chacha::ChaChaRng::seed_from_u64(42);
+        let worker = repo
+            .queue_worker()
+            .register(&mut rng, &clock)
+            .await
+            .unwrap();
+        let queue = "account-status-publication";
+        let payload = serde_json::json!({"destination_name": "receiver", "record_id": "target"});
+        repo.queue_job()
+            .schedule(
+                &mut rng,
+                &clock,
+                queue,
+                payload.clone(),
+                serde_json::json!({}),
+            )
+            .await
+            .unwrap();
+        let mut tracker = JobTracker::new();
+        let mut reservation = None;
+        for completion in [
+            JobCompletion::ContinueImmediately,
+            JobCompletion::ContinueImmediately,
+            JobCompletion::Completed,
+        ] {
+            let mut jobs = repo
+                .queue_job()
+                .reserve(&clock, &worker, &[queue], 2)
+                .await
+                .unwrap();
+            assert_eq!(jobs.len(), 1);
+            let job = jobs.pop().unwrap();
+            assert_eq!(job.payload, payload);
+            assert_eq!(
+                *reservation.get_or_insert((job.id, job.attempt)),
+                (job.id, job.attempt)
+            );
+            let handle = tracker
+                .running_jobs
+                .spawn(async move { (Duration::ZERO, Ok(completion)) });
+            tracker.job_contexts.insert(
+                handle.id(),
+                JobContext {
+                    id: job.id,
+                    worker_id: worker.id,
+                    metadata: job.metadata,
+                    queue_name: job.queue_name,
+                    attempt: job.attempt,
+                    start: tokio::time::Instant::now(),
+                    cancellation_token: CancellationToken::new(),
+                },
+            );
+            tracker.collect_next_job().await;
+            tracker
+                .process_jobs(&mut rng, &clock, &mut repo)
+                .await
+                .unwrap();
+        }
+        assert!(
+            repo.queue_job()
+                .reserve(&clock, &worker, &[queue], 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     #[tokio::test]
     async fn draining_jobs_leaves_the_single_pool_connection_available() {
@@ -430,12 +525,13 @@ mod pool_wait_tests {
                 .execute(&mut *conn)
                 .await
                 .unwrap();
-            (Duration::ZERO, Ok(()))
+            (Duration::ZERO, Ok(JobCompletion::Completed))
         });
         tracker.job_contexts.insert(
             handle.id(),
             JobContext {
                 id: job.id,
+                worker_id: worker.id,
                 metadata: job.metadata,
                 queue_name: job.queue_name,
                 attempt: job.attempt,

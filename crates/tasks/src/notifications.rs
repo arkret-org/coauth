@@ -31,7 +31,7 @@ use tracing::{error, info, warn};
 use ulid::Ulid;
 
 use crate::State;
-use crate::new_queue::{JobContext, JobError, RunnableJob};
+use crate::new_queue::{JobCompletion, JobContext, JobError, RunnableJob};
 
 const TEMPLATE_EMAIL_VERIFICATION: &str = "email_verification";
 const TEMPLATE_SMS_VERIFICATION: &str = "sms_verification_code";
@@ -1214,7 +1214,7 @@ pub(crate) async fn process_notification_deliveries(
 #[async_trait]
 impl RunnableJob for DispatchNotificationJob {
     #[tracing::instrument(name = "job.dispatch_notification", skip_all)]
-    async fn run(&self, state: &State, _context: JobContext) -> Result<(), JobError> {
+    async fn run(&self, state: &State, _context: JobContext) -> Result<JobCompletion, JobError> {
         match self {
             Self::ContactVerification { target, language } => match target {
                 ContactVerificationTarget::Email {
@@ -1243,15 +1243,17 @@ impl RunnableJob for DispatchNotificationJob {
             Self::AccountRecovery {
                 user_recovery_session_id,
             } => send_account_recovery(state, *user_recovery_session_id).await,
-        }
+        }?;
+        Ok(JobCompletion::Completed)
     }
 }
 
 #[async_trait]
 impl RunnableJob for ProcessNotificationDeliveriesJob {
     #[tracing::instrument(name = "job.process_notification_deliveries", skip_all)]
-    async fn run(&self, state: &State, _context: JobContext) -> Result<(), JobError> {
-        process_notification_deliveries(state, self.limit()).await
+    async fn run(&self, state: &State, _context: JobContext) -> Result<JobCompletion, JobError> {
+        process_notification_deliveries(state, self.limit()).await?;
+        Ok(JobCompletion::Completed)
     }
 }
 
