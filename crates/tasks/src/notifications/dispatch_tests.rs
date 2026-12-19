@@ -129,10 +129,10 @@ async fn expired_reservation_can_be_reclaimed_and_stale_worker_cannot_overwrite_
 
 #[tokio::test]
 async fn blocked_provider_releases_only_slot_and_lost_ack_never_resends() {
-    let Some(db) = setup_test_pool().await else {
+    let Some(db) = coauth_storage_postgres::test_utils::setup_test_pool_with_max_size(1).await
+    else {
         return;
     };
-    db.resize(1);
     let factory = PgRepositoryFactory::new((*db).clone());
     let clock = MockClock::default();
     let delivery = seed(&factory, &clock).await;
@@ -166,13 +166,19 @@ async fn blocked_provider_releases_only_slot_and_lost_ack_never_resends() {
                 .unwrap()
                 .is_none()
         );
+        busy.cancel().await.unwrap();
+        // The repository may release its connection after an empty claim.
+        // Hold the actual sole pool connection until the worker is dropped.
+        let busy = coauth_storage_postgres::pool::get_connection(factory.pool())
+            .await
+            .unwrap();
         release.notify_one();
         tokio::select! {
             ()=tokio::time::sleep(std::time::Duration::from_millis(20))=>{},
             result=&mut sending=>panic!("completion must wait for database: {result:?}"),
         }
-        // Drop the worker after provider acceptance but before its commit.
-        busy.cancel().await.unwrap();
+        // No further poll of the worker before its pending future is dropped.
+        drop(busy);
     }
     let stale = get(&factory, delivery.id).await;
     clock.advance(jiff::SignedDuration::from_mins(2));

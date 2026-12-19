@@ -117,6 +117,12 @@ impl Deref for TestDatabase {
 /// leftover rows.
 #[must_use = "tests should early-return when this returns None"]
 pub async fn setup_test_pool() -> Option<TestDatabase> {
+    setup_test_pool_with_max_size(5).await
+}
+
+/// Lease the same isolated test database with a pool constructed at the
+/// requested capacity. A later resize of an unused pool can retain permits.
+pub async fn setup_test_pool_with_max_size(max_size: usize) -> Option<TestDatabase> {
     let database_url = match std::env::var("DATABASE_URL") {
         Ok(database_url) => database_url,
         Err(_) => {
@@ -163,7 +169,7 @@ pub async fn setup_test_pool() -> Option<TestDatabase> {
         manager_config,
     );
     let pool = Pool::builder(manager)
-        .max_size(5)
+        .max_size(max_size)
         .build()
         .expect("could not build test pool");
     Some(TestDatabase { pool, _lock: lock })
