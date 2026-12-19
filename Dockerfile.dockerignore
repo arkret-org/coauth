@@ -24,6 +24,8 @@ artifacts/
 **/*.log
 
 # Repository-root evidence may contain private test custody.
+coland/artifacts/
+cotest/artifacts/
 coauth/artifacts/
 arkret-rust-sdk/artifacts/
 
