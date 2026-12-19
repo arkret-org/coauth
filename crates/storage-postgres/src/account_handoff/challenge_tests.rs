@@ -59,6 +59,7 @@ async fn seed(
     let reserved =
         arkret_models_identity::ReservedIdentityCreation::from_anchor(anchor.clone()).unwrap();
     let challenge = IdentityBindingChallengeInput {
+        binding_kind: arkret_models_identity::AccountBindingKind::IdentityCreation,
         request_id: request(2),
         request_digest: hash('3'),
         local_account_id: user.id,
@@ -79,12 +80,10 @@ async fn seed(
         founding_authorize_payload_digest: hash('7'),
         initial_session_request_digest: hash('8'),
         challenge_id: "c".repeat(24),
-        challenge: "n".repeat(32),
         origin: arkret_identifiers::WebOrigin::new("https://example.com").unwrap(),
         trust_domain: arkret_identifiers::TrustDomainId::new("ak:trust_domain:example.com")
             .unwrap(),
         handoff_grant_id: handoff.id,
-        challenge_ttl: jiff::SignedDuration::from_secs(300),
     };
     (handoff, challenge)
 }
@@ -889,7 +888,7 @@ async fn pairing_failure_budget_linearizes_concurrent_failures_and_protects_term
 }
 
 #[tokio::test]
-async fn challenge_issuance_is_independent_and_same_binding_reauthentication_reuses_transcript() {
+async fn same_holder_reauthentication_reuses_registration_transcript() {
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
@@ -913,12 +912,6 @@ async fn challenge_issuance_is_independent_and_same_binding_reauthentication_reu
         IdentityBindingChallengeIssue::Issued(record) => record,
         other => panic!("{other:?}"),
     };
-    assert_eq!(
-        first.expires_at - first.issued_at,
-        jiff::SignedDuration::from_secs(300)
-    );
-    assert!(first.expires_at > handoff.expires_at);
-    assert!(first.expires_at > handoff.lease_expires_at);
     let mut storage = PgAccountHandoffRepository::new(&mut *conn);
     let lease = storage
         .lease_for_account(
@@ -1096,28 +1089,12 @@ async fn challenge_issuance_serializes_parallel_requests_and_rechecks_lock_wait_
 }
 
 #[tokio::test]
-async fn challenge_terminal_states_and_invalid_canonical_window_are_distinct() {
+async fn registration_transcript_admission_rechecks_binding_and_terminal_state() {
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
     let (handoff, input) = seed(&pool).await;
     let mut conn = pool.get().await.unwrap();
-    for ttl in [
-        jiff::SignedDuration::ZERO,
-        jiff::SignedDuration::from_nanos(1),
-        jiff::SignedDuration::from_secs(301),
-    ] {
-        let mut invalid = input.clone();
-        invalid.challenge_ttl = ttl;
-        conn.batch_execute("BEGIN").await.unwrap();
-        assert!(
-            PgAccountHandoffRepository::new(&mut *conn)
-                .reserve_and_issue_challenge(invalid)
-                .await
-                .is_err()
-        );
-        conn.batch_execute("ROLLBACK").await.unwrap();
-    }
     assert!(matches!(
         issue(&mut conn, input.clone()).await,
         IdentityBindingChallengeIssue::Issued(_)
@@ -1179,19 +1156,9 @@ async fn challenge_terminal_states_and_invalid_canonical_window_are_distinct() {
     ));
     assert!(matches!(
         registration_admission(&mut conn, &input).await,
-        IdentityCreationRegistrationAdmission::ChallengeConsumed
+        IdentityCreationRegistrationAdmission::ChallengeMismatch
     ));
-    diesel::sql_query("UPDATE identity_binding_challenges SET consumed_at = NULL, issued_at = clock_timestamp() - interval '2 seconds', expires_at = clock_timestamp() - interval '1 second' WHERE request_id = $1")
-        .bind::<SqlUuid, _>(input.request_id.uuid()).execute(&mut conn).await.unwrap();
-    assert!(matches!(
-        issue(&mut conn, input.clone()).await,
-        IdentityBindingChallengeIssue::Expired
-    ));
-    assert!(matches!(
-        registration_admission(&mut conn, &input).await,
-        IdentityCreationRegistrationAdmission::ChallengeExpired
-    ));
-    diesel::sql_query("UPDATE identity_binding_challenges SET issued_at = clock_timestamp(), expires_at = clock_timestamp() + interval '299 seconds', replaced_at = clock_timestamp() WHERE request_id = $1")
+    diesel::sql_query("UPDATE identity_binding_challenges SET consumed_at = NULL, replaced_at = clock_timestamp() WHERE request_id = $1")
         .bind::<SqlUuid, _>(input.request_id.uuid()).execute(&mut conn).await.unwrap();
     assert!(matches!(
         issue(&mut conn, input.clone()).await,
@@ -1375,7 +1342,7 @@ async fn abandonment_checks_real_authentication_and_fences_uncertain_pcr_dispatc
         IdentityAbandonmentCommit::AuthenticationRequired
     ));
     conn.batch_execute("ROLLBACK").await.unwrap();
-    diesel::sql_query("UPDATE identity_binding_challenges SET issued_at=statement_timestamp()-interval '2 seconds', expires_at=statement_timestamp()+interval '298 seconds' WHERE challenge_id=$1")
+    diesel::sql_query("UPDATE identity_binding_challenges SET issued_at=statement_timestamp()-interval '2 seconds' WHERE challenge_id=$1")
         .bind::<Text,_>(&binding.challenge_id).execute(&mut conn).await.unwrap();
     diesel::sql_query("UPDATE user_session_authentications SET created_at=clock_timestamp()-interval '1 second' WHERE user_session_id=$1")
         .bind::<SqlUuid,_>(session_id).execute(&mut conn).await.unwrap();

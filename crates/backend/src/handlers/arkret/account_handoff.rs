@@ -618,7 +618,7 @@ pub(crate) async fn authenticate_account_handoff(
     Ok((grant, verification))
 }
 
-async fn authenticate_account_handoff_state(
+pub(super) async fn authenticate_account_handoff_state(
     req: &Request,
     depot: &Depot,
 ) -> Result<(AccountHandoffGrant, VerifiedDpopProof), ArkretRouteError> {

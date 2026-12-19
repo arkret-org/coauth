@@ -276,7 +276,6 @@ dependencies = [
  "arkret-models-kernel",
  "arkret-wire",
  "serde",
- "url",
 ]
 
 [[package]]
@@ -1462,6 +1461,7 @@ dependencies = [
  "arkret-crypto",
  "arkret-deployment-contracts",
  "arkret-egress-reqwest",
+ "arkret-event-draft",
  "arkret-http-client",
  "arkret-identifiers",
  "arkret-identity",

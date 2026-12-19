@@ -139,7 +139,7 @@ fn build_local_identity_creation_fixture(
         algorithms: algorithms.clone(),
         device_key_algorithm: arkret_wire::NonEmptyString::new("Ed25519".to_owned()).unwrap(),
         authorized_by: DeviceOrPrincipalRef::Principal(principal_id.clone()),
-        authorized_generation_ref: 1,
+        authorized_device_generation: 1,
         scopes: None,
         not_before: created_at,
         expires_at: None,
@@ -415,7 +415,8 @@ fn pcr_outcome(
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let commit_id = StreamCommitId::from_digest([2; 32]);
     let signature = |suffix: char| DetachedObjectSignature {
-        verification_method: DidUrl::new(format!("{REGISTRATION_STATION_DID}#station-signing")).unwrap(),
+        verification_method: DidUrl::new(format!("{REGISTRATION_STATION_DID}#station-signing"))
+            .unwrap(),
         created_at: now,
         signature: Base64UrlString::new(suffix.to_string()).unwrap(),
     };
@@ -492,7 +493,11 @@ fn pcr_outcome(
                 .clone(),
             version_id: request.registration_did_evidence.version_id.clone(),
             resolution_event_ref: request.genesis_unit.create().event_id.to_string(),
-            updated_at: request.registration_did_evidence.accepted_at,
+            updated_at: request
+                .registration_did_evidence
+                .accepted_at
+                .or(request.registration_did_evidence.validated_at)
+                .unwrap(),
         },
         commits: [create_commit, authorize_commit],
     };
@@ -637,16 +642,6 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         body["identity_creation"]["control_proof"]["account_subject"],
         serde_json::to_value(&handoff.account_subject).unwrap()
     );
-    assert!(
-        body["identity_creation"]["control_proof"]
-            .get("log_head_digest")
-            .is_none()
-    );
-    for key in ["challenge_id", "challenge", "issued_at", "expires_at"] {
-        let mut invalid = body.clone();
-        invalid["identity_creation"]["control_proof"][key] = serde_json::json!("forbidden");
-        assert!(serde_json::from_value::<AccountRegisterRequestBody>(invalid).is_err());
-    }
     let fresh_authentication =
         seed_local_handoff_for_user(&state, "registeragain", Some("registerhttp")).await;
     let response = state
@@ -748,7 +743,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
                         "{}?versionId={}",
                         operation.did, validated.did_version_id
                     ),
-                    receipts: Vec::new(),
+                    receipts: Default::default(),
                 },
             )
         })
@@ -842,11 +837,6 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         ))
         .await;
     uncertain.assert_status(StatusCode::SERVICE_UNAVAILABLE);
-    // An uncertain call must resume the frozen transaction even after
-    // the local reservation window ended. No fresh proof is minted.
-    let mut conn = state.repository_factory.pool().get().await.unwrap();
-    diesel::sql_query("UPDATE identity_binding_challenges SET issued_at=clock_timestamp()-interval '2 seconds',expires_at=clock_timestamp()-interval '1 second'").execute(&mut conn).await.unwrap();
-    drop(conn);
     // The exact registry replay succeeds, then the PCR receiver accepts while
     // its response is lost. The durable phase remains did_published and the
     // next attempt must replay the same PCR request without republishing DID.
@@ -943,27 +933,8 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
             let projection: arkret_deployment_contracts::AccountProjectionRequestBody =
                 request.body_json().unwrap();
             projection.principal_id == projection_principal
+                && projection.primary_localpart == "registerhttp"
         })
-        .respond_with(ResponseTemplate::new(200))
-        .expect(1)
-        .mount(&peer)
-        .await;
-    let localparts_path = arkret_deployment_contracts::account_localparts_endpoint(
-        peer.uri().parse().unwrap(),
-        &register.principal_id,
-    )
-    .unwrap()
-    .path()
-    .to_owned();
-    Mock::given(method("POST"))
-        .and(path(localparts_path))
-        .and(wiremock::matchers::header(
-            "authorization",
-            "Bearer registration-internal-channel",
-        ))
-        .and(wiremock::matchers::body_json(
-            serde_json::json!({"localpart":"registerhttp", "is_primary":true}),
-        ))
         .respond_with(ResponseTemplate::new(200))
         .expect(1)
         .mount(&peer)
@@ -1089,7 +1060,6 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     .execute(&mut conn)
     .await
     .unwrap();
-    diesel::sql_query("UPDATE identity_binding_challenges SET issued_at = clock_timestamp() - interval '2 seconds', expires_at = clock_timestamp() - interval '1 second'").execute(&mut conn).await.unwrap();
     drop(conn);
     assert!(arkret_canonical::Timestamp::now() < reauthenticated.expires_at);
     for _ in 0..2 {

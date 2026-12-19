@@ -34,7 +34,7 @@ struct RecoveryCompletionGrantIssuanceRow {
     local_account_id: uuid::Uuid,
     reanchor_ref: serde_json::Value,
     device_authorization_ref: serde_json::Value,
-    new_model_generation_ref: i64,
+    new_device_generation: i64,
     canonical_request_digest: String,
     canonical_request: Vec<u8>,
     session_grant_operation_id: uuid::Uuid,
@@ -68,8 +68,8 @@ impl TryFrom<RecoveryCompletionGrantIssuanceRow> for RecoveryCompletionGrantIssu
                 .map_err(|error| inconsistent("reanchor_ref", error.to_string()))?,
             device_authorization_ref: serde_json::from_value(row.device_authorization_ref)
                 .map_err(|error| inconsistent("device_authorization_ref", error.to_string()))?,
-            new_model_generation_ref: u64::try_from(row.new_model_generation_ref)
-                .map_err(|error| inconsistent("new_model_generation_ref", error.to_string()))?,
+            new_device_generation: u64::try_from(row.new_device_generation)
+                .map_err(|error| inconsistent("new_device_generation", error.to_string()))?,
             canonical_request_digest: row.canonical_request_digest.parse().map_err(
                 |error: arkret_identifiers::IdentifierError| {
                     inconsistent("canonical_request_digest", error.to_string())
@@ -200,7 +200,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             local_account_id: input.local_account_id.into(),
             reanchor_ref: serde_json::to_value(input.reanchor_ref)?,
             device_authorization_ref: serde_json::to_value(input.device_authorization_ref)?,
-            new_model_generation_ref: i64::try_from(input.new_model_generation_ref)?,
+            new_device_generation: i64::try_from(input.new_device_generation)?,
             canonical_request_digest: input.canonical_request_digest.to_string(),
             canonical_request: input.canonical_request,
             session_grant_operation_id: input.session_grant_operation_id.into(),

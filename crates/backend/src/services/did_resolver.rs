@@ -181,11 +181,105 @@ async fn resolve_verified_webvh_service_history(
         &arkret_identity::DidWebvhResolver::log_url(did)
             .map_err(|error| DidResolveError::InvalidDid(error.to_string()))?,
     )?;
+    let history = fetch_native_artifact(egress, log_url).await?;
+    verify_historical_webvh_service_chain(did, &history, decided_at)
+}
+
+/// Fetch the live head independently of all caller-supplied evidence. Verify
+/// the complete native log before allowing the reservation to become durable.
+pub(crate) async fn observe_registration_head(
+    egress: &ResolverEgressPolicy,
+    anchor: &arkret_models_identity::PrincipalRegistrationAnchor,
+    station: &Url,
+    trusted_witnesses: &[String],
+) -> Result<(), DidResolveError> {
+    use arkret_identity::DidWebvhResolver;
+    let did = anchor.did();
+    let log_url = Url::parse(
+        &DidWebvhResolver::log_url(did).map_err(|e| DidResolveError::InvalidDid(e.to_string()))?,
+    )?;
+    let external = log_url.origin() != station.origin();
+    let bytes = fetch_native_artifact(egress, log_url).await?;
+    let decode = |bytes: &[u8]| {
+        arkret_canonical::canonical::parse_json_rejecting_duplicate_keys_within(
+            bytes,
+            DID_WEBVH_LOG_MAX_BYTES,
+        )
+        .map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))
+    };
+    let entries = bytes
+        .split(|b| *b == b'\n')
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+        .map(decode)
+        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    let arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
+        log_entries,
+        witness_records,
+        ..
+    } = anchor;
+    if serde_json::to_value(log_entries)? != serde_json::Value::Array(entries.clone()) {
+        return Err(DidResolveError::BadResolverResponse(
+            "registration anchor differs from the current native history".into(),
+        ));
+    }
+    let records: Vec<serde_json::Value> = if external || !witness_records.is_empty() {
+        let url = Url::parse(
+            &DidWebvhResolver::witness_url(did)
+                .map_err(|e| DidResolveError::InvalidDid(e.to_string()))?,
+        )?;
+        serde_json::from_value(decode(&fetch_native_artifact(egress, url).await?)?)?
+    } else {
+        Vec::new()
+    };
+    if serde_json::to_value(witness_records)? != serde_json::to_value(&records)? {
+        return Err(DidResolveError::BadResolverResponse(
+            "native witness records differ from registration anchor".into(),
+        ));
+    }
+    let current = arkret_identity::verify_did_webvh_v1_history_and_witness_records_at(
+        did,
+        &entries,
+        &records,
+        arkret_canonical::Timestamp::now(),
+        true,
+    )
+    .map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))?;
+    if current.log.entries.len() != entries.len()
+        || current.log.active_update_keys.is_empty()
+        || current
+            .log
+            .entries
+            .last()
+            .is_none_or(|e| e.parameters["deactivated"] == true)
+        || (external
+            && !current.witness_sets.iter().any(|set| {
+                set.version_id == current.log.head_version_id
+                    && set.verified_witnesses.iter().any(|id| {
+                        trusted_witnesses.contains(id)
+                            && !current
+                                .log
+                                .active_update_keys
+                                .iter()
+                                .any(|key| id.strip_prefix("did:key:") == Some(key.as_str()))
+                    })
+            }))
+    {
+        return Err(DidResolveError::BadResolverResponse(
+            "missing active witnessed registration head".into(),
+        ));
+    }
+    Ok(())
+}
+
+async fn fetch_native_artifact(
+    egress: &ResolverEgressPolicy,
+    log_url: Url,
+) -> Result<Vec<u8>, DidResolveError> {
     let request_client = egress.request_client(&log_url).await?;
     let mut response = request_client.get(log_url.clone()).send_traced().await?;
     if !response.status().is_success() {
         return Err(DidResolveError::BadResolverResponse(format!(
-            "historical did:webvh request {log_url} returned {}",
+            "native did:webvh request {log_url} returned {}",
             response.status()
         )));
     }
@@ -206,7 +300,7 @@ async fn resolve_verified_webvh_service_history(
         }
         history.extend_from_slice(&chunk);
     }
-    verify_historical_webvh_service_chain(did, &history, decided_at)
+    Ok(history)
 }
 
 fn verify_historical_webvh_service_chain(
@@ -597,7 +691,7 @@ fn delegated_resolver_request(
         .map_err(|error| DidResolveError::InvalidDid(error.to_string()))?;
     let body = arkret_models_identity::IdentityResolveRequestBody {
         did: typed_did,
-        requested_evidence_kinds,
+        requested_evidence_kinds: requested_evidence_kinds.into(),
     };
     let body_bytes = arkret_canonical::canonical_json_bytes(&body).map_err(|error| {
         DidResolveError::BadResolverResponse(format!(

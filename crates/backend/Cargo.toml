@@ -35,6 +35,7 @@ argon2 = { workspace = true }
 arkret-canonical = { workspace = true }
 arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto", features = ["hpke"] }
 arkret-egress-reqwest = { workspace = true }
+arkret-event-draft = { workspace = true }
 arkret-http-client = { workspace = true }
 arkret-identifiers = { workspace = true, features = ["diesel"] }
 arkret-identity = { workspace = true }

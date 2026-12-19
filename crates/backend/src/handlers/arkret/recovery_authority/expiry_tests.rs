@@ -167,7 +167,7 @@ async fn seed_first_attempt(
         device_binding: Some(arkret_models_identity::SessionGrantDeviceBinding {
             device_id: device.clone(),
             authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
-            model_generation_ref: completion.new_model_generation_ref,
+            device_generation: completion.new_device_generation,
         }),
         proof_kind: Some(SessionGrantProofKind::AccountHandoff),
         scope_details: None,
@@ -251,7 +251,7 @@ async fn seed_first_attempt(
                 local_account_id: user.id,
                 reanchor_ref: completion.reanchor_event_ref.clone(),
                 device_authorization_ref: completion.device_authorization_event_ref.clone(),
-                new_model_generation_ref: completion.new_model_generation_ref,
+                new_device_generation: completion.new_device_generation,
                 canonical_request_digest: request.canonical_request_digest.clone(),
                 canonical_request,
                 session_grant_operation_id: operation.id,
@@ -704,7 +704,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
         let expected = arkret_models_identity::SessionGrantDeviceBinding {
             device_id: request.accepted_device_possession_proof.device_id.clone(),
             authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
-            model_generation_ref: completion.new_model_generation_ref,
+            device_generation: completion.new_device_generation,
         };
         let server = MockServer::start().await;
         let depot = current_device_depot(
@@ -742,7 +742,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                 );
                 assert_eq!(
                     body["expected_device_generation_ref"],
-                    serde_json::json!(peer_expected.model_generation_ref)
+                    serde_json::json!(peer_expected.device_generation)
                 );
                 assert_eq!(
                     body["accepted_device_possession_proof"],
@@ -754,7 +754,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                     "account_id": peer_request.accepted_device_possession_proof.account_id,
                     "device_id": peer_expected.device_id,
                     "authorization_event_id": peer_expected.authorization_event_id,
-                    "device_generation_ref": peer_expected.model_generation_ref,
+                    "device_generation_ref": peer_expected.device_generation,
                     "action_class": "session_grant_issue_or_refresh",
                     "intent_digest": peer_request.accepted_device_possession_proof.session_intent_digest,
                     "accepted_device_possession_proof_digest": proof.proof_digest().unwrap(),
@@ -929,7 +929,7 @@ async fn first_commit_waits_past_qualification(delta: jiff::SignedDuration) {
     let expected = arkret_models_identity::SessionGrantDeviceBinding {
         device_id: request.accepted_device_possession_proof.device_id.clone(),
         authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
-        model_generation_ref: completion.new_model_generation_ref,
+        device_generation: completion.new_device_generation,
     };
     let peer = MockServer::start().await;
     let depot = current_device_depot(
@@ -946,7 +946,7 @@ async fn first_commit_waits_past_qualification(delta: jiff::SignedDuration) {
     let response_base = serde_json::json!({
         "account_id":request.accepted_device_possession_proof.account_id,
         "device_id":expected.device_id,"authorization_event_id":expected.authorization_event_id,
-        "device_generation_ref":expected.model_generation_ref,"action_class":"session_grant_issue_or_refresh",
+        "device_generation_ref":expected.device_generation,"action_class":"session_grant_issue_or_refresh",
         "intent_digest":request.accepted_device_possession_proof.session_intent_digest,
         "accepted_device_possession_proof_digest":proof.proof_digest().unwrap(),
         "decision":"allow","linearization_seq":1,
@@ -1283,7 +1283,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
     let expected = arkret_models_identity::SessionGrantDeviceBinding {
         device_id: request.accepted_device_possession_proof.device_id.clone(),
         authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
-        model_generation_ref: completion.new_model_generation_ref,
+        device_generation: completion.new_device_generation,
     };
     let depot = current_device_depot(
         peer.uri().parse().unwrap(),
@@ -1300,7 +1300,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
         .and(header("authorization", "Bearer completion-test-registered-channel"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "account_id":request.accepted_device_possession_proof.account_id,"device_id":expected.device_id,
-            "authorization_event_id":expected.authorization_event_id,"device_generation_ref":expected.model_generation_ref,
+            "authorization_event_id":expected.authorization_event_id,"device_generation_ref":expected.device_generation,
             "action_class":"session_grant_issue_or_refresh","intent_digest":request.accepted_device_possession_proof.session_intent_digest,
             "accepted_device_possession_proof_digest":proof.proof_digest().unwrap(),"decision":"allow","linearization_seq":1,
             "linearized_at":clock.now(),"expires_at":clock.now()+jiff::SignedDuration::from_secs(30),

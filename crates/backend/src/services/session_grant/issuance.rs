@@ -33,7 +33,7 @@ pub(crate) fn issue_session_grant(
         authorization_event_id: EventId::new(
             "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
         )?,
-        model_generation_ref: 1,
+        device_generation: 1,
     };
     issue_session_grant_for_audience(
         &seed,

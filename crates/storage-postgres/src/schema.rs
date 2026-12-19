@@ -253,7 +253,7 @@ diesel::table! {
         local_account_id -> Uuid,
         reanchor_ref -> Jsonb,
         device_authorization_ref -> Jsonb,
-        new_model_generation_ref -> Int8,
+        new_device_generation -> Int8,
         canonical_request_digest -> Text,
         canonical_request -> Bytea,
         session_grant_operation_id -> Uuid,

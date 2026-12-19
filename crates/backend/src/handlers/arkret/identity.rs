@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use arkret_identifiers::Did;
 use arkret_identity::DidBindingPurpose;
 use arkret_models_identity::{
@@ -46,10 +44,10 @@ pub async fn identity_resolve(
     .map_err(map_did_binding_read_error)?;
 
     Ok(Json(IdentityResolveResponseBody {
-        did_document: did_document_object(read.document)?,
+        did_document: read.document,
         key_log_head: read.history_head,
         sequence: None,
-        receipts: Vec::new(),
+        receipts: Default::default(),
         method_evidence: None,
     }))
 }
@@ -103,7 +101,7 @@ pub async fn identity_document(
     .map_err(map_did_binding_read_error)?;
 
     Ok(Json(IdentityDocumentView {
-        did_document: did_document_object(read.document)?,
+        did_document: read.document,
         normalized_view: None,
         method_evidence: None,
         cached_at: None,
@@ -131,11 +129,4 @@ async fn enforce_identity_resolution_rate_limit(
 fn parse_did_field(field: &str, value: String) -> Result<Did, ArkretRouteError> {
     Did::new(value)
         .map_err(|error| ArkretRouteError::BadRequest(format!("invalid {field}: {error}")))
-}
-
-fn did_document_object(
-    document: W3cDidDocument,
-) -> Result<BTreeMap<String, serde_json::Value>, ArkretRouteError> {
-    parse_did_field("did_document.id", document.id.to_string())?;
-    Ok(serde_json::from_value(serde_json::to_value(document)?)?)
 }

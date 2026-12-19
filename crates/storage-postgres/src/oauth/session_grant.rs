@@ -1687,7 +1687,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             let retained_until = operation.retained_until.max(authorization.proof_expires_at);
             let wire_outcome = WireSessionRevokeOutcome {
                 revoked_count: u64::try_from(active_ids.len())?,
-                revoked_session_grant_ids: active_ids.clone(),
+                revoked_session_grant_ids: active_ids.clone().into(),
             };
             let canonical_response = arkret_canonical::canonical_json_bytes(&wire_outcome)?;
             let response_digest = arkret_canonical::sha256_bytes(&canonical_response);
@@ -2052,7 +2052,7 @@ mod opaque_record_tests {
                 authorization_event_id: "ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
                     .parse()
                     .unwrap(),
-                model_generation_ref: 1,
+                device_generation: 1,
             }),
             proof_kind: Some(SessionGrantProofKind::AccountHandoff),
             scope_details: None,
@@ -2188,11 +2188,7 @@ mod opaque_record_tests {
                 2 => changed.session_id = "other-chain".into(),
                 3 => changed.scopes.push("ak.message.write".into()),
                 4 => {
-                    changed
-                        .device_binding
-                        .as_mut()
-                        .unwrap()
-                        .model_generation_ref += 1;
+                    changed.device_binding.as_mut().unwrap().device_generation += 1;
                 }
                 5 => changed.credential_class = SessionGrantCredentialClass::RecoverySession,
                 _ => {

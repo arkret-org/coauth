@@ -152,7 +152,7 @@ pub(crate) async fn acquire_private_current_device_admission(
                 authorization_event_id: outcome
                     .authorization_event_id
                     .ok_or_else(|| gate_protocol_error("allow omitted authorization Event"))?,
-                model_generation_ref: outcome
+                device_generation: outcome
                     .device_generation_ref
                     .ok_or_else(|| gate_protocol_error("allow omitted device generation"))?,
             },

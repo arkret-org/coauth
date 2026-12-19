@@ -13,7 +13,6 @@
 // `coauth_admin_types::integration_manifest_admin` so the codmin admin SPA
 // decodes them through the same typed shape. The `integration_describe`
 // endpoint below returns the shared `IntegrationManifest` directly.
-use arkret_deployment_contracts::admin::AccountLocalpartAddRequestBody;
 use arkret_identifiers::{DeviceId, Did, DidCoreId};
 use arkret_models_kernel::objects::account_status::AccountStatus;
 use coauth_admin_types::{
@@ -125,19 +124,8 @@ fn coland_account_register_endpoint(principal_endpoint: &str) -> Result<url::Url
         .map_err(|error| format!("invalid principal account register endpoint: {error}"))
 }
 
-fn coland_account_localparts_endpoint(
-    principal_endpoint: &str,
-    principal_id: &str,
-) -> Result<url::Url, String> {
-    let endpoint = url::Url::parse(principal_endpoint)
-        .map_err(|error| format!("invalid Station endpoint: {error}"))?;
-    let principal_id = DidCoreId::new(principal_id.to_owned())
-        .map_err(|error| format!("invalid principal id: {error}"))?;
-    arkret_deployment_contracts::account_localparts_endpoint(endpoint, &principal_id)
-        .map_err(|error| error.to_string())
-}
-
 fn coland_account_register_body(
+    primary_localpart: &str,
     principal: &VerifiedPrincipalIdentity,
     display_name: Option<&str>,
     device_id: Option<&str>,
@@ -145,6 +133,7 @@ fn coland_account_register_body(
     Ok(arkret_deployment_contracts::AccountProjectionRequestBody {
         principal_id: principal.principal_id.clone(),
         did: principal.did.clone(),
+        primary_localpart: primary_localpart.to_owned(),
         display_name: display_name.map(ToOwned::to_owned),
         device_id: device_id
             .map(|value| {
@@ -181,48 +170,9 @@ async fn send_coland_account_register(
     Ok((status, body))
 }
 
-async fn send_coland_primary_localpart(
-    http_client: &reqwest::Client,
-    endpoint: &url::Url,
-    bearer: &str,
-    localpart: &str,
-) -> Result<(reqwest::StatusCode, String), String> {
-    let body = AccountLocalpartAddRequestBody {
-        localpart: localpart.to_owned(),
-        is_primary: Some(true),
-    };
-    let body_bytes = arkret_canonical::canonical_json_bytes(&body)
-        .map_err(|error| format!("canonicalize principal localpart request: {error}"))?;
-    let response = outbound_http::send_with_policy(
-        outbound_http::coland_policy("account_primary_localpart_sync"),
-        || {
-            http_client
-                .post(endpoint.clone())
-                .bearer_auth(bearer)
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(body_bytes.clone())
-        },
-    )
-    .await
-    .map_err(|error| format!("principal account primary localpart sync failed: {error}"))?;
-    let status = response.status();
-    if status.is_success() {
-        return Ok((status, String::new()));
-    }
-    let body = response.text().await.unwrap_or_default();
-    Ok((status, body))
-}
-
 fn coland_account_register_failure(status: reqwest::StatusCode, body: &str) -> String {
     format!(
         "principal account register returned {status}: {}",
-        body.chars().take(256).collect::<String>()
-    )
-}
-
-fn coland_account_localpart_failure(status: reqwest::StatusCode, body: &str) -> String {
-    format!(
-        "principal account primary localpart sync returned {status}: {}",
         body.chars().take(256).collect::<String>()
     )
 }
@@ -257,20 +207,14 @@ pub(crate) async fn ensure_coland_account_registered(
                 .to_owned()
         })?;
     let endpoint = coland_account_register_endpoint(principal_endpoint)?;
-    let request_body = coland_account_register_body(principal, display_name, device_id)?;
+    let request_body =
+        coland_account_register_body(primary_localpart, principal, display_name, device_id)?;
     let (status, response_body) =
         send_coland_account_register(http_client, &endpoint, bearer, &request_body).await?;
     if !status.is_success() {
         return Err(coland_account_register_failure(status, &response_body));
     }
-    let endpoint =
-        coland_account_localparts_endpoint(principal_endpoint, principal.principal_id.as_str())?;
-    let (status, response_body) =
-        send_coland_primary_localpart(http_client, &endpoint, bearer, primary_localpart).await?;
-    if status.is_success() {
-        return Ok(());
-    }
-    Err(coland_account_localpart_failure(status, &response_body))
+    Ok(())
 }
 
 /// Validate an OIDC authorization code to create an AccountHandoff. This is
@@ -1486,25 +1430,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn coland_account_localparts_endpoint_encodes_principal_id_segment() {
-        let endpoint =
-            coland_account_localparts_endpoint("https://local.host/base/path", TEST_PRINCIPAL_ID)
-                .unwrap();
-
-        assert_eq!(
-            endpoint.as_str(),
-            "https://local.host/_coland/accounts/ak:did_core:webvh:scid:local.host/localparts"
-        );
-    }
-
     #[tokio::test]
-    async fn coland_account_projection_registers_account_then_syncs_primary_localpart() {
+    async fn coland_account_projection_registers_account_with_primary_localpart() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(ACCOUNT_REGISTER_PATH))
             .and(request_has_bearer(TEST_OPERATION_BEARER))
-            .and(|request: &WiremockRequest| request_json(request).get("handle").is_none())
+            .and(|request: &WiremockRequest| request_json(request)["primary_localpart"] == "alice")
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "principal_id": TEST_PRINCIPAL_ID,
                 "state": "active",
@@ -1514,33 +1446,6 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        let localparts_path = coland_account_localparts_endpoint(&server.uri(), TEST_PRINCIPAL_ID)
-            .unwrap()
-            .path()
-            .to_owned();
-        Mock::given(method("POST"))
-            .and(path(localparts_path))
-            .and(request_has_bearer(TEST_OPERATION_BEARER))
-            .and(|request: &WiremockRequest| {
-                request_json(request)
-                    == serde_json::json!({
-                        "localpart": "alice",
-                        "is_primary": true,
-                    })
-            })
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "localpart": {
-                    "id": "01964137-0000-7000-8000-000000000002",
-                    "localpart": "alice",
-                    "is_primary": true,
-                    "created_at": "2026-07-23T00:00:00.000Z",
-                    "updated_at": "2026-07-23T00:00:00.000Z"
-                }
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
         ensure_coland_account_registered(
             &reqwest::Client::new(),
             Some(&server.uri()),
@@ -1591,21 +1496,6 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path(ACCOUNT_REGISTER_PATH))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "principal_id": TEST_PRINCIPAL_ID,
-                "state": "active",
-                "devices": [],
-                "handle_claim_digests": []
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-        let localparts_path = coland_account_localparts_endpoint(&server.uri(), TEST_PRINCIPAL_ID)
-            .unwrap()
-            .path()
-            .to_owned();
-        Mock::given(method("POST"))
-            .and(path(localparts_path))
             .respond_with(
                 ResponseTemplate::new(409)
                     .set_body_json(wire_error(
@@ -1630,7 +1520,7 @@ mod tests {
         .await
         .expect_err("primary localpart conflicts must block grant issuance");
 
-        assert!(error.contains("primary localpart sync returned"));
+        assert!(error.contains("account register returned"));
         assert!(error.contains("localpart is already assigned"));
     }
 

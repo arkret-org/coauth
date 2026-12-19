@@ -223,7 +223,7 @@ repository_impl! {
             now: Timestamp,
         ) -> Result<AccountHandoffCreation, Self::Error>;
 
-        /// Atomically reserve an inception operation and issue its durable challenge.
+        /// Freeze the selected registration branch, anchor and request transcript.
         async fn reserve_and_issue_challenge(
             &mut self,
             input: IdentityBindingChallengeInput,
@@ -274,7 +274,7 @@ repository_impl! {
             input: IdentityAbandonmentCommitInput,
         ) -> Result<IdentityAbandonmentCommit, Self::Error>;
 
-        /// Load a fail-closed registration context for an active challenge and fence.
+        /// Require a live lease for first acceptance, or the same accepted request for continuation.
         async fn registration_context(
             &mut self,
             grant: &AccountHandoffGrant,
@@ -284,7 +284,7 @@ repository_impl! {
         ) -> Result<IdentityCreationRegistrationAdmission, Self::Error>;
 
         /// Resolve a completed register request against its exact durable
-        /// handoff/challenge boundary and canonical request digest.
+        /// holder, lease, fence and canonical request digest.
         async fn registration_replay(
             &mut self,
             grant: &AccountHandoffGrant,
@@ -295,8 +295,7 @@ repository_impl! {
         ) -> Result<IdentityCreationRegisterReplay, Self::Error>;
 
         /// Freeze the exact complete registration request before its first
-        /// external side effect. Exact retries may resume after challenge
-        /// expiry; different bytes can never reuse this dispatch fence.
+        /// external side effect. Different bytes cannot reuse the dispatch fence.
         async fn reserve_registration_dispatch(
             &mut self,
             context: &IdentityCreationRegistrationContext,
@@ -311,6 +310,16 @@ repository_impl! {
             registry_receipt: &arkret_models_identity::DidOperationSubmitResponseBody,
             log_head_digest: &arkret_identifiers::Hash,
             registration_did_evidence: &arkret_wire::RegistrationDidEvidence,
+            now: Timestamp,
+        ) -> Result<bool, Self::Error>;
+
+        /// Freeze the independently validated terminal DID evidence before PCR dispatch.
+        async fn mark_did_validated(
+            &mut self,
+            context: &IdentityCreationRegistrationContext,
+            request_digest: &arkret_identifiers::Hash,
+            log_head_digest: &arkret_identifiers::Hash,
+            evidence: &arkret_wire::RegistrationDidEvidence,
             now: Timestamp,
         ) -> Result<bool, Self::Error>;
 

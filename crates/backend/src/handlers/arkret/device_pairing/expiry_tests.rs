@@ -32,7 +32,7 @@ fn authority_fixture() -> (
         arkret_models_identity::SessionGrantDeviceBinding {
             device_id: receipt.new_device_id,
             authorization_event_id: completion.device_authorization_event_ref.event_id,
-            model_generation_ref: receipt.new_model_generation_ref,
+            device_generation: receipt.new_device_generation,
         },
         completion.device_authorization_event_ref.commit_id,
     )
@@ -88,7 +88,7 @@ async fn current_observation(
     let response = serde_json::json!({
         "account_id":account,"device_id":binding.device_id,
         "authorization_event_id":binding.authorization_event_id,
-        "device_generation_ref":binding.model_generation_ref,
+        "device_generation_ref":binding.device_generation,
         "action_class":action,"intent_digest":intent,"decision":"allow",
         "linearization_seq":1,"linearized_at":clock.now(),
         "expires_at":clock.now()+jiff::SignedDuration::from_secs(30),"accepted_commit_id":commit,
@@ -377,7 +377,7 @@ async fn seed_exchange(
 ) {
     let proposal = EndpointCapabilityProposal {
         account_id: proof.account_id.clone(),
-        device_generation: binding.model_generation_ref,
+        device_generation: binding.device_generation,
         delegation_depth: 1,
         issuer_device_id: binding.device_id.clone(),
         endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {

@@ -224,6 +224,10 @@ pub struct ArkretConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stations: Vec<StationConfig>,
 
+    /// Independently trusted did:key witnesses for externally hosted registrations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub registration_trusted_witnesses: Vec<String>,
+
     /// Name of the Station that owns this deployment-private Account
     /// Authority component. A single configured Station is selected
     /// automatically; deployments with multiple Station trust edges must set
@@ -369,6 +373,7 @@ impl Default for ArkretConfig {
     fn default() -> Self {
         Self {
             stations: Vec::new(),
+            registration_trusted_witnesses: Vec::new(),
             owning_station: None,
             deployment_profile: DeploymentProfileConfig::default(),
             principal_method: PrincipalMethodConfig::default(),
@@ -420,6 +425,7 @@ impl ArkretConfig {
             && DeploymentProfileConfig::is_default(&self.deployment_profile)
             && PrincipalMethodConfig::is_default(&self.principal_method)
             && self.identity_registry.is_none()
+            && self.registration_trusted_witnesses.is_empty()
             && session_grant_ttl_is_default(&self.session_grant_ttl)
             && self.admin_audience.is_none()
             && self.high_risk_threshold == default_high_risk_threshold()
@@ -549,6 +555,17 @@ impl ConfigurationSection for ArkretConfig {
         &self,
         _figment: &figment::Figment,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
+        for witness in &self.registration_trusted_witnesses {
+            if !witness
+                .strip_prefix("did:key:")
+                .is_some_and(|key| arkret_canonical::decode_ed25519_multibase(key).is_ok())
+            {
+                return Err(std::io::Error::other(
+                    "registration_trusted_witnesses requires Ed25519 did:key identifiers",
+                )
+                .into());
+            }
+        }
         let min_ttl = Some(jiff::SignedDuration::from_secs(
             SESSION_GRANT_TTL_MIN_SECONDS,
         ))

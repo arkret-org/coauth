@@ -472,7 +472,7 @@ pub async fn propose_device_pairing(
     if proposal.account_id != authenticated.account_id
         || proposal.issuer_device_id != authenticated.device_id
         || current.binding != authenticated.device_binding
-        || proposal.device_generation != current.binding.model_generation_ref
+        || proposal.device_generation != current.binding.device_generation
         || !matches!(&proposal.endpoint_subject,arkret_wire::EndpointSubject::HumanDevice{device_id,signing_key,hpke_key,algorithms} if device_id==&target.device_id && signing_key==&record.new_device_public_key.key && hpke.strip_prefix(&[0xec,1]).is_some_and(|bytes|arkret_canonical::base64url_encode(bytes)==hpke_key.as_str()) && algorithms.iter().map(String::as_str).eq(target.algorithms.iter().map(|a|a.as_str())))
     {
         return Err(proof_invalid("candidate differs from pairing commitment"));
@@ -501,7 +501,7 @@ pub async fn propose_device_pairing(
         return exchange_status(&next);
     }
     proposal
-        .validate_exchange(now, current.binding.model_generation_ref)
+        .validate_exchange(now, current.binding.device_generation)
         .map_err(|e| proof_invalid(e.to_string()))?;
     if !repo
         .account_handoff()
@@ -871,7 +871,7 @@ fn validate_pairing_intent<'a>(
     body.authorize_event.validate().map_err(|error| {
         proof_invalid(format!("authorize Event submission is invalid: {error}"))
     })?;
-    arkret_schema::validate_event_for_submit(&body.authorize_event.event)
+    arkret_event_draft::validate_event_for_submit(&body.authorize_event.event)
         .map_err(|error| proof_invalid(format!("authorize Event schema is invalid: {error}")))?;
     let event = &body.authorize_event.event;
     let digest_suite = arkret_canonical::digest_suite(event.event_id.digest_suite_code().as_str())
@@ -918,7 +918,7 @@ fn validate_pairing_intent<'a>(
         || signed.endpoint_subject != candidate.endpoint_subject
         || signed.not_before != candidate.not_before
         || signed.expires_at != candidate.expires_at
-        || signed.device_generation != authenticated.device_binding.model_generation_ref
+        || signed.device_generation != authenticated.device_binding.device_generation
     {
         return Err(proof_invalid(
             "device certificate differs from the approved candidate",

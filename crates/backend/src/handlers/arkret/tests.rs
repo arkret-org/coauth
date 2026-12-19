@@ -214,7 +214,7 @@ fn metadata_record_fixture(now: arkret_canonical::Timestamp, subject: &str) -> S
                 "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
             )
             .unwrap(),
-            model_generation_ref: 1,
+            device_generation: 1,
         }),
         proof_kind: Some(arkret_models_identity::SessionGrantProofKind::AccountHandoff),
         scope_details: None,

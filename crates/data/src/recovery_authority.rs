@@ -13,7 +13,7 @@ pub struct RecoveryCompletionGrantIssuance {
     pub local_account_id: crate::Ulid,
     pub reanchor_ref: CommittedEventRef,
     pub device_authorization_ref: CommittedEventRef,
-    pub new_model_generation_ref: u64,
+    pub new_device_generation: u64,
     pub canonical_request_digest: Hash,
     pub canonical_request: Vec<u8>,
     pub session_grant_operation_id: crate::Ulid,

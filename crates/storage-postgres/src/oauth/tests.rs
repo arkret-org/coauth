@@ -106,7 +106,7 @@ where
         device_binding: Some(SessionGrantDeviceBinding {
             device_id: DeviceId::new(seed.device_id).unwrap(),
             authorization_event_id: EventId::new(TEST_DEVICE_AUTHORIZE_EVENT_ID).unwrap(),
-            model_generation_ref: 1,
+            device_generation: 1,
         }),
         proof_kind: Some(SessionGrantProofKind::AccountHandoff),
         scope_details: None,

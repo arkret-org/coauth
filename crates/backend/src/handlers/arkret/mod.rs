@@ -1199,7 +1199,7 @@ pub async fn debug_issue_dpop_grant(
                     "ak:event:AfAnsJqSlM9bHVI7P1QBMOEW3p5P1PNQu7BBMpiSnD_e",
                 )
                 .expect("cotest fixture authorization Event id"),
-                model_generation_ref: 1,
+                device_generation: 1,
             },
             proof_kind: arkret_models_identity::SessionGrantProofKind::AccountHandoff,
         },

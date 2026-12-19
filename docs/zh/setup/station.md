@@ -83,8 +83,7 @@ Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Author
 | Coauth → Coland | `/_coland/account-authority/current-device/check` | 核验当前设备授权、代次和持有证明 |
 | Coauth → Coland | `/_coland/account-authority/agent-participation/read` | 读取 Agent 参与状态 |
 | Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | 按当前授权核定 Agent 会话范围；首次签发使用已持久化的预留起点，刷新使用原会话起点 |
-| Coauth → Coland | `/_coland/gate/account/project` | 同步账号投影 |
-| Coauth → Coland | `/_coland/accounts/{account_principal_id}/localparts` | 同步主 localpart |
+| Coauth → Coland | `/_coland/gate/account/project` | 原子同步账号与主 localpart |
 
 内部 Bearer 标识调用方所属的 Station。Grant 的 audience、设备持有证明和业务对象签名仍按各自接口校验。introspection 也支持具备相应 scope 的访问令牌。
 
@@ -95,3 +94,5 @@ Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Author
 coauth 只在 `/.well-known/openid-configuration` 发布标准 OpenID Provider discovery。
 Arkret Describe 与 `authentication_metadata.account_authority` 入口由所属 Station 发布；coauth
 不暴露 role-local `/_arkret/describe` 端点。
+
+绑定由所属 Station 之外的源托管的已发布 DID 时，需在 `arkret.registration_trusted_witnesses` 中配置独立见证方的 Ed25519 `did:key`。终端原生见证集合须包含已配置且不同于活动更新密钥的签名者。空列表会禁用外部托管注册。

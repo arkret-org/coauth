@@ -165,7 +165,7 @@ fn metadata(operation: &SessionGrantOperation) -> SessionGrantMetadata {
                 "ak:event:Ae6YFfDokA1FLUx_l-MhAbSvTvoys2ZpRPmqFwrWjd9g",
             )
             .unwrap(),
-            model_generation_ref: 1,
+            device_generation: 1,
         }),
         proof_kind: operation.proof_kind,
         scope_details: None,

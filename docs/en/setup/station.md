@@ -94,8 +94,7 @@ Both directions use the same `Authorization: Bearer` credential for this Station
 | Coauth → Coland | `/_coland/account-authority/current-device/check` | Check current device authorization, generation and possession |
 | Coauth → Coland | `/_coland/account-authority/agent-participation/read` | Read Agent participation |
 | Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | Qualify Agent scope using the reserved session start on issue and the original session start on refresh |
-| Coauth → Coland | `/_coland/gate/account/project` | Project the verified account |
-| Coauth → Coland | `/_coland/accounts/{account_principal_id}/localparts` | Set the primary localpart |
+| Coauth → Coland | `/_coland/gate/account/project` | Project the verified account and primary localpart atomically |
 
 The internal Bearer identifies the calling Station binding. Each operation retains its grant audience, device possession and signed-object checks where applicable. Introspection also accepts appropriately scoped access tokens.
 
@@ -107,3 +106,5 @@ coauth publishes only its standard OpenID Provider discovery document at
 `/.well-known/openid-configuration`. The owning Station publishes the Arkret
 Describe document and its `authentication_metadata.account_authority` entry; coauth does
 not expose a role-local `/_arkret/describe` endpoint.
+
+For a published DID hosted outside the owning Station origin, configure `arkret.registration_trusted_witnesses` with independent Ed25519 `did:key` identifiers. The terminal native witness set must include a configured signer distinct from the active update keys. An empty list disables external registration.

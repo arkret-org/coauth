@@ -474,6 +474,7 @@ pub enum AccountHandoffCreation {
 
 #[derive(Clone, Debug)]
 pub struct IdentityBindingChallengeInput {
+    pub binding_kind: arkret_models_identity::AccountBindingKind,
     pub request_id: arkret_identifiers::RequestId,
     pub request_digest: arkret_identifiers::Hash,
     pub local_account_id: Ulid,
@@ -494,11 +495,9 @@ pub struct IdentityBindingChallengeInput {
     pub founding_authorize_payload_digest: arkret_identifiers::Hash,
     pub initial_session_request_digest: arkret_identifiers::Hash,
     pub challenge_id: String,
-    pub challenge: String,
     pub origin: WebOrigin,
     pub trust_domain: arkret_identifiers::TrustDomainId,
     pub handoff_grant_id: Ulid,
-    pub challenge_ttl: jiff::SignedDuration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -507,8 +506,7 @@ pub struct IdentityBindingChallengeRecord {
     pub request_digest: arkret_identifiers::Hash,
     pub local_account_id: Ulid,
     pub challenge_id: String,
-    pub challenge: String,
-    pub purpose: arkret_models_identity::IdentityBindingPurpose,
+    pub binding_kind: arkret_models_identity::AccountBindingKind,
     pub account_subject: arkret_identifiers::Hash,
     pub principal_id: arkret_identifiers::DidCoreId,
     pub did: arkret_identifiers::Did,
@@ -527,7 +525,6 @@ pub struct IdentityBindingChallengeRecord {
     pub origin: WebOrigin,
     pub trust_domain: arkret_identifiers::TrustDomainId,
     pub issued_at: Timestamp,
-    pub expires_at: Timestamp,
     pub consumed_at: Option<Timestamp>,
     pub replaced_at: Option<Timestamp>,
 }
@@ -540,7 +537,6 @@ pub enum IdentityBindingChallengeIssue {
     LeaseMismatch,
     ReservationConflict,
     StaleRequest,
-    Expired,
     Consumed,
     RiskRejected,
     RateLimited { retry_after_ms: u64 },
@@ -651,6 +647,4 @@ pub enum IdentityCreationRegistrationAdmission {
     ExecutionAuthorityInvalid,
     ChallengeMismatch,
     ChallengeReplaced,
-    ChallengeExpired,
-    ChallengeConsumed,
 }

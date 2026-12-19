@@ -219,7 +219,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
     let expected_device = arkret_models_identity::SessionGrantDeviceBinding {
         device_id: receipt.new_device_id.clone(),
         authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),
-        model_generation_ref: receipt.new_model_generation_ref,
+        device_generation: receipt.new_device_generation,
     };
     let intent_digest = arkret_canonical::sha256_bytes(&canonical_request);
     let mut rng = crate::handlers::make_rng();
@@ -591,7 +591,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
             local_account_id: handoff.local_account_id,
             reanchor_ref: completion.reanchor_event_ref.clone(),
             device_authorization_ref: completion.device_authorization_event_ref.clone(),
-            new_model_generation_ref: receipt.new_model_generation_ref,
+            new_device_generation: receipt.new_device_generation,
             canonical_request_digest: request.canonical_request_digest.clone(),
             canonical_request: canonical_request.clone(),
             session_grant_operation_id: operation.id,
