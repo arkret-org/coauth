@@ -25,6 +25,7 @@ pub mod connector_health;
 pub mod device_admin;
 pub mod did_binding_admin;
 pub mod envelope;
+pub mod health;
 pub mod integration_manifest_admin;
 pub mod notification_admin;
 pub mod organization_admin;

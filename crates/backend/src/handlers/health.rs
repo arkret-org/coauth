@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use anyhow::Context as _;
+use coauth_admin_types::health::{AuthorityHealth, Readiness};
 use coauth_config::ArkretConfig;
 use coauth_keyring::Keyring;
 use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
@@ -22,7 +23,7 @@ pub async fn livez() -> &'static str {
 }
 
 #[handler]
-pub async fn get(depot: &Depot) -> Result<Json<serde_json::Value>, InternalError> {
+pub async fn get(depot: &Depot) -> Result<Json<AuthorityHealth>, InternalError> {
     check_postgres(depot).await?;
     Ok(Json(health_payload(depot, true, None)))
 }
@@ -31,7 +32,7 @@ pub async fn get(depot: &Depot) -> Result<Json<serde_json::Value>, InternalError
 pub async fn readyz(
     depot: &Depot,
     res: &mut Response,
-) -> Result<Json<serde_json::Value>, InternalError> {
+) -> Result<Json<AuthorityHealth>, InternalError> {
     check_postgres(depot).await?;
     check_jwks(depot)?;
     let station_trust_ready = station_trust_ready(depot);
@@ -52,21 +53,21 @@ pub async fn readyz(
     Ok(Json(health_payload(depot, ready, reason)))
 }
 
-fn health_payload(depot: &Depot, ok: bool, reason: Option<&str>) -> serde_json::Value {
+fn health_payload(depot: &Depot, ok: bool, reason: Option<&str>) -> AuthorityHealth {
     let owning_station = depot
         .get::<ArkretConfig>("arkret_config")
         .ok()
         .and_then(|config| config.owning_station())
         .map(|station| station.name.clone());
-    serde_json::json!({
-        "ok": ok,
-        "service": "coauth",
-        "component_role": "station_account_authority",
-        "owning_station": owning_station,
-        "station_trust": if station_trust_ready(depot) { "ready" } else { "waiting" },
-        "pq_hybrid_tls": if pq_hybrid_tls_ready(depot) { "ready" } else { "waiting" },
-        "reason": reason,
-    })
+    AuthorityHealth {
+        ok,
+        service: "coauth".into(),
+        component_role: "station_account_authority".into(),
+        owning_station,
+        station_trust: Readiness::from_ready(station_trust_ready(depot)),
+        pq_hybrid_tls: Readiness::from_ready(pq_hybrid_tls_ready(depot)),
+        reason: reason.map(str::to_owned),
+    }
 }
 
 fn station_trust_ready(depot: &Depot) -> bool {
