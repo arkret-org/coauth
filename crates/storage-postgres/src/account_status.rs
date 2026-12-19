@@ -1,6 +1,6 @@
 //! PostgreSQL Account Authority issuer ledger.
 
-use arkret_models_kernel::account_status::AccountStatusRecord;
+use arkret_models_kernel::account_status::{AccountStatusReceipt, AccountStatusRecord};
 use async_trait::async_trait;
 use coauth_data::{AccountStatusAppendOutcome, AccountStatusLedgerRepository, LocalAccountId};
 use diesel::prelude::*;
@@ -176,6 +176,64 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .execute(self.conn)
         .await?;
         Ok(AccountStatusAppendOutcome::Appended)
+    }
+
+    async fn quarantine_fork(
+        &mut self,
+        record: &AccountStatusRecord,
+        destination: &arkret_wire::DidCoreId,
+        problem: &arkret_wire::Problem,
+    ) -> Result<(), Self::Error> {
+        use crate::schema::account_status_quarantines as forks;
+        if destination != &record.account_id.station_id {
+            return Err(DatabaseError::invalid_operation());
+        }
+        diesel::insert_into(forks::table)
+            .values((
+                forks::record_id.eq(record.account_status_record_id.as_str()),
+                forks::destination_id.eq(destination.as_str()),
+                forks::problem.eq(serde_json::to_value(problem)?),
+            ))
+            .on_conflict_do_nothing()
+            .execute(self.conn)
+            .await?;
+        Ok(())
+    }
+
+    async fn retain_receipt(&mut self, receipt: &AccountStatusReceipt) -> Result<(), Self::Error> {
+        use crate::schema::account_status_delivery_receipts as deliveries;
+        let id = receipt.account_status_record_id.as_str();
+        let destination = receipt.receiver_id.as_str();
+        let record = account_status_records::table
+            .filter(account_status_records::record_id.eq(id))
+            .select(account_status_records::record)
+            .first::<serde_json::Value>(self.conn)
+            .await?;
+        receipt
+            .validate_for_record(&Self::decode(record)?)
+            .map_err(DatabaseError::to_invalid_operation)?;
+        let value = serde_json::to_value(receipt)?;
+        let affected = diesel::insert_into(deliveries::table)
+            .values((
+                deliveries::record_id.eq(id),
+                deliveries::destination_id.eq(destination),
+                deliveries::receipt.eq(&value),
+            ))
+            .on_conflict((deliveries::record_id, deliveries::destination_id))
+            .do_nothing()
+            .execute(self.conn)
+            .await?;
+        if affected == 0 {
+            let retained = deliveries::table
+                .find((id, destination))
+                .select(deliveries::receipt)
+                .first::<serde_json::Value>(self.conn)
+                .await?;
+            if retained != value {
+                return Err(DatabaseError::invalid_operation());
+            }
+        }
+        Ok(())
     }
 
     async fn append_with_issuer_source(

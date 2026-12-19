@@ -128,15 +128,41 @@ pub enum PublicationRejection {
     BindingRollback,
     Fork,
     Stale,
+    TransitionInvalid,
+    ErasureTerminal,
+    InvalidRequest,
 }
 
 impl PublicationRejection {
+    /// Only a registered refusal matching the HTTP status is a terminal
+    /// decision about this request. A transport or proxy error is not one.
+    pub fn from_problem(status: u16, problem: &arkret_wire::Problem) -> Option<Self> {
+        use arkret_wire::ErrorCode;
+        let code = problem.error_code()?;
+        if problem.status != status || code.http_status() != status {
+            return None;
+        }
+        match code {
+            ErrorCode::FailedPrecondition => {
+                Self::from_reason(problem.extensions.get("reason_code")?.as_str()?)
+            }
+            ErrorCode::JsonInvalid
+            | ErrorCode::SchemaViolation
+            | ErrorCode::ParamInvalid
+            | ErrorCode::DuplicateConflict
+            | ErrorCode::CapabilityDenied => Some(Self::InvalidRequest),
+            _ => None,
+        }
+    }
+
     pub fn from_reason(reason: &str) -> Option<Self> {
         use arkret_wire::ReasonCode;
         match reason {
             ReasonCode::ACCOUNT_STATUS_BINDING_ROLLBACK => Some(Self::BindingRollback),
             ReasonCode::ACCOUNT_STATUS_RECORD_FORK => Some(Self::Fork),
             ReasonCode::ACCOUNT_STATUS_RECORD_STALE => Some(Self::Stale),
+            ReasonCode::ACCOUNT_STATUS_TRANSITION_INVALID => Some(Self::TransitionInvalid),
+            ReasonCode::ERASURE_PENDING_IS_TERMINAL => Some(Self::ErasureTerminal),
             _ => None,
         }
     }

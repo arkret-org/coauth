@@ -113,7 +113,7 @@ impl RunnableJob for AccountStatusPublicationJob {
                 .map_err(JobError::fail)?;
                 let recovery = PrincipalAccountStatusPublicationRequest::new(
                     self.destination_name().to_owned(),
-                    predecessor.account_status_record_id.to_string(),
+                    format!("account-status:{}", predecessor.account_status_record_id),
                     body_digest,
                     body,
                 );
@@ -201,6 +201,8 @@ mod tests {
             "account_status_binding_rollback",
             "account_status_record_fork",
             "account_status_record_stale",
+            "account_status_transition_invalid",
+            "erasure_pending_is_terminal",
         ] {
             let marker = PublicationRejection::from_reason(reason).unwrap();
             let error = anyhow::anyhow!("peer error").context(marker);

@@ -136,11 +136,11 @@ pub(super) async fn run_leader_duties(
     let mut rng = state.rng();
 
     let conn = coauth_storage_postgres::pool::get_connection(state.pool()).await?;
-    let mut repo = PgRepository::new(conn);
+    let mut repo = PgRepository::transaction(conn).await?;
 
     let lock_key = advisory_lock_key("leader-duties");
     let lock_result: AdvisoryLockResult = sql_query(format!(
-        "SELECT pg_try_advisory_lock({lock_key}) AS acquired"
+        "SELECT pg_try_advisory_xact_lock({lock_key}) AS acquired"
     ))
     .get_result(repo.connection())
     .await
@@ -148,6 +148,7 @@ pub(super) async fn run_leader_duties(
 
     if !lock_result.acquired {
         tracing::error!("Another worker has the leader lock, aborting");
+        repo.boxed().cancel().await?;
         return Ok(());
     }
 
@@ -229,9 +230,9 @@ pub(super) async fn run_leader_duties(
         n => tracing::info!("{n} scheduled jobs marked as available"),
     }
 
-    // Closing the owned connection releases the session advisory lock on
-    // success and on every earlier error or cancellation path.
-    drop(repo);
+    // Do not expose an abandoned row as failed before its replacement
+    // is scheduled. The leader lock expires with the same transaction.
+    repo.boxed().save().await?;
 
     Ok(())
 }

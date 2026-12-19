@@ -261,10 +261,34 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             r"
                 WITH locked_jobs AS (
                     SELECT id
-                    FROM queue_jobs
+                    FROM queue_jobs candidate
                     WHERE
                         status = 'available'
                         AND queue_name = ANY($1)
+                        AND (queue_name <> 'account-status-publication' OR (
+                            -- The full signed AccountId already includes the owning Station.
+                            -- A locked predecessor remains visible to this anti-join even
+                            -- when SKIP LOCKED advances the outer cursor to another account.
+                            NOT EXISTS (
+                                SELECT 1 FROM queue_jobs prior
+                                WHERE prior.queue_name = 'account-status-publication'
+                                  AND prior.status IN ('available','running','scheduled')
+                                  AND prior.payload #>> '{body,record,account_authority_id}' =
+                                      candidate.payload #>> '{body,record,account_authority_id}'
+                                  AND prior.payload #> '{body,record,account_id}' =
+                                      candidate.payload #> '{body,record,account_id}'
+                                  AND (prior.payload #>> '{body,record,status_sequence}')::bigint <
+                                      (candidate.payload #>> '{body,record,status_sequence}')::bigint
+                            )
+                            AND NOT EXISTS (
+                                SELECT 1 FROM account_status_quarantines q
+                                JOIN account_status_records r ON r.record_id = q.record_id
+                                WHERE q.released_at IS NULL
+                                  AND q.destination_id = candidate.payload #>> '{body,record,account_id,station_id}'
+                                  AND r.account_authority_id = candidate.payload #>> '{body,record,account_authority_id}'
+                                  AND r.record -> 'account_id' = candidate.payload #> '{body,record,account_id}'
+                            )
+                        ))
                     ORDER BY id ASC
                     LIMIT $2
                     FOR UPDATE

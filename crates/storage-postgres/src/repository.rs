@@ -116,18 +116,17 @@ impl RepositoryFactory for PgRepositoryFactory {
             .await
             .map_err(RepositoryError::from_error)?;
 
-        let mut repo = PgRepository::new(conn);
-        // Start a transaction so that all operations within one request are
-        // atomic. The transaction is committed by `save()` or rolled back by
-        // `cancel()` / on drop.
-        tokio::time::timeout(std::time::Duration::from_secs(5), repo.begin())
-            .await
-            .map_err(|source| {
-                RepositoryError::from_error(DatabaseError::Pool {
-                    source: Box::new(source),
-                })
-            })?
-            .map_err(RepositoryError::from_error)?;
+        let repo = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            PgRepository::transaction(conn),
+        )
+        .await
+        .map_err(|source| {
+            RepositoryError::from_error(DatabaseError::Pool {
+                source: Box::new(source),
+            })
+        })?
+        .map_err(RepositoryError::from_error)?;
 
         let repo = repo.boxed();
 
@@ -174,11 +173,17 @@ impl PgRepository {
         }
     }
 
-    async fn begin(&mut self) -> Result<(), DatabaseError> {
-        let mut lease = self.conn.get_mut_conn().await?;
+    /// Open a transaction on one retained connection. Saving or cancelling
+    /// returns it to the pool; dropping the unfinished session rolls it back.
+    pub async fn transaction(
+        conn: PooledConnection<AsyncPgConnection>,
+    ) -> Result<Self, DatabaseError> {
+        let mut repo = Self::new(conn);
+        let mut lease = repo.conn.get_mut_conn().await?;
         AnsiTransactionManager::begin_transaction(&mut *lease).await?;
-        self.transaction_open = true;
-        Ok(())
+        drop(lease);
+        repo.transaction_open = true;
+        Ok(repo)
     }
 
     /// Transform the repository into a type-erased [`BoxRepository`]
@@ -332,8 +337,7 @@ mod tests {
         );
         let pool = Pool::builder(manager).max_size(1).build().unwrap();
         let conn = crate::pool::get_connection(&pool).await.unwrap();
-        let mut repo = PgRepository::new(conn);
-        repo.begin().await.unwrap();
+        let mut repo = PgRepository::transaction(conn).await.unwrap();
         let original = diesel::sql_query("SELECT pg_backend_pid() AS pid")
             .get_result::<Session>(repo.connection())
             .await
@@ -371,8 +375,7 @@ mod tests {
             .execute(&mut *conn)
             .await
             .unwrap();
-        let mut repo = PgRepository::new(conn);
-        repo.begin().await.unwrap();
+        let mut repo = PgRepository::transaction(conn).await.unwrap();
         horme::transaction(repo.connection(), async |conn| {
             diesel::sql_query("INSERT INTO horme_nested_probe VALUES (1)")
                 .execute(conn)
@@ -393,8 +396,7 @@ mod tests {
         );
 
         let conn = crate::pool::get_connection(&pool).await.unwrap();
-        let mut repo = PgRepository::new(conn);
-        repo.begin().await.unwrap();
+        let mut repo = PgRepository::transaction(conn).await.unwrap();
         horme::transaction(repo.connection(), async |conn| {
             diesel::sql_query("INSERT INTO horme_nested_probe VALUES (2)")
                 .execute(conn)

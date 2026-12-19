@@ -539,21 +539,8 @@ pub async fn verify_station_identity(
     // endpoint carries the DID service state together with its retained method
     // history and normalized DID Document; the DID service state remains the
     // persisted digest/pin material.
-    let record_url = Url::parse(&format!(
-        "{canonical_endpoint}{}",
-        canonical_service_resolution_path(&service_id).trim_start_matches('/')
-    ))
-    .map_err(|error| TrustVerificationError::InvalidEndpoint(error.to_string()))?;
-    let record_bytes = fetch_bounded(
-        http_client,
-        "principal_trust_resolution_record",
-        record_url.clone(),
-        AUTHENTICATED_RESOLUTION_MAX_BYTES,
-    )
-    .await?;
-    let authenticated_resolution: AuthenticatedServiceResolution =
-        arkret_canonical::canonical::from_canonical_json_slice(&record_bytes)
-            .map_err(|error| TrustVerificationError::InvalidEvidence(error.to_string()))?;
+    let authenticated_resolution =
+        fetch_station_resolution(http_client, &canonical_endpoint, &service_id).await?;
     let current = resolve_current_service_did(http_client, &commitment.did).await?;
     let projection = arkret_identity::verify_current_service_resolution(
         &authenticated_resolution,
@@ -588,6 +575,77 @@ pub async fn verify_station_identity(
         version_id: commitment.version_id,
         canonical_endpoint,
     })
+}
+
+async fn fetch_station_resolution(
+    http_client: &reqwest::Client,
+    canonical_endpoint: &str,
+    service_id: &DidCoreId,
+) -> Result<AuthenticatedServiceResolution, TrustVerificationError> {
+    let record_url = Url::parse(&format!(
+        "{canonical_endpoint}{}",
+        canonical_service_resolution_path(service_id).trim_start_matches('/')
+    ))
+    .map_err(|error| TrustVerificationError::InvalidEndpoint(error.to_string()))?;
+    let record_bytes = fetch_bounded(
+        http_client,
+        "principal_trust_resolution_record",
+        record_url,
+        AUTHENTICATED_RESOLUTION_MAX_BYTES,
+    )
+    .await?;
+    let authenticated_resolution: AuthenticatedServiceResolution =
+        arkret_canonical::canonical::from_canonical_json_slice(&record_bytes)
+            .map_err(|error| TrustVerificationError::InvalidEvidence(error.to_string()))?;
+    Ok(authenticated_resolution)
+}
+
+/// Resolve a receipt key from the history anchored by the accepted Station
+/// enrollment. Never follow a locator supplied by an unverified receipt.
+pub(crate) async fn verify_status_receipt(
+    http_client: &reqwest::Client,
+    target: &StationConfig,
+    enrollment: &StationTrustEnrollment,
+    receipt: &arkret_models_kernel::account_status::AccountStatusReceipt,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        enrollment.name == target.name
+            && enrollment.service_id == receipt.receiver_id
+            && canonical_endpoint_key(&target.endpoint).as_ref()
+                == Some(&enrollment.canonical_endpoint)
+            && effective_audience_shared(target).as_ref() == Some(&enrollment.service_id),
+        "account-status receiver differs from its trusted Station enrollment"
+    );
+    let resolution = fetch_station_resolution(
+        http_client,
+        &enrollment.canonical_endpoint,
+        &enrollment.service_id,
+    )
+    .await?;
+    let boundary = resolution.method_history_evidence.boundary();
+    anyhow::ensure!(
+        resolution.service_kind == ServiceKind::Station.as_str()
+            && resolution.normalized_did_document.id == enrollment.did
+            && boundary.to_method_history_head == enrollment.method_history_head
+            && boundary.to_version_id == enrollment.version_id,
+        "account-status receiver history differs from the verified Station pin"
+    );
+    let document = arkret_identity::authenticated_service_document_at(
+        &resolution,
+        &enrollment.service_id,
+        receipt.accepted_at,
+    )?;
+    let method = &receipt.proof.verification_method;
+    arkret_identity::validate_verification_method_relationship(
+        &document,
+        method,
+        &document.id,
+        arkret_identity::DidVerificationRelationship::AssertionMethod,
+    )?;
+    let key =
+        arkret_identity::resolve_verification_method_key_from_document(&document, method.as_str())?;
+    arkret_signatures::account_status::verify_account_status_receipt(receipt, &key.public_key)?;
+    Ok(())
 }
 
 /// Failure of automatic enrollment or explicit replacement.

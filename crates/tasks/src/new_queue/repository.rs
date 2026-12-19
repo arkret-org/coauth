@@ -105,7 +105,7 @@ pub(super) async fn tick_worker(
         .try_get_leader_lease(clock, registration)
         .await?;
 
-    tracker.process_jobs(&mut rng, clock, &mut repo).await?;
+    finish_ready_jobs(state.pool(), &mut rng, clock, tracker).await?;
 
     let running_jobs = tracker.running_jobs();
     let max_jobs_to_fetch = jobs_to_fetch_capacity(running_jobs);
@@ -140,6 +140,24 @@ pub(super) async fn tick_worker(
     Ok(leader)
 }
 
+/// Keep failure and retry creation atomic: otherwise another worker can
+/// reserve the successor in between these two statements.
+async fn finish_ready_jobs(
+    pool: &diesel_async::pooled_connection::deadpool::Pool<diesel_async::AsyncPgConnection>,
+    rng: &mut (dyn rand_core::RngCore + Send),
+    clock: &dyn coauth_data::Clock,
+    tracker: &mut JobTracker,
+) -> Result<(), QueueRunnerError> {
+    if !tracker.has_ready_job() {
+        return Ok(());
+    }
+    let conn = coauth_storage_postgres::pool::get_connection(pool).await?;
+    let mut repo = PgRepository::transaction(conn).await?;
+    tracker.process_jobs(rng, clock, &mut repo).await?;
+    repo.boxed().save().await?;
+    Ok(())
+}
+
 pub(super) async fn drain_jobs(
     pool: &diesel_async::pooled_connection::deadpool::Pool<diesel_async::AsyncPgConnection>,
     rng: &mut (dyn rand_core::RngCore + Send),
@@ -148,8 +166,7 @@ pub(super) async fn drain_jobs(
 ) -> Result<(), QueueRunnerError> {
     while tracker.running_jobs() > 0 {
         tracker.collect_next_job().await;
-        let mut repo = PgRepository::from_pool(pool.clone());
-        tracker.process_jobs(rng, clock, &mut repo).await?;
+        finish_ready_jobs(pool, rng, clock, tracker).await?;
     }
     Ok(())
 }

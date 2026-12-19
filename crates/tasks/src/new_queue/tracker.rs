@@ -194,6 +194,14 @@ impl JobTracker {
         self.last_join_result = self.running_jobs.join_next_with_id().await;
     }
 
+    /// Collect a completed task without holding a database connection.
+    pub(super) fn has_ready_job(&mut self) -> bool {
+        if self.last_join_result.is_none() {
+            self.last_join_result = self.running_jobs.try_join_next_with_id();
+        }
+        self.last_join_result.is_some()
+    }
+
     /// Drain finished job results, updating the database for each one.
     ///
     /// Only process finished tasks. Never wait for a task while holding a
@@ -204,11 +212,8 @@ impl JobTracker {
         clock: &dyn Clock,
         repo: &mut dyn RepositoryAccess<Error = E>,
     ) -> Result<(), E> {
-        if self.last_join_result.is_none() {
-            self.last_join_result = self.running_jobs.try_join_next_with_id();
-        }
-
-        while let Some(result) = self.last_join_result.take() {
+        while self.has_ready_job() {
+            let result = self.last_join_result.take().expect("collected job result");
             match result {
                 Ok((id, (elapsed, Ok(completion)))) => {
                     let context = self
@@ -377,8 +382,6 @@ impl JobTracker {
                     }
                 }
             }
-
-            self.last_join_result = self.running_jobs.try_join_next_with_id();
         }
 
         Ok(())
@@ -415,7 +418,28 @@ mod pool_wait_tests {
             .await
             .unwrap();
         let queue = "account-status-publication";
-        let payload = serde_json::json!({"destination_name": "receiver", "record_id": "target"});
+        let payload = serde_json::json!({
+            "destination_name": "receiver",
+            "record_id": "target",
+            "body":{"record":{
+                "account_authority_id":"issuer",
+                "account_id":{"principal_id":"alice","station_id":"receiver"},
+                "status_sequence":1
+            }}
+        });
+        let mut successor = payload.clone();
+        successor["record_id"] = "next".into();
+        successor["body"]["record"]["status_sequence"] = 2.into();
+        repo.queue_job()
+            .schedule(
+                &mut rng,
+                &clock,
+                queue,
+                successor.clone(),
+                serde_json::json!({}),
+            )
+            .await
+            .unwrap();
         repo.queue_job()
             .schedule(
                 &mut rng,
@@ -466,13 +490,13 @@ mod pool_wait_tests {
                 .await
                 .unwrap();
         }
-        assert!(
-            repo.queue_job()
-                .reserve(&clock, &worker, &[queue], 1)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        let jobs = repo
+            .queue_job()
+            .reserve(&clock, &worker, &[queue], 2)
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].payload, successor);
     }
 
     #[tokio::test]

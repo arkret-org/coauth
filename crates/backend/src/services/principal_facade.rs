@@ -226,7 +226,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
             .context("owning Station identity is unavailable or stale")?;
         let identity = arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding {
             source_id,
-            destination_id,
+            destination_id: destination_id.clone(),
         };
         let client = crate::services::peer_protocol_client::PeerProtocolClient::new(
             target,
@@ -236,38 +236,64 @@ impl ConnectorAdmin for DbConnectorAdmin {
             identity,
             signing.source_trust_domain.clone(),
         )?;
-        let outcome = client
+        anyhow::ensure!(
+            destination_id == request.body().record().account_id.station_id,
+            "account-status destination differs from the signed owning Station"
+        );
+        let outcome = match client
             .post_account_status_publication(request.body(), request.idempotency_key())
             .await
-            .map_err(|error| {
+        {
+            Ok(outcome) => outcome,
+            Err(error) => {
                 use crate::services::peer_protocol_client::PeerProtocolClientError;
                 if let PeerProtocolClientError::Status {
+                    status,
                     problem: Some(problem),
-                    ..
                 } = &error
-                    && let Some(reason) = problem
-                        .extensions
-                        .get("reason_code")
-                        .and_then(|v| v.as_str())
-                        .and_then(coauth_principal::PublicationRejection::from_reason)
+                    && let Some(reason) =
+                        coauth_principal::PublicationRejection::from_problem(*status, problem)
                 {
-                    return anyhow::Error::new(error).context(reason);
+                    if reason == coauth_principal::PublicationRejection::Fork {
+                        let mut repo = self.repository_factory.create().await?;
+                        repo.account_status_ledger()
+                            .quarantine_fork(request.body().record(), &destination_id, problem)
+                            .await?;
+                        repo.save().await?;
+                    }
+                    return Err(anyhow::Error::new(error).context(reason));
                 }
-                anyhow::Error::new(error)
-            })?;
-        let record = request.body().record();
+                return Err(error.into());
+            }
+        };
+        outcome.validate_for_request(request.body())?;
+        if outcome.status == arkret_models_kernel::account_lifecycle::AccountStatusPublicationStatus::DependencyMissing {
+            return Ok(outcome);
+        }
+        let receipt = outcome
+            .receipt
+            .as_ref()
+            .context("terminal account-status outcome lacks a receipt")?;
         anyhow::ensure!(
-            outcome.account_status_record_id == record.account_status_record_id,
-            "response record_id mismatch"
+            receipt.receiver_id == destination_id,
+            "account-status receipt names another Station"
         );
-        anyhow::ensure!(
-            outcome.account_id == record.account_id,
-            "response account_id mismatch"
-        );
-        anyhow::ensure!(
-            outcome.status_sequence == record.status_sequence,
-            "response status_sequence mismatch"
-        );
+        let enrollment = {
+            let mut repo = self.repository_factory.read().await?;
+            let enrollment = repo.station_trust().find_by_name(&target.name).await?;
+            repo.cancel().await?;
+            enrollment.context("account-status receiver is no longer enrolled")?
+        };
+        crate::services::station_trust::verify_status_receipt(
+            &self.http_client,
+            target,
+            &enrollment,
+            receipt,
+        )
+        .await?;
+        let mut repo = self.repository_factory.create().await?;
+        repo.account_status_ledger().retain_receipt(receipt).await?;
+        repo.save().await?;
         Ok(outcome)
     }
 

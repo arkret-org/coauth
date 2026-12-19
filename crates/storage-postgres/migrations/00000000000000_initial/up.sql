@@ -187,6 +187,38 @@ CREATE TABLE public.account_status_records (
     UNIQUE (record_id)
 );
 
+-- Receiver evidence is independent of the scheduling row, including gap repair.
+CREATE TABLE public.account_status_delivery_receipts (
+    record_id text NOT NULL REFERENCES public.account_status_records(record_id),
+    destination_id text NOT NULL,
+    receipt jsonb NOT NULL,
+    PRIMARY KEY (record_id, destination_id),
+    CHECK (jsonb_typeof(receipt) = 'object'
+        AND receipt ?& ARRAY['account_status_record_id', 'receiver_id', 'receipt_id']
+        AND receipt->>'account_status_record_id' = record_id
+        AND receipt->>'receiver_id' = destination_id)
+);
+
+CREATE UNIQUE INDEX account_status_delivery_receipt_identity_idx
+    ON public.account_status_delivery_receipts (destination_id, (receipt->>'receipt_id'));
+
+-- Fork evidence outlives queue cleanup. Only an explicit operator decision
+-- can release the affected issuer/account/destination for further delivery.
+CREATE TABLE public.account_status_quarantines (
+    record_id text NOT NULL REFERENCES public.account_status_records(record_id),
+    destination_id text NOT NULL,
+    problem jsonb NOT NULL,
+    detected_at timestamptz NOT NULL DEFAULT now(),
+    released_at timestamptz,
+    PRIMARY KEY (record_id, destination_id, detected_at),
+    CHECK (problem->>'reason_code' IS NOT DISTINCT FROM 'account_status_record_fork'),
+    CHECK (released_at IS NULL OR released_at >= detected_at)
+);
+
+CREATE UNIQUE INDEX account_status_quarantines_open_idx
+    ON public.account_status_quarantines (destination_id, record_id)
+    WHERE released_at IS NULL;
+
 CREATE INDEX account_status_records_range_idx
     ON public.account_status_records (account_authority_id, local_account_id, status_sequence);
 
@@ -1742,6 +1774,12 @@ CREATE INDEX admin_invite_review_queue_request_reference_idx ON public.admin_inv
 CREATE INDEX admin_invite_review_queue_holder_principal_id_idx ON public.admin_invite_review_queue USING btree (target_holder_principal_id);
 
 CREATE INDEX admin_invite_review_queue_status_created_idx ON public.admin_invite_review_queue USING btree (status, created_at DESC);
+
+CREATE INDEX queue_jobs_account_status_lane_idx ON public.queue_jobs (
+    (payload #>> '{body,record,account_authority_id}'),
+    (payload #> '{body,record,account_id}'),
+    ((payload #>> '{body,record,status_sequence}')::bigint)
+) WHERE queue_name = 'account-status-publication' AND status IN ('available','running','scheduled');
 
 CREATE UNIQUE INDEX queue_jobs_account_status_pending_target_event_idx
     ON public.queue_jobs USING btree (

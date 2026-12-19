@@ -1,6 +1,6 @@
 //! Durable Account Authority issuer ledger.
 
-use arkret_models_kernel::account_status::AccountStatusRecord;
+use arkret_models_kernel::account_status::{AccountStatusReceipt, AccountStatusRecord};
 
 use crate::{LocalAccountId, repository_impl};
 
@@ -39,6 +39,20 @@ repository_impl! {
             record: &AccountStatusRecord,
             source: &serde_json::Value,
         ) -> Result<AccountStatusAppendOutcome, Self::Error>;
+
+        /// Keep fork evidence outside job retention and halt the affected publication lane.
+        async fn quarantine_fork(
+            &mut self,
+            record: &AccountStatusRecord,
+            destination: &arkret_wire::DidCoreId,
+            problem: &arkret_wire::Problem,
+        ) -> Result<(), Self::Error>;
+
+        /// Durably associate a verified receiver receipt with its exact issuer record.
+        async fn retain_receipt(
+            &mut self,
+            receipt: &AccountStatusReceipt,
+        ) -> Result<(), Self::Error>;
 
         /// Read the original private source retained with this exact record.
         async fn issuer_source(

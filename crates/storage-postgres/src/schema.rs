@@ -4,6 +4,24 @@
 #![allow(missing_docs)]
 
 diesel::table! {
+    account_status_quarantines (record_id, destination_id, detected_at) {
+        record_id -> Text,
+        destination_id -> Text,
+        problem -> Jsonb,
+        detected_at -> Timestamptz,
+        released_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
+    account_status_delivery_receipts (record_id, destination_id) {
+        record_id -> Text,
+        destination_id -> Text,
+        receipt -> Jsonb,
+    }
+}
+
+diesel::table! {
     account_status_records (account_authority_id, local_account_id, status_sequence) {
         account_authority_id -> Text,
         local_account_id -> Text,
