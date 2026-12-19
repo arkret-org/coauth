@@ -309,7 +309,6 @@ dependencies = [
  "arkret-models-identity",
  "arkret-models-kernel",
  "arkret-wire",
- "jiff 1.1.1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -400,7 +399,6 @@ version = "0.3.0"
 dependencies = [
  "atomic-write-file",
  "chacha20poly1305",
- "futures-util",
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "libc",
@@ -458,8 +456,6 @@ dependencies = [
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "unicode-normalization",
- "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -590,7 +586,6 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-kernel",
- "arkret-schema",
  "arkret-wire",
  "base64 0.23.1",
  "ed25519-dalek",
@@ -656,6 +651,7 @@ dependencies = [
  "url",
  "uuid",
  "web-time",
+ "zeroize",
 ]
 
 [[package]]

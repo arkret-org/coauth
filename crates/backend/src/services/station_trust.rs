@@ -1445,39 +1445,31 @@ pub(crate) async fn resolve_current_service_did(
     )
     .await?;
     let mut resolver = DidWebvhResolver::new();
-    resolver
-        .insert_from_https_response(
-            did,
-            arkret_identity::DidWebvhDocumentHttpResponse {
-                url: doc_url,
-                content_type: doc_type,
-                body: doc,
-            },
-        )
-        .map_err(invalid)?;
-    resolver
-        .ingest_log(
-            did,
-            arkret_identity::DidWebvhLogHttpResponse {
-                url: log_url,
-                content_type: log_type,
-                body: log,
-            },
-        )
-        .map_err(invalid)?;
     let witness_url = DidWebvhResolver::witness_url(did).map_err(invalid)?;
-    if let Ok(witness) = fetch_bounded(
+    let witness = fetch_bounded(
         http,
         "service_current_witness",
         parse_url(&witness_url)?,
         AUTHENTICATED_RESOLUTION_MAX_BYTES,
     )
     .await
-    {
-        resolver
-            .ingest_witness_records(did, &witness)
-            .map_err(invalid)?;
-    }
+    .ok();
+    resolver
+        .insert_verified(
+            did,
+            arkret_identity::DidWebvhDocumentHttpResponse {
+                url: doc_url,
+                content_type: doc_type,
+                body: doc,
+            },
+            arkret_identity::DidWebvhLogHttpResponse {
+                url: log_url,
+                content_type: log_type,
+                body: log,
+            },
+            witness.as_deref(),
+        )
+        .map_err(invalid)?;
     resolver.resolve_did(did).map_err(invalid)
 }
 
