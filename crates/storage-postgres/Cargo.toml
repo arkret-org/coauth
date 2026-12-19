@@ -27,7 +27,6 @@ pq-sys.workspace = true
 horme.workspace = true
 anyhow = { workspace = true }
 arkret-canonical = { workspace = true, features = ["postgres"] }
-hex = { workspace = true }
 arkret-identifiers = { workspace = true, features = ["diesel"] }
 arkret-identity = { workspace = true }
 arkret-locale = { workspace = true }
@@ -51,10 +50,8 @@ futures-util = { workspace = true }
 ipnetwork = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
-rand_chacha = { workspace = true }
 rand_core = { workspace = true }
 rustls = { workspace = true }
-rustls-pki-types = { workspace = true }
 rustls-platform-verifier = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -70,6 +67,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+rand_chacha = { workspace = true }
 deadpool = { workspace = true }
 arkret-signatures = { workspace = true }
 # Only the SDK generation is linked here, and only by tests: the Account
