@@ -322,6 +322,9 @@ mod tests {
             req.add_header("signature", signature.signature_header, true)
                 .unwrap();
 
+            // The signed authority must also match Host, including behind a proxy.
+            assert!(verify_account_status_request(&req, &depot, body, &public_key).is_err());
+            req.add_header("host", authority, true).unwrap();
             verify_account_status_request(&req, &depot, body, &public_key)
                 .unwrap_or_else(|err| panic!("verification failed for {path}: {err:?}"));
             assert!(verify_account_status_request(&req, &depot, b"{ }", &public_key).is_err());

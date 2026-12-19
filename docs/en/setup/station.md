@@ -107,4 +107,10 @@ coauth publishes only its standard OpenID Provider discovery document at
 Describe document and its `authentication_metadata.account_authority` entry; coauth does
 not expose a role-local `/_arkret/describe` endpoint.
 
-For a published DID hosted outside the owning Station origin, configure `arkret.registration_trusted_witnesses` with independent Ed25519 `did:key` identifiers. The terminal native witness set must include a configured signer distinct from the active update keys. An empty list disables external registration.
+When first binding a published DID, Coauth independently retrieves the log and witness records. It checks every version with an active witness policy and requires a witnessed terminal entry. Each applicable version must meet the higher of its method threshold and the deployment minimum.
+
+- `personal_node` and `small_team` require one approval. Self-witnessing on the owning Station provides degraded assurance.
+- The default `organization` profile and higher profiles require at least two approvals from at least two independently verified controlling organizations.
+- For an external host, only configured Ed25519 `did:key` signers in `arkret.registration_trusted_witnesses` distinct from the active update keys count at the terminal entry. An empty list disables external registration.
+
+Independently verify control of each trusted key and map its `did:key` to the controlling organization's `did:webvh` in `arkret.registration_witness_organizations`. Multiple keys and relocated DIDs with the same stable organization ID count once. Never rely on bindings asserted by the applicant. Update the mapping when control changes or is revoked. Insufficient independent bindings block registrations that require them. This check does not apply to new DID publication, replay of accepted evidence or ordinary PCR operations.

@@ -228,6 +228,11 @@ pub struct ArkretConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub registration_trusted_witnesses: Vec<String>,
 
+    /// Independently verified witness did:key to controlling organization DID
+    /// bindings. Only operators can provision this registration trust root.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub registration_witness_organizations: std::collections::BTreeMap<String, String>,
+
     /// Name of the Station that owns this deployment-private Account
     /// Authority component. A single configured Station is selected
     /// automatically; deployments with multiple Station trust edges must set
@@ -374,6 +379,7 @@ impl Default for ArkretConfig {
         Self {
             stations: Vec::new(),
             registration_trusted_witnesses: Vec::new(),
+            registration_witness_organizations: Default::default(),
             owning_station: None,
             deployment_profile: DeploymentProfileConfig::default(),
             principal_method: PrincipalMethodConfig::default(),
@@ -426,6 +432,7 @@ impl ArkretConfig {
             && PrincipalMethodConfig::is_default(&self.principal_method)
             && self.identity_registry.is_none()
             && self.registration_trusted_witnesses.is_empty()
+            && self.registration_witness_organizations.is_empty()
             && session_grant_ttl_is_default(&self.session_grant_ttl)
             && self.admin_audience.is_none()
             && self.high_risk_threshold == default_high_risk_threshold()
@@ -565,6 +572,20 @@ impl ConfigurationSection for ArkretConfig {
                 )
                 .into());
             }
+        }
+        for (witness, owner) in &self.registration_witness_organizations {
+            if !self.registration_trusted_witnesses.contains(witness) {
+                return Err(std::io::Error::other(
+                    "registration_witness_organizations requires a configured registration_trusted_witnesses key",
+                ).into());
+            }
+            let did = Did::new(owner.clone())?;
+            if did.method() != "webvh" {
+                return Err(std::io::Error::other(
+                    "registration_witness_organizations requires a controlling Organization did:webvh",
+                ).into());
+            }
+            arkret_identifiers::project_did_to_core_id(&did)?;
         }
         let min_ttl = Some(jiff::SignedDuration::from_secs(
             SESSION_GRANT_TTL_MIN_SECONDS,
@@ -844,6 +865,34 @@ mod tests {
         assert!(ArkretConfig::validate_trust_domain("ak:trust_domain:bad/slash").is_err());
         // Scope MUST start with [a-z0-9], not a separator.
         assert!(ArkretConfig::validate_trust_domain("ak:trust_domain:.dotleader").is_err());
+    }
+
+    #[test]
+    fn registration_organization_bindings_require_trusted_keys_and_organization_dids() {
+        let key = format!(
+            "did:key:{}",
+            arkret_canonical::ed25519_pubkey_to_did_key_multibase(&[7; 32])
+        );
+        let mut config = ArkretConfig::default();
+        config
+            .registration_witness_organizations
+            .insert(key.clone(), "did:webvh:zQ3shExampleScid:org.example".into());
+        let figment = figment::Figment::new();
+        assert!(config.validate(&figment).is_err());
+        config.registration_trusted_witnesses.push(key.clone());
+        config.validate(&figment).unwrap();
+        let encoded = serde_json::to_value(&config).unwrap();
+        let decoded: ArkretConfig = serde_json::from_value(encoded).unwrap();
+        assert_eq!(
+            decoded.registration_witness_organizations,
+            config.registration_witness_organizations
+        );
+        for invalid in ["", "not a DID", &key, "did:webvh:no_host"] {
+            config
+                .registration_witness_organizations
+                .insert(key.clone(), invalid.to_owned());
+            assert!(config.validate(&figment).is_err());
+        }
     }
 
     #[test]

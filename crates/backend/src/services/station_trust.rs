@@ -483,9 +483,38 @@ pub async fn verify_station_identity(
         outbound_http::WEBVH_LOG_MAX_BYTES,
     )
     .await?;
-    let verified_log =
-        arkret_identity::verify_did_webvh_v1_chain_bytes(&commitment.did, &log_bytes)
-            .map_err(|error| TrustVerificationError::InvalidEvidence(error.to_string()))?;
+    let verify = |witness: Option<&[u8]>| {
+        arkret_identity::verify_did_webvh_v1_chain_and_witness_bytes(
+            &commitment.did,
+            &log_bytes,
+            witness,
+        )
+    };
+    let verified_log = match verify(None) {
+        Err(arkret_identity::DidWebvhWitnessValidationError::ProofsUnavailable { .. }) => {
+            let url = Url::parse(
+                &DidWebvhResolver::witness_url(&commitment.did)
+                    .map_err(|e| TrustVerificationError::InvalidEvidence(e.to_string()))?,
+            )
+            .map_err(|e| TrustVerificationError::InvalidEndpoint(e.to_string()))?;
+            let witnesses = fetch_bounded(
+                http_client,
+                "service_current_witness",
+                url,
+                outbound_http::WEBVH_LOG_MAX_BYTES,
+            )
+            .await
+            .map_err(|e| {
+                TrustVerificationError::InvalidEvidence(format!(
+                    "webvh_witness_proofs_unavailable: {e}"
+                ))
+            })?;
+            verify(Some(&witnesses))
+        }
+        result => result,
+    }
+    .map_err(|e| TrustVerificationError::InvalidEvidence(e.to_string()))?
+    .log;
     if verified_log.head_version_id != commitment.version_id {
         return Err(TrustVerificationError::InvalidEvidence(format!(
             "describe version id {} is not the verified WebVH head {}",

@@ -390,15 +390,16 @@ pub async fn account_register_endpoint(
             repo.save().await?;
             if published {
                 let resolver = depot.did_resolver_service()?;
-                let started = std::time::Instant::now();
                 crate::services::did_resolver::observe_registration_head(
                     resolver.resolver_egress_policy(),
                     intent.principal_registration_anchor,
                     &station.endpoint,
-                    &depot.arkret_config()?.registration_trusted_witnesses,
+                    &depot.arkret_config()?,
                 )
                 .await
                 .map_err(|e| proof_invalid(e.to_string()))?;
+                // The observation begins once the independently fetched pair has verified.
+                let observed_at = std::time::Instant::now();
                 // Do not hold a DB lock over network I/O. Reacquire the
                 // authenticated grant, quota and exact lease before acceptance.
                 let mut repo = depot.repo().await?;
@@ -417,10 +418,8 @@ pub async fn account_register_endpoint(
                     ));
                 };
                 validate_registration_transcript(&live, intent)?;
-                if started.elapsed().as_millis()
-                    >= crate::services::did_binding::HIGH_RISK_MAX_AGE.as_millis() as u128
-                {
-                    return Err(failed_precondition("registration observation expired"));
+                if registration_observation_stale(observed_at.elapsed()) {
+                    return Err(failed_precondition("webvh_witness_evidence_stale"));
                 }
                 let validated_at = arkret_canonical::normalize_timestamp_canonical(clock.now());
                 let evidence = intent
@@ -1256,6 +1255,10 @@ fn lease_fenced(message: impl Into<String>) -> ArkretRouteError {
     )
 }
 
+fn registration_observation_stale(age: std::time::Duration) -> bool {
+    age > crate::services::did_binding::HIGH_RISK_MAX_AGE.unsigned_abs()
+}
+
 fn failed_precondition(message: impl Into<String>) -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::CONFLICT,
@@ -1274,6 +1277,15 @@ fn duplicate_conflict(message: impl Into<String>) -> ArkretRouteError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn published_registration_observation_expires_only_after_the_limit() {
+        let limit = crate::services::did_binding::HIGH_RISK_MAX_AGE.unsigned_abs();
+        assert!(!super::registration_observation_stale(limit));
+        assert!(super::registration_observation_stale(
+            limit + std::time::Duration::from_nanos(1)
+        ));
+    }
+
     #[test]
     fn binding_metadata_must_match_authenticated_principal() {
         let mut receipt = coauth_storage_postgres::test_utils::account_binding_receipt(

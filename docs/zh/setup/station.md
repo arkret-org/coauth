@@ -95,4 +95,10 @@ coauth 只在 `/.well-known/openid-configuration` 发布标准 OpenID Provider d
 Arkret Describe 与 `authentication_metadata.account_authority` 入口由所属 Station 发布；coauth
 不暴露 role-local `/_arkret/describe` 端点。
 
-绑定由所属 Station 之外的源托管的已发布 DID 时，需在 `arkret.registration_trusted_witnesses` 中配置独立见证方的 Ed25519 `did:key`。终端原生见证集合须包含已配置且不同于活动更新密钥的签名者。空列表会禁用外部托管注册。
+首次绑定已发布 DID 时，Coauth 独立获取完整日志和见证记录。核验每个启用见证的历史版本，并要求末条有见证。每个版本的有效票数须达到方法阈值和部署下限中较高者。
+
+- `personal_node` 和 `small_team` 至少一票。同站自见证只提供降级保障。
+- 默认的 `organization` 及以上配置至少两票，且须验证至少两个独立控制组织。
+- 外部托管时，末条只统计 `arkret.registration_trusted_witnesses` 中不同于当前更新密钥的 Ed25519 `did:key`。空列表会禁用外部注册。
+
+管理员须独立核实见证密钥的控制方，在 `arkret.registration_witness_organizations` 中将受信 `did:key` 映射到控制组织的 `did:webvh`。同一组织的多个密钥及搬迁前后的 DID 按稳定组织 ID 合并计数。不得采用注册人自报的绑定。组织归属变化或撤销后须及时更新配置。缺少足够的独立绑定时，需要该保障的注册会失败。此项检查不适用于新建 DID 的首次发布、已接纳证据的历史回放或普通 PCR 操作。

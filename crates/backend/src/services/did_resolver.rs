@@ -142,8 +142,8 @@ pub async fn resolve_verified_webvh_service_document_at(
     did: &arkret_identifiers::Did,
     decided_at: arkret_canonical::Timestamp,
 ) -> Result<W3cDidDocument, DidResolveError> {
-    let verified = resolve_verified_webvh_service_history(egress, did, decided_at).await?;
-    verified_webvh_document_at(did, &verified, decided_at)
+    let verified = fetch_verified_webvh_pair(egress, did).await?;
+    verified_webvh_document_at(did, &verified.log, decided_at)
 }
 
 /// Fetch the current native lineage while selecting the immutable original
@@ -165,15 +165,14 @@ pub async fn resolve_verified_webvh_service_document_at_from_current(
             "historical service core differs from current lineage".into(),
         ));
     }
-    let verified = resolve_verified_webvh_service_history(egress, current_did, decided_at).await?;
-    verified_webvh_document_at(original_did, &verified, decided_at)
+    let verified = fetch_verified_webvh_pair(egress, current_did).await?;
+    verified_webvh_document_at(original_did, &verified.log, decided_at)
 }
 
-async fn resolve_verified_webvh_service_history(
+async fn fetch_verified_webvh_pair(
     egress: &ResolverEgressPolicy,
     did: &arkret_identifiers::Did,
-    decided_at: arkret_canonical::Timestamp,
-) -> Result<arkret_identity::VerifiedDidWebvhLog, DidResolveError> {
+) -> Result<arkret_identity::VerifiedDidWebvhWitnessLog, DidResolveError> {
     if !did.as_str().starts_with("did:webvh:") {
         return Err(DidResolveError::UnsupportedMethod);
     }
@@ -182,7 +181,25 @@ async fn resolve_verified_webvh_service_history(
             .map_err(|error| DidResolveError::InvalidDid(error.to_string()))?,
     )?;
     let history = fetch_native_artifact(egress, log_url).await?;
-    verify_historical_webvh_service_chain(did, &history, decided_at)
+    let verify = |witness: Option<&[u8]>| {
+        arkret_identity::verify_did_webvh_v1_online_history_bytes(did, &history, witness)
+    };
+    let verified = match verify(None) {
+        Err(arkret_identity::DidWebvhWitnessValidationError::ProofsUnavailable { .. }) => {
+            let url = Url::parse(
+                &arkret_identity::DidWebvhResolver::witness_url(did)
+                    .map_err(|e| DidResolveError::InvalidDid(e.to_string()))?,
+            )?;
+            let witnesses = fetch_native_artifact(egress, url).await.map_err(|e| {
+                DidResolveError::BadResolverResponse(format!(
+                    "webvh_witness_proofs_unavailable: {e}"
+                ))
+            })?;
+            verify(Some(&witnesses))
+        }
+        result => result,
+    };
+    verified.map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))
 }
 
 /// Fetch the live head independently of all caller-supplied evidence. Verify
@@ -191,7 +208,7 @@ pub(crate) async fn observe_registration_head(
     egress: &ResolverEgressPolicy,
     anchor: &arkret_models_identity::PrincipalRegistrationAnchor,
     station: &Url,
-    trusted_witnesses: &[String],
+    config: &ArkretConfig,
 ) -> Result<(), DidResolveError> {
     use arkret_identity::DidWebvhResolver;
     let did = anchor.did();
@@ -199,19 +216,9 @@ pub(crate) async fn observe_registration_head(
         &DidWebvhResolver::log_url(did).map_err(|e| DidResolveError::InvalidDid(e.to_string()))?,
     )?;
     let external = log_url.origin() != station.origin();
-    let bytes = fetch_native_artifact(egress, log_url).await?;
-    let decode = |bytes: &[u8]| {
-        arkret_canonical::canonical::parse_json_rejecting_duplicate_keys_within(
-            bytes,
-            DID_WEBVH_LOG_MAX_BYTES,
-        )
-        .map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))
-    };
-    let entries = bytes
-        .split(|b| *b == b'\n')
-        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
-        .map(decode)
-        .collect::<Result<Vec<serde_json::Value>, _>>()?;
+    let pair = fetch_verified_webvh_pair(egress, did).await?;
+    let entries = pair.log.raw_entries;
+    let records = pair.matched_witness_records;
     let arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
         log_entries,
         witness_records,
@@ -222,15 +229,6 @@ pub(crate) async fn observe_registration_head(
             "registration anchor differs from the current native history".into(),
         ));
     }
-    let records: Vec<serde_json::Value> = if external || !witness_records.is_empty() {
-        let url = Url::parse(
-            &DidWebvhResolver::witness_url(did)
-                .map_err(|e| DidResolveError::InvalidDid(e.to_string()))?,
-        )?;
-        serde_json::from_value(decode(&fetch_native_artifact(egress, url).await?)?)?
-    } else {
-        Vec::new()
-    };
     if serde_json::to_value(witness_records)? != serde_json::to_value(&records)? {
         return Err(DidResolveError::BadResolverResponse(
             "native witness records differ from registration anchor".into(),
@@ -251,22 +249,70 @@ pub(crate) async fn observe_registration_head(
             .entries
             .last()
             .is_none_or(|e| e.parameters["deactivated"] == true)
-        || (external
-            && !current.witness_sets.iter().any(|set| {
-                set.version_id == current.log.head_version_id
-                    && set.verified_witnesses.iter().any(|id| {
-                        trusted_witnesses.contains(id)
-                            && !current
-                                .log
-                                .active_update_keys
-                                .iter()
-                                .any(|key| id.strip_prefix("did:key:") == Some(key.as_str()))
-                    })
-            }))
     {
         return Err(DidResolveError::BadResolverResponse(
-            "missing active witnessed registration head".into(),
+            "missing active registration head".into(),
         ));
+    }
+    require_registration_witnesses(
+        &current.witness_sets,
+        &current.log.head_version_id,
+        config,
+        external,
+        &current.log.active_update_keys,
+    )
+}
+
+/// Only initial acceptance of a published DID uses this registration policy.
+/// The publication author cannot assert who operates a signing key.
+fn require_registration_witnesses(
+    sets: &[arkret_identity::VerifiedDidWebvhWitnessSet],
+    head: &str,
+    config: &ArkretConfig,
+    external: bool,
+    update_keys: &[String],
+) -> Result<(), DidResolveError> {
+    use coauth_config::DeploymentProfileConfig::{PersonalNode, SmallTeam};
+
+    if update_keys.is_empty() {
+        return Err(DidResolveError::BadResolverResponse(
+            "missing registration update keys".into(),
+        ));
+    }
+    if sets.last().is_none_or(|set| set.version_id != head) {
+        return Err(DidResolveError::BadResolverResponse(
+            "webvh_witness_proofs_unavailable: missing witnessed registration head".into(),
+        ));
+    }
+    let (minimum, organizations) = match config.deployment_profile {
+        PersonalNode | SmallTeam => (1, 0),
+        _ => (2, 2),
+    };
+    for set in sets {
+        let external_head = external && set.version_id == head;
+        set.require_overlay(
+            minimum,
+            organizations,
+            |id| {
+                !external_head
+                    || (config
+                        .registration_trusted_witnesses
+                        .iter()
+                        .any(|w| w == id)
+                        && !update_keys
+                            .iter()
+                            .any(|key| id.strip_prefix("did:key:") == Some(key.as_str())))
+            },
+            |id| {
+                let owner = config.registration_witness_organizations.get(id)?;
+                let did = Did::new(owner.clone()).ok()?;
+                // Relocation must not turn one operator into two votes.
+                arkret_identifiers::project_did_to_core_id(&did)
+                    .ok()
+                    .map(|core| core.to_string())
+            },
+        )
+        .map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))?;
     }
     Ok(())
 }
@@ -301,29 +347,6 @@ async fn fetch_native_artifact(
         history.extend_from_slice(&chunk);
     }
     Ok(history)
-}
-
-fn verify_historical_webvh_service_chain(
-    did: &arkret_identifiers::Did,
-    history: &[u8],
-    decided_at: arkret_canonical::Timestamp,
-) -> Result<arkret_identity::VerifiedDidWebvhLog, DidResolveError> {
-    // Gate receipts are signed by the Station's service DID. Service
-    // documents intentionally publish verification methods, so they require
-    // generic WebVH chain verification rather than the human-principal
-    // profile, which forbids device and business authority keys.
-    let entries = history
-        .split(|byte| *byte == b'\n')
-        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
-        .map(serde_json::from_slice)
-        .collect::<Result<Vec<serde_json::Value>, _>>()?;
-    arkret_identity::verify_did_webvh_v1_history_at(did, &entries, decided_at, false).map_err(
-        |error| {
-            DidResolveError::BadResolverResponse(format!(
-                "historical did:webvh service log failed verification: {error}"
-            ))
-        },
-    )
 }
 
 fn verified_webvh_document_at(
@@ -1394,6 +1417,89 @@ mod tests {
     }
 
     #[test]
+    fn external_registration_requires_the_entire_trusted_non_self_threshold() {
+        let set = arkret_identity::VerifiedDidWebvhWitnessSet {
+            version_id: "2-published".into(),
+            threshold: 2,
+            verified_witnesses: vec!["did:key:A".into(), "did:key:B".into()],
+        };
+        let mut config = ArkretConfig {
+            deployment_profile: coauth_config::DeploymentProfileConfig::SmallTeam,
+            registration_trusted_witnesses: set.verified_witnesses.clone(),
+            ..Default::default()
+        };
+        let sets = std::slice::from_ref(&set);
+        let check = |config: &ArkretConfig, external, key: &str| {
+            require_registration_witnesses(
+                sets,
+                "2-published",
+                config,
+                external,
+                &[key.to_string()],
+            )
+        };
+        assert!(check(&config, true, "C").is_ok());
+        assert!(check(&config, true, "B").is_err());
+        config.registration_trusted_witnesses.pop();
+        assert!(check(&config, true, "C").is_err());
+        assert!(check(&config, false, "B").is_ok());
+    }
+
+    #[test]
+    fn published_registration_checks_organization_coverage_and_terminal_policy() {
+        let mut set = arkret_identity::VerifiedDidWebvhWitnessSet {
+            version_id: "2-head".into(),
+            threshold: 1,
+            verified_witnesses: vec!["did:key:A".into(), "did:key:B".into()],
+        };
+        let mut config = ArkretConfig {
+            registration_trusted_witnesses: set.verified_witnesses.clone(),
+            ..Default::default()
+        };
+        let check = |sets: &[arkret_identity::VerifiedDidWebvhWitnessSet],
+                     config: &ArkretConfig,
+                     external| {
+            require_registration_witnesses(sets, "2-head", config, external, &["C".into()])
+        };
+        let sets = std::slice::from_ref(&set);
+        for external in [true, false] {
+            let err = check(sets, &config, external).unwrap_err();
+            assert!(
+                err.to_string()
+                    .contains("webvh_witness_controlling_organization_unverified")
+            );
+        }
+        config
+            .registration_witness_organizations
+            .insert("did:key:A".into(), "did:webvh:zFirst:old.example".into());
+        config
+            .registration_witness_organizations
+            .insert("did:key:B".into(), "did:webvh:zFirst:new.example".into());
+        assert!(check(sets, &config, true).is_err());
+        config
+            .registration_witness_organizations
+            .insert("did:key:B".into(), "did:webvh:zSecond:new.example".into());
+        check(sets, &config, true).unwrap();
+        check(sets, &config, false).unwrap();
+        let mut initial = set.clone();
+        initial.version_id = "1-old".into();
+        initial.verified_witnesses.pop();
+        assert!(
+            check(&[initial, set.clone()], &config, true)
+                .unwrap_err()
+                .to_string()
+                .contains("webvh_witness_threshold_not_met")
+        );
+        set.version_id = "1-old".into();
+        assert!(
+            check(&[set], &config, false)
+                .unwrap_err()
+                .to_string()
+                .contains("webvh_witness_proofs_unavailable")
+        );
+    }
+
+    #[test]
     fn historical_service_history_accepts_service_authority_keys() {
         let endpoint = Url::parse("https://principal.example/").unwrap();
         let mut rng = ChaCha20Rng::from_seed([7; 32]);
@@ -1418,12 +1524,23 @@ mod tests {
             arkret_identity::verify_did_webvh_v1_log_bytes(&did, &history).is_err(),
             "the human-principal profile must reject service authority keys"
         );
-        let verified = verify_historical_webvh_service_chain(
-            &did,
-            &history,
-            arkret_canonical::Timestamp::from_utc_calendar(2026, 8, 18, 0, 0, 1).unwrap(),
-        )
-        .unwrap();
+        let candidate = serde_json::json!({"versionId": "2-unpublished", "proof":[{}]});
+        let entries = [serde_json::to_value(&prepared.log_entry).unwrap()];
+        let records = [candidate];
+        let observed =
+            arkret_identity::verify_did_webvh_v1_online_witness_records(&did, &entries, &records)
+                .unwrap();
+        assert!(observed.matched_witness_records.is_empty());
+        assert!(
+            arkret_identity::verify_did_webvh_v1_chain_and_witness_records(
+                &did, &entries, &records
+            )
+            .is_err()
+        );
+        let verified =
+            arkret_identity::verify_did_webvh_v1_online_history_bytes(&did, &history, None)
+                .unwrap()
+                .log;
         let document = verified_webvh_document_at(
             &did,
             &verified,

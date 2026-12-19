@@ -78,6 +78,11 @@ arkret:
   # Principal DIDs use did:webvh (human anchors do not allow did:web).
   deployment_profile: organization
   principal_method: did:webvh
+  # Published DID registration only. Provision independently verified Ed25519
+  # did:key identifiers and map each to its controlling organization's did:webvh.
+  # Organization and higher profiles need two distinct verified organizations.
+  registration_trusted_witnesses: []
+  registration_witness_organizations: {}
   # Coauth resolves and persists its own service DID through the trusted
   # stations[] Provider below. Operators never copy a DID here.
   # Deployment trust-domain identifier injected into Realm policy and the
