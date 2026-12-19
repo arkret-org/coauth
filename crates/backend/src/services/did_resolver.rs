@@ -691,7 +691,11 @@ fn delegated_resolver_request(
         .map_err(|error| DidResolveError::InvalidDid(error.to_string()))?;
     let body = arkret_models_identity::IdentityResolveRequestBody {
         did: typed_did,
-        requested_evidence_kinds: requested_evidence_kinds.into(),
+        requested_evidence_kinds: if requested_evidence_kinds.is_empty() {
+            Default::default()
+        } else {
+            requested_evidence_kinds.into()
+        },
     };
     let body_bytes = arkret_canonical::canonical_json_bytes(&body).map_err(|error| {
         DidResolveError::BadResolverResponse(format!(

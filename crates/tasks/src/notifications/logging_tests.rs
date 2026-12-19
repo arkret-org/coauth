@@ -78,8 +78,8 @@ fn assert_safe_failure(template: &str, error: NotificationError, code: &str, ret
         "source": {"type": "system", "source_key": "notification-canary"},
         "payload": {"code": CODE, "language": "en"},
         "status": "processing",
-        "created_at": "2026-12-12T00:00:00Z",
-        "scheduled_at": "2026-12-12T00:00:00Z"
+        "created_at": "2026-12-12T00:00:00.000Z",
+        "scheduled_at": "2026-12-12T00:00:00.000Z"
     }))
     .unwrap();
     let delivery: NotificationDelivery = serde_json::from_value(json!({
@@ -93,7 +93,7 @@ fn assert_safe_failure(template: &str, error: NotificationError, code: &str, ret
         },
         "attempt_count": 1,
         "status": "sending",
-        "created_at": "2026-12-12T00:00:00Z"
+        "created_at": "2026-12-12T00:00:00.000Z"
     }))
     .unwrap();
     let events = Capture::default();

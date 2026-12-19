@@ -414,15 +414,9 @@ pub const fn is_storable(resolution: &DidResolution) -> Result<(), &'static str>
 
 /// What the resolved method surfaced, in the SDK's §5.2 shape.
 ///
-/// coauth's delegated resolver returns `method_evidence` as an **opaque**
-/// method-specific JSON subtree: it carries degradation flags and a method
-/// label, but never the witness set and witness-proof digest a
-/// `DidBindingMethodProof` (`kind=webvh_log`) row requires. §5.2 makes that shape
-/// unconstructible on purpose — a receipt row is what the resolver *verified*,
-/// not what it reported — so coauth surfaces the history-head pin and no proof
-/// rows. The degradation flags are not lost: `identity_fact_rejection` already
-/// maps them onto the acceptance [`status_for`], and a `did:webvh` answer with
-/// no history evidence is `Quarantined` before it ever reaches here.
+/// The closed WebVH evidence supplies the verified method version. Opaque
+/// metadata cannot supply this pin or prove a witness set. Record the
+/// verified history head and version without inventing witness proof rows.
 fn method_evidence(resolution: &DidResolution) -> MethodEvidence {
     MethodEvidence {
         proofs: Vec::new(),
@@ -430,20 +424,22 @@ fn method_evidence(resolution: &DidResolution) -> MethodEvidence {
             .key_log_head
             .as_ref()
             .map(|head| head.as_str().to_owned()),
-        // Neither `did:web` / `did:plc` / `did:key` nor coauth's delegated
-        // `IdentityResolveResponseBody` exposes a method version identifier.
-        version_id: None,
+        // Only the closed WebVH evidence can supply a version pin.
+        version_id: match &resolution.closed_method_evidence {
+            Some(arkret_models_identity::IdentityMethodEvidence::DidWebvh {
+                version_id, ..
+            }) if method_is_evidence_bearing(resolution.document.id.as_str()) => {
+                Some(version_id.as_str().to_owned())
+            }
+            _ => None,
+        },
     }
 }
 
 /// Whether the DID's own method publishes verifiable evidence.
 ///
-/// §5.5 splits an absent pin into `method_unsupported` (terminal property of the
-/// method) and `not_surfaced` (a resolver that failed to deliver evidence its
-/// method supports). `did:webvh` is the one evidence-bearing method coauth ever
-/// sees, and it only ever arrives through the delegated resolver — which does
-/// not hand out witness rows — so its missing pins must record `not_surfaced`
-/// rather than be laundered into a terminal method property.
+/// An unsupported method may record missing pins as a terminal property.
+/// WebVH supports both pins, so incomplete answers fail before acceptance.
 fn method_is_evidence_bearing(did: &str) -> bool {
     did.starts_with("did:webvh:")
 }
@@ -497,7 +493,7 @@ pub fn enforce_formal_accepted_binding_admission(
 /// | `document` | pinned document + derived `document_digest` (canonical SHA-256, computed by `from_verified_document`) |
 /// | `document.id` | `did` + `method` |
 /// | `key_log_head` | `history_head` |
-/// | *(coauth has no method version identifier)* | `version_id = None` |
+/// | closed WebVH method evidence | `version_id` |
 /// | the pins above, graded by [`method_is_evidence_bearing`] | `limited_trust` |
 /// | [`evidence_receipt`] over the pinned document digest and the surfaced pins | `evidence_digest` + `evidence_dependencies` |
 /// | `identity_fact_rejection` | `status` (see [`status_for`]) |
@@ -545,6 +541,12 @@ pub fn binding_from_resolution(
         evidence.version_id.as_deref(),
     );
     let limited_trust = if method_is_evidence_bearing(resolution.document.id.as_str()) {
+        if pins.0.is_none() || pins.1.is_none() {
+            return Err(DidBindingError::NotAuthorityGrade {
+                did: resolution.document.id.to_string(),
+                reason: "WebVH binding requires a verified history head and version",
+            });
+        }
         LimitedTrust::for_evidence_bearing_method(pins.0, pins.1)
     } else {
         LimitedTrust::for_proofless_method(pins.0, pins.1)
@@ -1047,6 +1049,19 @@ pub async fn invalidate_did_bindings(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn test_webvh_evidence(
+    version: String,
+    update_key: &str,
+) -> arkret_models_identity::IdentityMethodEvidence {
+    let key = arkret_canonical::decode_ed25519_multibase(update_key).unwrap();
+    arkret_models_identity::IdentityMethodEvidence::DidWebvh {
+        version_id: arkret_wire::NonEmptyString::new(version).unwrap(),
+        control_key_digest: Hash::new(format!("sha256:{}", arkret_canonical::sha256_hex(key)))
+            .unwrap(),
+    }
+}
 
 /// Test-only helper: build a resolution with the given evidence shape.
 #[cfg(test)]

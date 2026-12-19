@@ -268,6 +268,15 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
         None,
         serde_json::json!({}),
     );
+    let verified = arkret_identity::verify_did_webvh_v1_chain_bytes(
+        &arkret_wire::Did::new(did.clone()).unwrap(),
+        &serde_json::to_vec(&inception.log_entry).unwrap(),
+    )
+    .unwrap();
+    resolution.closed_method_evidence = Some(crate::services::did_binding::test_webvh_evidence(
+        verified.head_version_id,
+        &verified.active_update_keys[0],
+    ));
     resolution.document = accepted_document;
     let binding = crate::services::did_binding::binding_from_resolution(
         &resolution,

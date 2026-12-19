@@ -176,9 +176,15 @@ async fn exercise_handler(
 ) {
     let did = Did::new(did_text.to_owned()).unwrap();
     let principal_id = arkret_identifiers::project_did_to_core_id(&did).unwrap();
-    let method = arkret_wire::DidUrl::new(format!("{did}#{fragment}")).unwrap();
     let signer = ed25519_dalek::SigningKey::from_bytes(&[91; 32]);
     let public_key = signer.verifying_key().to_bytes();
+    let key = arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public_key);
+    let fragment = if fragment == "runtime-fixture" {
+        fragment
+    } else {
+        &key
+    };
+    let method = arkret_wire::DidUrl::new(format!("did:key:{key}#{fragment}")).unwrap();
     let key_digest = Hash::new(format!(
         "sha256:{}",
         arkret_canonical::sha256_hex(public_key)

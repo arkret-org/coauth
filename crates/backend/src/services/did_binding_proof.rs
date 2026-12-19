@@ -336,8 +336,10 @@ mod tests {
             arkret_canonical::sha256_hex(signing_key.verifying_key().as_bytes())
         ))
         .unwrap();
-        let verification_method =
-            arkret_wire::DidUrl::new(format!("{}#update-key", did.as_str())).unwrap();
+        let key = arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+            signing_key.verifying_key().as_bytes(),
+        );
+        let verification_method = arkret_wire::DidUrl::new(format!("did:key:{key}#{key}")).unwrap();
         let mut proof = arkret_models_identity::AccountRegistrationControlProof {
             proof_kind:
                 arkret_models_identity::AccountRegistrationControlProofKind::DidBoundSignature,

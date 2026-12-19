@@ -80,7 +80,12 @@ fn healthy_resolution(did: &str) -> DidResolution {
             "history_evidence_kind": "webvh_key_log",
             "controller_proof_verified": true,
         }),
-        closed_method_evidence: None,
+        closed_method_evidence: did.starts_with("did:webvh:").then(|| {
+            arkret_models_identity::IdentityMethodEvidence::DidWebvh {
+                version_id: arkret_wire::NonEmptyString::new("2-QmHead").unwrap(),
+                control_key_digest: digest('c'),
+            }
+        }),
         identity_fact_rejection: None,
     }
 }
@@ -252,7 +257,7 @@ fn resolution_fields_map_onto_the_shared_binding() {
     assert_eq!(binding.policy_digest(), &digest('b'));
     // key_log_head -> history_head
     assert_eq!(binding.history_head(), Some(digest('a').as_str()));
-    // coauth never learns a method version id, so limited trust MUST be recorded
+    // A bare did:web document supplies no method version.
     assert_eq!(binding.version_id(), None);
     // `did:web` publishes no history / version of its own, so the absent pin is
     // the terminal `method_unsupported`, not a resolver failure.
@@ -1270,6 +1275,35 @@ fn all_five_key_dimensions_project_onto_distinct_columns() {
             columns,
             "changing `{dimension}` must produce a different row key"
         );
+    }
+}
+
+#[test]
+fn webvh_requires_both_verified_pins_and_never_uses_an_opaque_version() {
+    let now = protocol_now();
+    let accepted = stored_acceptance(now);
+    assert_eq!(accepted.binding().version_id(), Some("2-QmHead"));
+    assert_eq!(accepted.binding().limited_trust(), None);
+    for missing_head in [true, false] {
+        let mut resolution = healthy_resolution("did:webvh:ztest:alice.example");
+        if missing_head {
+            resolution.key_log_head = None;
+        } else {
+            resolution.closed_method_evidence = None;
+            resolution.method_evidence["version_id"] = serde_json::json!("2-QmHead");
+        }
+        assert!(matches!(
+            binding_from_resolution(
+                &resolution,
+                trust_domain("auth.production"),
+                DidBindingPurpose::Principal,
+                digest('b'),
+                None,
+                &high_risk_freshness(),
+                now
+            ),
+            Err(DidBindingError::NotAuthorityGrade { .. })
+        ));
     }
 }
 

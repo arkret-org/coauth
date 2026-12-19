@@ -93,7 +93,7 @@ impl From<AdminInviteReviewRecord> for AdminInviteReviewEntry {
     fn from(r: AdminInviteReviewRecord) -> Self {
         Self {
             id: r.id.to_string(),
-            created_at: r.created_at,
+            created_at: arkret_canonical::normalize_timestamp_canonical(r.created_at),
             peer_principal_id: r.peer_principal_id,
             target_holder_principal_id: r.target_holder_principal_id,
             request_reference: r.request_reference,
@@ -101,7 +101,9 @@ impl From<AdminInviteReviewRecord> for AdminInviteReviewEntry {
             requesting_admin_localpart: r.requesting_admin_localpart,
             payload: r.payload,
             status: r.status.into(),
-            resolved_at: r.resolved_at,
+            resolved_at: r
+                .resolved_at
+                .map(arkret_canonical::normalize_timestamp_canonical),
             resolution_note: r.resolution_note,
         }
     }

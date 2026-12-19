@@ -120,8 +120,8 @@ async fn test_association() {
         "type": "upstream-oauth-link",
         "id": "01FSHN9AG0E669W4K48J05MWG5",
         "attributes": {
-          "created_at": "2022-01-16T14:40:00Z",
-          "updated_at": "2022-01-16T14:40:00Z",
+          "created_at": "2022-01-16T14:40:00.000Z",
+          "updated_at": "2022-01-16T14:40:00.000Z",
           "provider_id": "01FSHN9AG0FKTSFY9K4CCVASWV",
           "subject": "subject1",
           "user_id": "01FSHN9AG0FH5TJ4F8G4T9XCET",
