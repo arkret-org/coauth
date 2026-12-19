@@ -1,5 +1,10 @@
 # Capability preservation — authority-commit migration
 
+> Historical migration and capability-preservation ledger, not current
+> deployment instructions. Use [DEPLOYMENT.md](DEPLOYMENT.md) for operations.
+> This ledger is retained for unresolved compatibility decisions, including
+> continuity of legacy key imports.
+
 coauth is the Account Authority and OAuth/OIDC service. The authority-commit
 migration removed Seal, protocol-level Cell/CRDT state, generic frontiers and
 the control-proposal plane from the protocol. Shared Realm finality is now the

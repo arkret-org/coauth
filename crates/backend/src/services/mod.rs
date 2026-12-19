@@ -30,4 +30,3 @@ pub mod user_admin;
 pub mod user_profile;
 pub mod verified_profiles;
 pub mod webauthn;
-pub mod websocket_auth;
