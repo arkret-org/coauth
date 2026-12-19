@@ -359,13 +359,8 @@ mod tests {
             last_active_at: None,
             created_at: None,
         });
-        let mut value = serde_json::to_value(detail).expect("serialize session detail endpoint");
+        let value = serde_json::to_value(detail).expect("serialize session detail endpoint");
         assert_eq!(value["__typename"], "OAuthSession");
-        assert!(matches!(
-            serde_json::from_value::<coauth_account_types::Session>(value.clone()).unwrap(),
-            coauth_account_types::Session::OAuthSession(_)
-        ));
-        value["__typename"] = serde_json::json!("OauthSession");
         assert!(matches!(
             serde_json::from_value::<coauth_account_types::Session>(value).unwrap(),
             coauth_account_types::Session::OAuthSession(_)

@@ -415,7 +415,7 @@ fn pcr_outcome(
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let commit_id = StreamCommitId::from_digest([2; 32]);
     let signature = |suffix: char| DetachedObjectSignature {
-        verification_method: DidUrl::new(format!("{REGISTRATION_STATION_DID}#notary")).unwrap(),
+        verification_method: DidUrl::new(format!("{REGISTRATION_STATION_DID}#station-signing")).unwrap(),
         created_at: now,
         signature: Base64UrlString::new(suffix.to_string()).unwrap(),
     };
@@ -507,7 +507,7 @@ async fn accept_current_registration_station(state: &TestState) {
     };
     use crate::services::did_resolver::DidResolutionSource;
     let public_key = SigningKey::from_bytes(&[23; 32]).verifying_key().to_bytes();
-    let method = format!("{REGISTRATION_STATION_DID}#notary");
+    let method = format!("{REGISTRATION_STATION_DID}#station-signing");
     let mut resolution = test_resolution(
         REGISTRATION_STATION_DID,
         DidResolutionSource::DidWeb,

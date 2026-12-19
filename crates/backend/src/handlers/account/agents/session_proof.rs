@@ -1978,7 +1978,7 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
         producer_signer_fact_digest: Some(sample_hash(9)),
         signature: arkret_wire::DetachedObjectSignature {
             verification_method: arkret_wire::DidUrl::new(
-                "did:web:station.example#notary-key".to_owned(),
+                "did:web:station.example#station-signing".to_owned(),
             )
             .unwrap(),
             created_at: arkret_canonical::Timestamp::now(),

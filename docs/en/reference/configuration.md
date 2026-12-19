@@ -175,12 +175,9 @@ passwords:
   minimum_complexity: 3
   scheme:
     algorithm: argon2id
-  legacy_schemes: []
 ```
 
-`argon2id` is the default active scheme. `legacy_schemes` accepts an optional list
-of prior `HashingScheme` entries; successful logins matching a legacy scheme are
-atomically rehashed to `scheme` in the same transaction. If `bcrypt` is used,
+Passwords use only the configured scheme, which defaults to argon2id. If bcrypt is used,
 `cost` must be `4..=31`, `secret`/`secret_file` must be under 71 bytes without
 NUL bytes, and accepted passwords are limited to `71 - pepper.len()` UTF-8 bytes
 with no NUL bytes (never silently truncated).

@@ -118,17 +118,7 @@ pub async fn password_manager_from_config(
 
     let (algorithm, cost, secret) = config.load().await?;
     let hasher = hasher_from_loaded(algorithm, cost, secret);
-    let legacy = config
-        .load_legacy()
-        .await?
-        .into_iter()
-        .map(|(alg, c, s)| hasher_from_loaded(alg, c, s))
-        .collect();
-    Ok(PasswordManager::with_legacy(
-        config.minimum_complexity(),
-        hasher,
-        legacy,
-    ))
+    Ok(PasswordManager::new(config.minimum_complexity(), hasher))
 }
 
 pub fn mailer_from_config(
@@ -955,39 +945,5 @@ mod tests {
                 .to_string()
                 .contains("both `secret` and `secret_file`")
         );
-
-        // Legacy schemes are wired through password_manager_from_config and support rehash.
-        let config: PasswordsConfig = serde_json::from_value(serde_json::json!({
-            "scheme": { "algorithm": "argon2id", "secret": "new-pepper" },
-            "legacy_schemes": [
-                { "algorithm": "bcrypt", "cost": 4, "secret": "old-pepper" }
-            ]
-        }))
-        .unwrap();
-        let manager = password_manager_from_config(&config).await.unwrap();
-        let legacy_only: PasswordsConfig = serde_json::from_value(serde_json::json!({
-            "scheme": { "algorithm": "bcrypt", "cost": 4, "secret": "old-pepper" }
-        }))
-        .unwrap();
-        let legacy_manager = password_manager_from_config(&legacy_only).await.unwrap();
-        let (_, legacy_hash) = legacy_manager
-            .hash(&mut rng, Zeroizing::new("hunter2".to_owned()))
-            .await
-            .unwrap();
-        let outcome = manager
-            .verify_for_login(
-                &mut rng,
-                1,
-                Zeroizing::new("hunter2".to_owned()),
-                legacy_hash,
-            )
-            .await
-            .unwrap();
-        assert!(matches!(
-            outcome,
-            crate::handlers::passwords::LoginPasswordVerification::Matched {
-                rehashed: Some((1, _))
-            }
-        ));
     }
 }

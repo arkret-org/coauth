@@ -8,7 +8,7 @@ the source `.ftl` files.
 
 ## Why no SaaS sync
 
-- **Sovereignty.** A coauth deployment can be self-hosted by a circle
+- **Sovereignty.** A coauth deployment can be self-hosted by an organization
   with no external dependencies; the translation pipeline matches.
 - **Reviewability.** Every translation lands as a PR, gets the same
   diff review and CODEOWNERS attention as any code change, and is

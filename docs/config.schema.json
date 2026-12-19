@@ -2679,13 +2679,6 @@
             }
           ]
         },
-        "legacy_schemes": {
-          "description": "Legacy password hashing schemes accepted during verification and\nautomatically rehashed to `scheme` on successful login",
-          "type": "array",
-          "items": {
-            "$ref": "#/definitions/HashingScheme"
-          }
-        },
         "minimum_complexity": {
           "description": "Minimum zxcvbn complexity score (0-4):\n  0 = <100 guesses, 1 = <10k, 2 = <1M, 3 = <100M, 4 = beyond",
           "type": "integer",

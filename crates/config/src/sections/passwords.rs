@@ -177,11 +177,6 @@ pub struct PasswordsConfig {
     #[serde(default)]
     pub scheme: HashingScheme,
 
-    /// Legacy password hashing schemes accepted during verification and
-    /// automatically rehashed to `scheme` on successful login
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub legacy_schemes: Vec<HashingScheme>,
-
     /// Minimum zxcvbn complexity score (0-4):
     ///   0 = <100 guesses, 1 = <10k, 2 = <1M, 3 = <100M, 4 = beyond
     #[serde(default = "default_min_complexity")]
@@ -202,7 +197,6 @@ impl Default for PasswordsConfig {
         Self {
             enabled: default_pw_enabled(),
             scheme: HashingScheme::default(),
-            legacy_schemes: Vec::new(),
             minimum_complexity: DEFAULT_MIN_COMPLEXITY,
         }
     }
@@ -231,21 +225,6 @@ impl PasswordsConfig {
         &self,
     ) -> Result<(Algorithm, Option<u32>, Option<Zeroizing<Vec<u8>>>), anyhow::Error> {
         self.scheme.load().await
-    }
-
-    /// Resolve all configured legacy hashing schemes.
-    ///
-    /// # Errors
-    ///
-    /// Fails if any legacy scheme cannot be loaded or violates algorithm constraints.
-    pub async fn load_legacy(
-        &self,
-    ) -> Result<Vec<(Algorithm, Option<u32>, Option<Zeroizing<Vec<u8>>>)>, anyhow::Error> {
-        let mut loaded = Vec::with_capacity(self.legacy_schemes.len());
-        for scheme in &self.legacy_schemes {
-            loaded.push(scheme.load().await?);
-        }
-        Ok(loaded)
     }
 }
 
@@ -277,12 +256,6 @@ impl ConfigurationSection for PasswordsConfig {
 
         if let Err(msg) = self.scheme.validate_params() {
             return Err(make_err(msg).into());
-        }
-
-        for legacy in &self.legacy_schemes {
-            if let Err(msg) = legacy.validate_params() {
-                return Err(make_err(msg).into());
-            }
         }
 
         Ok(())
@@ -411,44 +384,36 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn validates_and_loads_secret_file_and_legacy_schemes() {
+    async fn validates_and_loads_secret_file() {
         let dir = tempfile::tempdir().unwrap();
         let bad_file = dir.path().join("bad-pepper.txt");
         std::fs::write(&bad_file, b"abc\0def").unwrap();
         let bad_path = camino::Utf8PathBuf::from_path_buf(bad_file).unwrap();
 
         let bad_config = PasswordsConfig {
-            legacy_schemes: vec![HashingScheme {
+            scheme: HashingScheme {
                 algorithm: Algorithm::Bcrypt,
                 cost: Some(10),
                 secret: None,
                 secret_file: Some(bad_path),
-            }],
+            },
             ..PasswordsConfig::default()
         };
         assert!(bad_config.validate(&Figment::new()).is_err());
-        assert!(bad_config.load_legacy().await.is_err());
+        assert!(bad_config.load().await.is_err());
 
         let good_file = dir.path().join("good-pepper.txt");
-        std::fs::write(&good_file, b"legacy-pepper").unwrap();
+        std::fs::write(&good_file, b"file-pepper").unwrap();
         let good_path = camino::Utf8PathBuf::from_path_buf(good_file).unwrap();
 
         let good_config: PasswordsConfig = serde_json::from_value(serde_json::json!({
-            "scheme": { "algorithm": "argon2id", "secret": "active-pepper" },
-            "legacy_schemes": [
-                { "algorithm": "bcrypt", "cost": 10, "secret_file": good_path.as_str() }
-            ]
+            "scheme": { "algorithm": "bcrypt", "cost": 10, "secret_file": good_path.as_str() }
         }))
         .unwrap();
         good_config.validate(&Figment::new()).unwrap();
-        let (alg, _, secret) = good_config.load().await.unwrap();
-        assert_eq!(alg, Algorithm::Argon2id);
-        assert_eq!(secret.unwrap().as_slice(), b"active-pepper");
-
-        let legacy = good_config.load_legacy().await.unwrap();
-        assert_eq!(legacy.len(), 1);
-        assert_eq!(legacy[0].0, Algorithm::Bcrypt);
-        assert_eq!(legacy[0].1, Some(10));
-        assert_eq!(legacy[0].2.as_ref().unwrap().as_slice(), b"legacy-pepper");
+        let (alg, cost, secret) = good_config.load().await.unwrap();
+        assert_eq!(alg, Algorithm::Bcrypt);
+        assert_eq!(cost, Some(10));
+        assert_eq!(secret.unwrap().as_slice(), b"file-pepper");
     }
 }

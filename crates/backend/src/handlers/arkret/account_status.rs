@@ -304,7 +304,7 @@ mod tests {
                     "destination-trust-domain",
                 ],
                 "sig1",
-                "did:web:station.example#notary",
+                "did:web:station.example#station-signing",
                 crate::handlers::make_clock().now().as_second(),
                 &signing_key,
             )

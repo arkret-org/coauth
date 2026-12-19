@@ -39,11 +39,11 @@ pub enum PasswordValidationError {
 }
 
 /// Outcome of verifying a password for login, including an optional rehashed
-/// replacement when a legacy scheme matched.
+/// replacement when the bcrypt work factor needs updating.
 #[must_use]
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum LoginPasswordVerification {
-    /// The supplied password did not match any configured scheme.
+    /// The supplied password did not match.
     NotMatched,
     /// The supplied password matched. When `rehashed` is `Some`, the caller
     /// should persist the new `(version, hash)` in the same transaction.
@@ -103,7 +103,6 @@ struct InnerPasswordManager {
     /// by zxcvbn.
     minimum_complexity: u8,
     current_hasher: Hasher,
-    legacy_hashers: Vec<Hasher>,
 }
 
 impl std::fmt::Debug for InnerPasswordManager {
@@ -111,7 +110,6 @@ impl std::fmt::Debug for InnerPasswordManager {
         f.debug_struct("InnerPasswordManager")
             .field("minimum_complexity", &self.minimum_complexity)
             .field("current_hasher", &self.current_hasher)
-            .field("legacy_hashers", &self.legacy_hashers)
             .finish()
     }
 }
@@ -120,7 +118,7 @@ impl std::fmt::Debug for InnerPasswordManager {
 enum VerificationMatch {
     NotMatched,
     CurrentMatched,
-    LegacyMatched,
+    CostUpgrade,
 }
 
 impl InnerPasswordManager {
@@ -129,37 +127,16 @@ impl InnerPasswordManager {
         hashed_password: &str,
         password: &[u8],
     ) -> Result<VerificationMatch, anyhow::Error> {
-        let allow_skip = !self.legacy_hashers.is_empty();
-        let mut matched_any_hasher = false;
-
-        if let Some(outcome) =
-            self.current_hasher
-                .verify_candidate(hashed_password, password, allow_skip)?
-        {
-            matched_any_hasher = true;
-            if outcome.is_success() {
-                if self.current_hasher.needs_rehash(hashed_password) {
-                    return Ok(VerificationMatch::LegacyMatched);
-                }
-                return Ok(VerificationMatch::CurrentMatched);
-            }
-        }
-
-        for legacy in &self.legacy_hashers {
-            if let Some(outcome) = legacy.verify_candidate(hashed_password, password, true)? {
-                matched_any_hasher = true;
-                if outcome.is_success() {
-                    return Ok(VerificationMatch::LegacyMatched);
-                }
-            }
-        }
-
-        anyhow::ensure!(
-            matched_any_hasher,
-            "Stored password hash does not match any configured hashing scheme"
-        );
-
-        Ok(VerificationMatch::NotMatched)
+        let outcome = self
+            .current_hasher
+            .verify_candidate(hashed_password, password)?;
+        Ok(if !outcome.is_success() {
+            VerificationMatch::NotMatched
+        } else if self.current_hasher.needs_rehash(hashed_password) {
+            VerificationMatch::CostUpgrade
+        } else {
+            VerificationMatch::CurrentMatched
+        })
     }
 }
 
@@ -167,22 +144,10 @@ impl PasswordManager {
     /// Creates a password manager with one active hasher and complexity score.
     #[must_use]
     pub fn new(minimum_complexity: u8, hasher: Hasher) -> Self {
-        Self::with_legacy(minimum_complexity, hasher, Vec::new())
-    }
-
-    /// Creates a password manager with one active hasher, optional legacy
-    /// verification hashers, and complexity score.
-    #[must_use]
-    pub fn with_legacy(
-        minimum_complexity: u8,
-        hasher: Hasher,
-        legacy_hashers: Vec<Hasher>,
-    ) -> Self {
         Self {
             inner: Some(Arc::new(InnerPasswordManager {
                 minimum_complexity,
                 current_hasher: hasher,
-                legacy_hashers,
             })),
         }
     }
@@ -307,7 +272,6 @@ impl PasswordManager {
 
     /// Verify a password hash for the given hashing scheme.
     ///
-    /// Checks the active scheme first and then any configured legacy schemes.
     /// Candidate passwords that contain NUL bytes or exceed the scheme byte
     /// limit perform a constant-time dummy verification and return `NotMatched`.
     ///
@@ -330,7 +294,7 @@ impl PasswordManager {
                 anyhow::ensure!(scheme == 1, "Password hash must use the current v1 scheme");
                 match inner.verify_blocking(&hashed_password, password.as_bytes())? {
                     VerificationMatch::NotMatched => Ok(PasswordVerificationResult::NotMatched),
-                    VerificationMatch::CurrentMatched | VerificationMatch::LegacyMatched => {
+                    VerificationMatch::CurrentMatched | VerificationMatch::CostUpgrade => {
                         Ok(PasswordVerificationResult::Matched)
                     }
                 }
@@ -341,13 +305,7 @@ impl PasswordManager {
         Ok(outcome)
     }
 
-    /// Verify a password for login and transparently rehash to the current
-    /// active scheme when a legacy scheme matched.
-    ///
-    /// If the active scheme rejects the verified legacy password under its
-    /// input contract (for example, a rollback to bcrypt when the legacy
-    /// password exceeds `71 - pepper.len()` bytes), rehashing is skipped
-    /// without truncating and `rehashed` is `None`.
+    /// Verify the password and upgrade the bcrypt work factor when needed.
     #[tracing::instrument(name = "passwords.verify_for_login", skip_all, fields(%scheme))]
     pub async fn verify_for_login<R: CryptoRng + RngCore + Send>(
         &self,
@@ -368,14 +326,7 @@ impl PasswordManager {
                     VerificationMatch::CurrentMatched => {
                         Ok(LoginPasswordVerification::Matched { rehashed: None })
                     }
-                    VerificationMatch::LegacyMatched => {
-                        if let Err(err) = inner.current_hasher.validate_new_password(&password) {
-                            tracing::warn!(
-                                reason = %err,
-                                "Skipping automatic password rehash because verified password does not satisfy active scheme constraints"
-                            );
-                            return Ok(LoginPasswordVerification::Matched { rehashed: None });
-                        }
+                    VerificationMatch::CostUpgrade => {
                         let new_hash = inner.current_hasher.hash_blocking(rng, password)?;
                         Ok(LoginPasswordVerification::Matched {
                             rehashed: Some((1, new_hash)),
@@ -464,7 +415,7 @@ impl Hasher {
                 let target_cost = cost.unwrap_or(BCRYPT_DEFAULT_COST);
                 hashed_password
                     .parse::<bcrypt::HashParts>()
-                    .is_ok_and(|parts| parts.get_cost() != target_cost)
+                    .is_ok_and(|parts| parts.get_cost() < target_cost)
             }
             Algorithm::Argon2id | Algorithm::Pbkdf2 => false,
         }
@@ -497,37 +448,18 @@ impl Hasher {
         &self,
         hashed_password: &str,
         password: &[u8],
-        allow_skip: bool,
-    ) -> Result<Option<PasswordVerificationResult>, anyhow::Error> {
-        if allow_skip && !hash_matches_algorithm(self.algorithm, hashed_password) {
-            return Ok(None);
-        }
-
+    ) -> Result<PasswordVerificationResult, anyhow::Error> {
         if !self.is_valid_candidate_bytes(password) {
             let _ = self.algorithm.verify_blocking(
                 hashed_password,
                 DUMMY_PASSWORD,
                 self.pepper_bytes(),
             )?;
-            return Ok(Some(PasswordVerificationResult::NotMatched));
+            return Ok(PasswordVerificationResult::NotMatched);
         }
 
         self.algorithm
             .verify_blocking(hashed_password, password, self.pepper_bytes())
-            .map(Some)
-    }
-}
-
-fn hash_matches_algorithm(algorithm: Algorithm, hashed_password: &str) -> bool {
-    match algorithm {
-        Algorithm::Bcrypt { .. } => {
-            hashed_password.starts_with("$2a$")
-                || hashed_password.starts_with("$2b$")
-                || hashed_password.starts_with("$2x$")
-                || hashed_password.starts_with("$2y$")
-        }
-        Algorithm::Argon2id => hashed_password.starts_with("$argon2id$"),
-        Algorithm::Pbkdf2 => hashed_password.starts_with("$pbkdf2"),
     }
 }
 
@@ -910,18 +842,13 @@ mod tests {
 
     #[test]
     fn hasher_and_manager_debug_redact_pepper() {
-        let manager = PasswordManager::with_legacy(
+        let manager = PasswordManager::new(
             3,
             Hasher::argon2id(Some(Zeroizing::new(b"active-secret-pepper".to_vec()))),
-            vec![Hasher::bcrypt(
-                Some(4),
-                Some(Zeroizing::new(b"legacy-secret-pepper".to_vec())),
-            )],
         );
         let debug = format!("{manager:?}");
         assert!(debug.contains("<redacted>"));
         assert!(!debug.contains("active-secret-pepper"));
-        assert!(!debug.contains("legacy-secret-pepper"));
     }
 
     #[tokio::test]
@@ -1015,74 +942,5 @@ mod tests {
             PasswordVerificationResult::NotMatched
         );
         peppered.dummy_verify(&mut rng, nul_pw).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn legacy_scheme_verifies_and_rehashes_and_rollback_to_bcrypt_respects_contract() {
-        let mut rng = rand_chacha::ChaChaRng::seed_from_u64(42);
-        let legacy_bcrypt = Hasher::bcrypt(Some(4), Some(Zeroizing::new(b"old-pepper".to_vec())));
-        let legacy_manager = PasswordManager::new(0, legacy_bcrypt.clone());
-        let short_pw = Zeroizing::new("legacy-short-password".to_owned());
-        let (_, legacy_hash) = legacy_manager
-            .hash(&mut rng, short_pw.clone())
-            .await
-            .unwrap();
-
-        // Migrate to Argon2id with bcrypt in legacy_schemes: login verifies and produces Argon2id
-        // rehash.
-        let active_argon = Hasher::argon2id(Some(Zeroizing::new(b"new-pepper".to_vec())));
-        let migrated = PasswordManager::with_legacy(0, active_argon.clone(), vec![legacy_bcrypt]);
-        let outcome = migrated
-            .verify_for_login(&mut rng, 1, short_pw.clone(), legacy_hash.clone())
-            .await
-            .unwrap();
-        let LoginPasswordVerification::Matched {
-            rehashed: Some((new_v, new_hash)),
-        } = outcome
-        else {
-            panic!("expected legacy match with rehash");
-        };
-        assert_eq!(new_v, 1);
-        assert!(new_hash.starts_with("$argon2id$"));
-        assert_eq!(
-            migrated
-                .verify(new_v, short_pw.clone(), new_hash.clone())
-                .await
-                .unwrap(),
-            PasswordVerificationResult::Matched
-        );
-        // Logging in with the new hash does not rehash again.
-        let second = migrated
-            .verify_for_login(&mut rng, 1, short_pw, new_hash.clone())
-            .await
-            .unwrap();
-        assert_eq!(
-            second,
-            LoginPasswordVerification::Matched { rehashed: None }
-        );
-
-        // Rollback to bcrypt with argon2id in legacy_schemes:
-        // An 80-byte argon2id password verifies under legacy, and rehash to bcrypt is skipped
-        // (never truncated).
-        let long_pw = Zeroizing::new("x".repeat(80));
-        let (_, long_argon_hash) = PasswordManager::new(0, active_argon.clone())
-            .hash(&mut rng, long_pw.clone())
-            .await
-            .unwrap();
-        let rolled_back =
-            PasswordManager::with_legacy(0, Hasher::bcrypt(Some(4), None), vec![active_argon]);
-        let rollback_outcome = rolled_back
-            .verify_for_login(&mut rng, 1, long_pw.clone(), long_argon_hash)
-            .await
-            .unwrap();
-        assert_eq!(
-            rollback_outcome,
-            LoginPasswordVerification::Matched { rehashed: None }
-        );
-        // Over-limit candidate against bcrypt active+legacy still fails closed as NotMatched.
-        assert_eq!(
-            rolled_back.verify(1, long_pw, legacy_hash).await.unwrap(),
-            PasswordVerificationResult::NotMatched
-        );
     }
 }
