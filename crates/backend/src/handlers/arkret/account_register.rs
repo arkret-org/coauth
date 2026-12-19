@@ -23,7 +23,9 @@ use coauth_data::user::{
 use intent::{RegistrationIntent, verify_control};
 use salvo::prelude::*;
 
-use super::account_handoff::{authenticate_account_handoff_state, enforce_handoff_operation};
+use super::account_handoff::{
+    authenticate_account_handoff_state, enforce_handoff_operation, proof_invalid,
+};
 use super::session_grant::{
     acquire_private_current_device_admission, require_current_authority_fresh,
     require_outer_dpop_fresh,
@@ -62,10 +64,23 @@ pub async fn account_register_endpoint(
         .parse_json()
         .await
         .map_err(|_| schema_violation("invalid account register body"))?;
-    body.validate()
-        .map_err(|error| schema_violation(error.to_string()))?;
-    let intent = &RegistrationIntent::from_request(&body)?;
-    let published = intent.binding_kind == AccountBindingKind::PublishedDid;
+    // Check canonical replay before checking the control proof against the
+    // incoming bytes. A changed signed field cannot replace a frozen request.
+    let (lease_id, fence) = match (
+        &body.identity_creation,
+        &body.published_identity,
+        &body.proof,
+    ) {
+        (Some(new), None, None) => (&new.identity_creation_lease_id, new.lease_fence),
+        (None, Some(existing), Some(_)) => {
+            (&existing.identity_creation_lease_id, existing.lease_fence)
+        }
+        _ => {
+            return Err(schema_violation(
+                "expected one complete registration branch",
+            ));
+        }
+    };
     let request_digest = canonical_register_request_digest(&body)?;
     // The former challenge table is an internal reservation ledger. Its key
     // now derives from the complete canonical request, never from client input.
@@ -77,15 +92,17 @@ pub async fn account_register_endpoint(
     let mut repo = depot.repo().await?;
     let replay = repo
         .account_handoff()
-        .registration_replay(
-            &grant,
-            &intent.identity_creation_lease_id,
-            intent.lease_fence,
-            registration_key,
-            &request_digest,
-        )
+        .registration_replay(&grant, lease_id, fence, registration_key, &request_digest)
         .await?;
     match replay {
+        IdentityCreationRegisterReplay::Unauthorized => {
+            repo.cancel().await.ok();
+            return Err(ArkretRouteError::coded(
+                StatusCode::UNAUTHORIZED,
+                arkret_wire::ErrorCode::UNAUTHENTICATED,
+                "registration handoff is no longer authorized",
+            ));
+        }
         IdentityCreationRegisterReplay::Pending => {
             repo.cancel().await.ok();
             if grant.consumed_at.is_some() {
@@ -101,15 +118,19 @@ pub async fn account_register_endpoint(
         IdentityCreationRegisterReplay::DuplicateConflict => {
             repo.cancel().await.ok();
             return Err(duplicate_conflict(
-                "identity-creation register request differs from the completed request",
+                "identity-creation register request differs from the frozen request",
             ));
         }
     }
+    body.validate()
+        .map_err(|error| proof_invalid(error.to_string()))?;
+    let intent = &RegistrationIntent::from_request(&body)?;
+    let published = intent.binding_kind == AccountBindingKind::PublishedDid;
     if intent.principal_registration_anchor.did() != &body.did
         || intent.principal_id != body.principal_id
         || intent.did != body.did
     {
-        return Err(failed_precondition(
+        return Err(proof_invalid(
             "principal_id does not match the identity-creation operation and control proof",
         ));
     }
@@ -216,7 +237,7 @@ pub async fn account_register_endpoint(
                 ));
             }
             _ => {
-                return Err(failed_precondition(
+                return Err(lease_fenced(
                     "identity registration lease or fence is stale",
                 ));
             }
@@ -261,7 +282,7 @@ pub async fn account_register_endpoint(
         }
     } else if context.lease.state != IdentityCreationLeaseState::Reserved {
         repo.cancel().await.ok();
-        return Err(failed_precondition(
+        return Err(lease_fenced(
             "identity-creation saga has no durable register request fence",
         ));
     }
@@ -281,6 +302,11 @@ pub async fn account_register_endpoint(
     // the PCR submission target, and the server pinned by the resulting
     // AccountId.
     let station = station_target(depot, &grant.audience_id)?;
+    if station.service_id != owning_station_id_for(&depot.arkret_config()?) {
+        return Err(proof_invalid(
+            "registration audience differs from the owning Station",
+        ));
+    }
     verify_founding_generation(
         &intent.pcr_genesis_unit.events[1],
         intent.principal_registration_anchor,
@@ -329,9 +355,11 @@ pub async fn account_register_endpoint(
     let (operation_status, registration_did_evidence) = match context.lease.state {
         IdentityCreationLeaseState::Reserved => {
             let dispatch_now = clock.now();
-            if context.grant.expires_at <= dispatch_now || context.lease.expires_at <= dispatch_now
+            if context.grant.expires_at <= dispatch_now
+                || (context.lease.register_reservation.is_none()
+                    && context.lease.expires_at <= dispatch_now)
             {
-                return Err(failed_precondition(
+                return Err(lease_fenced(
                     "identity creation execution authority expired before registry dispatch",
                 ));
             }
@@ -350,7 +378,7 @@ pub async fn account_register_endpoint(
                 }
                 coauth_data::IdentityCreationRegisterReserve::Stale => {
                     repo.cancel().await.ok();
-                    return Err(failed_precondition(
+                    return Err(lease_fenced(
                         "identity creation lost its lease or dispatch fence",
                     ));
                 }
@@ -384,7 +412,7 @@ pub async fn account_register_endpoint(
                     )
                     .await?
                 else {
-                    return Err(failed_precondition(
+                    return Err(lease_fenced(
                         "registration authority changed during DID resolution",
                     ));
                 };
@@ -412,7 +440,7 @@ pub async fn account_register_endpoint(
                         )
                         .await?
                 {
-                    return Err(failed_precondition(
+                    return Err(lease_fenced(
                         "registration validation lost its authority fence",
                     ));
                 }
@@ -449,7 +477,7 @@ pub async fn account_register_endpoint(
                     .await?
                 {
                     repo.cancel().await.ok();
-                    return Err(failed_precondition(
+                    return Err(lease_fenced(
                         "identity creation lost its lease or reservation fence",
                     ));
                 }
@@ -468,8 +496,8 @@ pub async fn account_register_endpoint(
                 .registration_did_evidence
                 .clone()
                 .ok_or_else(|| failed_precondition("missing durable registration validation"))?;
-            if evidence.validated_at.is_none()
-                || evidence.accepted_at.is_some()
+            if evidence.validated_at().is_none()
+                || evidence.accepted_at().is_some()
                 || context.lease.registry_receipt.is_some()
             {
                 return Err(failed_precondition(
@@ -506,7 +534,7 @@ pub async fn account_register_endpoint(
                         "published identity has no frozen registration DID evidence",
                     )
                 })?;
-            if registration_did_evidence.accepted_at != Some(outcome.accepted_at) {
+            if registration_did_evidence.accepted_at() != Some(outcome.accepted_at) {
                 return Err(failed_precondition(
                     "frozen registration DID evidence does not carry the registry acceptance time",
                 ));
@@ -520,7 +548,7 @@ pub async fn account_register_endpoint(
                     .await?
                 {
                     repo.cancel().await.ok();
-                    return Err(failed_precondition(
+                    return Err(lease_fenced(
                         "published identity recovery lost its current fence",
                     ));
                 }
@@ -541,6 +569,10 @@ pub async fn account_register_endpoint(
     };
 
     let pcr_request = PcrGenesisAdmissionInput {
+        account_subject: intent.account_subject.clone(),
+        identity_creation_lease_id: intent.identity_creation_lease_id.clone(),
+        lease_fence: intent.lease_fence,
+        initial_session: intent.initial_session.clone(),
         account_authority_id: owning_station_id_for(&depot.arkret_config()?),
         principal_id: body.principal_id.clone(),
         did: body.did.clone(),
@@ -587,7 +619,7 @@ pub async fn account_register_endpoint(
             .await?
         {
             repo.cancel().await.ok();
-            return Err(failed_precondition(
+            return Err(lease_fenced(
                 "PCR dispatch no longer matches its active frozen registration",
             ));
         }
@@ -605,6 +637,7 @@ pub async fn account_register_endpoint(
         outcome
             .validate_against(&pcr_request)
             .map_err(|error| failed_precondition(error.to_string()))?;
+        verify_pcr_commits(depot, &station.service_id, &outcome.commits).await?;
         let mut repo = depot.repo().await?;
         if !repo
             .account_handoff()
@@ -612,7 +645,7 @@ pub async fn account_register_endpoint(
             .await?
         {
             repo.cancel().await.ok();
-            return Err(failed_precondition(
+            return Err(lease_fenced(
                 "PCR genesis outcome could not be durably attached to this registration",
             ));
         }
@@ -632,17 +665,11 @@ pub async fn account_register_endpoint(
         outcome
             .validate_against(&pcr_request)
             .map_err(|error| failed_precondition(error.to_string()))?;
+        verify_pcr_commits(depot, &station.service_id, &outcome.commits).await?;
         outcome
     };
-    // `account-lifecycle.md` §2.1.2 step 7: the origin Station alone verifies
-    // the genesis unit from the frozen relay. The Account Authority only checks
-    // that this authenticated outcome matches its own frozen material verbatim
-    // — account/principal/PCR, the DID operation and its log pins, the
-    // registration evidence digest, the device/key/HPKE descriptor, the lease
-    // fence and the request identity, all covered by `validate_against` above.
-    // The pinned private channel supplies the selected Station identity; the
-    // outcome carries only the two accepted StreamCommits and never repeats a
-    // receipt issuer. It does not re-resolve the two Events or replay genesis.
+    // Both the fresh and persisted response were checked against the frozen
+    // request and the current owning Station assertion keys before binding.
     let account_id =
         arkret_wire::AccountId::new(body.principal_id.clone(), station.service_id.clone());
 
@@ -686,7 +713,7 @@ pub async fn account_register_endpoint(
             .await?
         {
             repo.cancel().await.ok();
-            return Err(failed_precondition(
+            return Err(lease_fenced(
                 "PCR-accepted identity could not be atomically bound to the account",
             ));
         }
@@ -995,7 +1022,7 @@ pub async fn account_register_endpoint(
         }
         IdentityCreationBindingCommit::Stale => {
             repo.cancel().await.ok();
-            return Err(failed_precondition(
+            return Err(lease_fenced(
                 "account-bound identity could not commit its initial Standard grant",
             ));
         }
@@ -1042,8 +1069,9 @@ fn validate_registration_transcript(
     let proof = registration;
     let challenge = &context.challenge;
     if challenge.account_subject != proof.account_subject {
-        return Err(failed_precondition(
-            "reason_code=account_binding_principal_mismatch; identity-creation proof changed the authenticated account subject",
+        return Err(super::account_handoff::identity_creation_error(
+            arkret_wire::ReasonCode::ACCOUNT_BINDING_PRINCIPAL_MISMATCH,
+            "identity-creation proof changed the authenticated account subject",
         ));
     }
     if reserved.binding_kind != registration.binding_kind
@@ -1095,6 +1123,61 @@ struct StationTarget {
     service_id: arkret_identifiers::DidCoreId,
     bearer: Option<String>,
     internal_authority_shared_secret: Option<String>,
+}
+
+async fn verify_pcr_commits(
+    depot: &Depot,
+    station: &arkret_wire::DidCoreId,
+    commits: &[arkret_wire::StreamCommit; 2],
+) -> Result<(), ArkretRouteError> {
+    use crate::services::{did_binding, station_trust};
+    let config = depot.arkret_config()?;
+    let signer = station_trust::owning_station_did_for(&config);
+    if station != &owning_station_id_for(&config) {
+        return Err(proof_invalid("PCR issuer differs from the owning Station"));
+    }
+    let mut repo = depot.repo().await?;
+    let authority = did_binding::authority_document(
+        &depot.http_client()?,
+        &depot.url_builder()?,
+        &config,
+        &depot.keyring()?,
+        &mut repo,
+        depot.did_resolver_service()?.as_ref(),
+        depot.verified_did_binding_store()?.as_ref(),
+        signer.as_str(),
+        arkret_identity::DidBindingPurpose::Controller,
+        did_binding::controller_freshness(),
+        make_clock().now(),
+    )
+    .await
+    .map_err(|_| failed_precondition("current owning Station keys unavailable"))?;
+    let document = authority.accepted.document();
+    for commit in commits {
+        let method = &commit.signature.verification_method;
+        arkret_identity::validate_verification_method_relationship(
+            document,
+            method,
+            &signer,
+            arkret_identity::DidVerificationRelationship::AssertionMethod,
+        )
+        .map_err(|e| proof_invalid(e.to_string()))?;
+        let key = arkret_identity::resolve_verification_method_key_from_document(
+            document,
+            method.as_str(),
+        )
+        .map_err(|e| proof_invalid(e.to_string()))?;
+        arkret_signatures::detached_object::verify_detached_object_signature(
+            &commit.signature,
+            &arkret_canonical::canonical::unsigned_value(commit, &["signature"])
+                .map_err(|e| proof_invalid(e.to_string()))?,
+            arkret_wire::DetachedSignatureContext::StreamCommit,
+            &key.public_key,
+        )
+        .map_err(|_| proof_invalid("invalid PCR Station commit signature"))?;
+    }
+    repo.save().await?;
+    Ok(())
 }
 
 fn station_target(depot: &Depot, audience: &str) -> Result<StationTarget, ArkretRouteError> {
@@ -1166,11 +1249,10 @@ fn schema_violation(message: impl Into<String>) -> ArkretRouteError {
     )
 }
 
-fn proof_invalid(message: impl Into<String>) -> ArkretRouteError {
-    ArkretRouteError::coded(
-        StatusCode::UNAUTHORIZED,
-        arkret_wire::ErrorCode::SIGNATURE_INVALID,
-        format!("reason_code=proof_invalid; {}", message.into()),
+fn lease_fenced(message: impl Into<String>) -> ArkretRouteError {
+    super::account_handoff::identity_creation_error(
+        arkret_wire::ReasonCode::IDENTITY_CREATION_LEASE_FENCED,
+        message,
     )
 }
 

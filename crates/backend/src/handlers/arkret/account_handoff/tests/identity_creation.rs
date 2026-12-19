@@ -493,11 +493,7 @@ fn pcr_outcome(
                 .clone(),
             version_id: request.registration_did_evidence.version_id.clone(),
             resolution_event_ref: request.genesis_unit.create().event_id.to_string(),
-            updated_at: request
-                .registration_did_evidence
-                .accepted_at
-                .or(request.registration_did_evidence.validated_at)
-                .unwrap(),
+            updated_at: request.genesis_unit.create().created_at,
         },
         commits: [create_commit, authorize_commit],
     };
@@ -623,7 +619,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     };
     let public_jwk = serde_json::json!({"crv":"Ed25519", "kty":"OKP", "x":Base64UrlUnpadded::encode_string(&signing.verifying_key().to_bytes())}).to_string();
     let trust_domain = trust_domain_for(&state.url_builder, &state.arkret_config);
-    let mut fixture = build_local_identity_creation_fixture(
+    let fixture = build_local_identity_creation_fixture(
         &handoff.request_id,
         lease,
         &public_jwk,
@@ -642,6 +638,16 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         body["identity_creation"]["control_proof"]["account_subject"],
         serde_json::to_value(&handoff.account_subject).unwrap()
     );
+    // Model a live lease whose remaining lifetime exceeds the new bearer
+    // budget. Reauthentication must leave the exact signed lease id unchanged.
+    let mut conn = state.repository_factory.pool().get().await.unwrap();
+    diesel::sql_query(
+        "UPDATE identity_creation_leases SET expires_at = expires_at + interval '1 hour'",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    drop(conn);
     let fresh_authentication =
         seed_local_handoff_for_user(&state, "registeragain", Some("registerhttp")).await;
     let response = state
@@ -664,30 +670,10 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     else {
         panic!("same-holder reauthentication lost its lease")
     };
-    let extended = renewed_lease.expires_at > lease.expires_at;
-    if extended {
-        assert_ne!(
-            renewed_lease.identity_creation_lease_id,
-            lease.identity_creation_lease_id
-        );
-        let rejected = state
-            .request(authenticated_request(
-                REGISTER_PATH,
-                &reauthenticated.account_handoff_grant,
-                &signing,
-                &body,
-            ))
-            .await;
-        rejected.assert_status(StatusCode::CONFLICT);
-        assert!(peer.received_requests().await.unwrap().is_empty());
-        fixture.identity_creation_lease_id = renewed_lease.identity_creation_lease_id.clone();
-        fixture.lease_fence = renewed_lease.fence;
-    } else {
-        assert_eq!(
-            renewed_lease.identity_creation_lease_id,
-            lease.identity_creation_lease_id
-        );
-    }
+    assert_eq!(
+        renewed_lease.identity_creation_lease_id,
+        lease.identity_creation_lease_id
+    );
     assert_eq!(renewed_lease.fence, lease.fence);
     assert_eq!(reauthenticated.account_subject, handoff.account_subject);
     assert_ne!(
@@ -695,22 +681,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         handoff.account_handoff_grant
     );
     assert_eq!(table_count(&state, "identity_binding_challenges").await, 0);
-    // Renewal keeps the frozen root and PCR material. Only an actual lease
-    // extension requires a newly signed registration proof.
-    let body = if extended {
-        serde_json::to_value(
-            build_identity_creation_register_request(
-                &fixture,
-                &reauthenticated.account_subject,
-                &origin,
-                &trust_domain,
-            )
-            .unwrap(),
-        )
-        .unwrap()
-    } else {
-        body
-    };
+    // Submit the untouched original body under the new bearer.
     let lease = renewed_lease;
     let registry_calls = Arc::new(AtomicUsize::new(0));
     let registry_bodies = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
@@ -761,13 +732,19 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
                 .lock()
                 .unwrap()
                 .push(request.body.clone());
-            if pcr_calls_for_mock.fetch_add(1, Ordering::SeqCst) < 2 {
+            let call = pcr_calls_for_mock.fetch_add(1, Ordering::SeqCst);
+            if call < 2 {
                 return ResponseTemplate::new(503);
             }
             let body = request.body_json().unwrap();
-            ResponseTemplate::new(200).set_body_json(pcr_outcome(&body))
+            let mut outcome = pcr_outcome(&body);
+            if call == 2 || call == 3 {
+                outcome.commits[call - 2].signature.signature =
+                    outcome.commits[3 - call].signature.signature.clone();
+            }
+            ResponseTemplate::new(200).set_body_json(outcome)
         })
-        .expect(3)
+        .expect(5)
         .mount(&peer)
         .await;
     let mut conn = state.repository_factory.pool().get().await.unwrap();
@@ -785,6 +762,8 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         ))
         .await;
     rejected.assert_status(StatusCode::CONFLICT);
+    let problem: serde_json::Value = rejected.json();
+    assert_eq!(problem["reason_code"], "identity_creation_lease_fenced");
     assert!(peer.received_requests().await.unwrap().is_empty());
     let mut conn = state.repository_factory.pool().get().await.unwrap();
     diesel::sql_query(
@@ -803,6 +782,8 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         ))
         .await;
     rejected.assert_status(StatusCode::CONFLICT);
+    let problem: serde_json::Value = rejected.json();
+    assert_eq!(problem["reason_code"], "identity_creation_lease_fenced");
     assert!(peer.received_requests().await.unwrap().is_empty());
     let mut conn = state.repository_factory.pool().get().await.unwrap();
     diesel::sql_query("UPDATE identity_creation_leases SET expires_at = $1")
@@ -822,7 +803,9 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
             &altered,
         ))
         .await;
-    assert!(refusal.status().is_client_error());
+    refusal.assert_status(StatusCode::UNAUTHORIZED);
+    let problem: serde_json::Value = refusal.json();
+    assert_eq!(problem["reason_code"], "proof_invalid");
     assert!(peer.received_requests().await.unwrap().is_empty());
     assert_eq!(table_count(&state, "identity_binding_challenges").await, 0);
     // The first registry call accepts the exact dispatch in the remote world,
@@ -837,6 +820,25 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         ))
         .await;
     uncertain.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    let mut conn = state.repository_factory.pool().get().await.unwrap();
+    diesel::sql_query("UPDATE identity_creation_leases SET expires_at = clock_timestamp()")
+        .execute(&mut conn)
+        .await
+        .unwrap();
+    drop(conn);
+    let mut different = body.clone();
+    different["display_name"] = serde_json::json!("Changed");
+    let conflict = state
+        .request(authenticated_request(
+            REGISTER_PATH,
+            &reauthenticated.account_handoff_grant,
+            &signing,
+            &different,
+        ))
+        .await;
+    conflict.assert_status(StatusCode::CONFLICT);
+    let problem: arkret_wire::Problem = conflict.json();
+    assert_eq!(problem.code(), "duplicate_conflict");
     // The exact registry replay succeeds, then the PCR receiver accepts while
     // its response is lost. The durable phase remains did_published and the
     // next attempt must replay the same PCR request without republishing DID.
@@ -873,6 +875,21 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .expect(2)
         .mount_as_scoped(&peer)
         .await;
+    accept_current_registration_station(&state).await;
+    for _ in 0..2 {
+        let invalid = state
+            .request(authenticated_request(
+                REGISTER_PATH,
+                &reauthenticated.account_handoff_grant,
+                &signing,
+                &body,
+            ))
+            .await;
+        invalid.assert_status(StatusCode::UNAUTHORIZED);
+        let problem: serde_json::Value = invalid.json();
+        assert_eq!(problem["reason_code"], "proof_invalid");
+        assert_eq!(table_count(&state, "oauth_session_grants").await, 0);
+    }
     let first = state
         .request(authenticated_request(
             REGISTER_PATH,
@@ -911,7 +928,6 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
 
     // Restore the standard downstream dependencies after the durable PCR fault.
     drop(unavailable_projection);
-    accept_current_registration_station(&state).await;
     let register: arkret_models_kernel::account_operations::AccountRegisterRequestBody =
         serde_json::from_value(body.clone()).unwrap();
     let authorization_event_id = register
@@ -1075,6 +1091,40 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         assert_eq!(replay.body(), completed.body());
     }
     assert_eq!(table_count(&state, "identity_binding_challenges").await, 1);
+    let conflict = state
+        .request(authenticated_request(
+            REGISTER_PATH,
+            &reauthenticated.account_handoff_grant,
+            &signing,
+            &different,
+        ))
+        .await;
+    conflict.assert_status(StatusCode::CONFLICT);
+    let problem: arkret_wire::Problem = conflict.json();
+    assert_eq!(problem.code(), "duplicate_conflict");
+    let wrong_key = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
+    let wrong_holder = state
+        .request(authenticated_request(
+            REGISTER_PATH,
+            &reauthenticated.account_handoff_grant,
+            &wrong_key,
+            &body,
+        ))
+        .await;
+    wrong_holder.assert_status(StatusCode::UNAUTHORIZED);
+    let mut conn = state.repository_factory.pool().get().await.unwrap();
+    diesel::sql_query("UPDATE account_handoff_grants SET expires_at=clock_timestamp() WHERE consumed_at IS NOT NULL")
+        .execute(&mut conn).await.unwrap();
+    drop(conn);
+    let expired = state
+        .request(authenticated_request(
+            REGISTER_PATH,
+            &reauthenticated.account_handoff_grant,
+            &signing,
+            &body,
+        ))
+        .await;
+    expired.assert_status(StatusCode::UNAUTHORIZED);
     assert_eq!(table_count(&state, "oauth_session_grants").await, 1);
     // Scoped rather than `drop`ped: the guards must not be part of this async
     // block's state across the `await` below.
@@ -1086,9 +1136,8 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     }
     {
         let pcr_bodies = pcr_bodies.lock().unwrap();
-        assert_eq!(pcr_bodies.len(), 3);
-        assert_eq!(pcr_bodies[0], pcr_bodies[1]);
-        assert_eq!(pcr_bodies[1], pcr_bodies[2]);
+        assert_eq!(pcr_bodies.len(), 5);
+        assert!(pcr_bodies.iter().all(|body| body == &pcr_bodies[0]));
     }
     assert_eq!(
         peer.received_requests().await.unwrap().len(),

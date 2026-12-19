@@ -1357,7 +1357,17 @@ fn registration_kind(kind: AccountBindingKind) -> &'static str {
     }
 }
 
-// Expiry stops new authorization. A dispatch reservation alone is not acceptance.
+// A committed dispatch has already crossed the live lease check. Natural expiry
+// never changes its signed input. A takeover still invalidates its holder/fence.
+fn frozen_registration(lease: &IdentityCreationLeaseRecord) -> bool {
+    (lease.state == IdentityCreationLeaseState::Reserved
+        && lease.reserved_identity.is_some()
+        && lease.register_reservation.as_ref().is_some_and(|r| {
+            r.request_digest.as_str().strip_prefix("sha256:") == Some(r.challenge_id.as_str())
+        }))
+        || accepted_registration(lease)
+}
+
 fn accepted_registration(lease: &IdentityCreationLeaseRecord) -> bool {
     use IdentityCreationLeaseState::{AccountBound, DidPublished, DidValidated, PcrAccepted};
     let (Some(reserved), Some(evidence), Some(head), Some(frozen)) = (
@@ -1382,14 +1392,14 @@ fn accepted_registration(lease: &IdentityCreationLeaseRecord) -> bool {
                 && lease
                     .registry_receipt
                     .as_ref()
-                    .is_some_and(|receipt| Some(receipt.accepted_at) == evidence.accepted_at)
-                && evidence.validated_at.is_none()
+                    .is_some_and(|receipt| Some(receipt.accepted_at) == evidence.accepted_at())
+                && evidence.validated_at().is_none()
         }
         AccountBindingKind::PublishedDid => {
             matches!(lease.state, DidValidated | PcrAccepted | AccountBound)
                 && lease.registry_receipt.is_none()
-                && evidence.validated_at.is_some()
-                && evidence.accepted_at.is_none()
+                && evidence.validated_at().is_some()
+                && evidence.accepted_at().is_none()
         }
     }
 }
@@ -2509,10 +2519,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             }
         }
 
-        // A fresh handoff can resume the accepted operation without extending the lease.
+        // A fresh handoff can resume the frozen operation without extending the lease.
         let resuming = existing_lease
             .as_ref()
-            .is_some_and(|lease| lease.holder_jkt == input.cnf_jkt && accepted_registration(lease));
+            .is_some_and(|lease| lease.holder_jkt == input.cnf_jkt && frozen_registration(lease));
         let is_acquisition = !resuming
             && existing_lease
                 .as_ref()
@@ -3321,7 +3331,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if lease.lease_id != lease_id
             || lease.fence != lease_fence
             || lease.holder_jkt != grant.cnf_jkt
-            || (lease.expires_at <= now && !accepted_registration(&lease))
+            || (lease.expires_at <= now && !frozen_registration(&lease))
         {
             return Ok(IdentityCreationRegistrationAdmission::ExecutionAuthorityInvalid);
         }
@@ -3382,7 +3392,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .await
         .optional()?;
         let Some(replay_grant) = replay_grant else {
-            return Ok(IdentityCreationRegisterReplay::Pending);
+            return Ok(IdentityCreationRegisterReplay::Unauthorized);
         };
         let Some(lease) = self
             // Serialize with the final completion transaction so a concurrent
@@ -3393,7 +3403,19 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         else {
             return Ok(IdentityCreationRegisterReplay::Pending);
         };
+        if grant.expires_at <= self.server_now().await? {
+            return Ok(IdentityCreationRegisterReplay::Unauthorized);
+        }
         if lease.state != IdentityCreationLeaseState::Completed {
+            if lease.lease_id == lease_id
+                && lease.fence == lease_fence
+                && lease.holder_jkt == grant.cnf_jkt
+                && lease.register_reservation.as_ref().is_some_and(|r| {
+                    r.challenge_id != challenge_id || &r.request_digest != request_digest
+                })
+            {
+                return Ok(IdentityCreationRegisterReplay::DuplicateConflict);
+            }
             return Ok(IdentityCreationRegisterReplay::Pending);
         }
         let Some(ledger) = lease.register_ledger else {
@@ -3401,10 +3423,13 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             // incoming body is byte-for-byte the completed request.
             return Ok(IdentityCreationRegisterReplay::DuplicateConflict);
         };
+        if lease.holder_jkt != grant.cnf_jkt
+            || (!replay_grant.present && ledger.handoff_grant_id != grant.id)
+        {
+            return Ok(IdentityCreationRegisterReplay::Unauthorized);
+        }
         if lease.lease_id != lease_id
             || lease.fence != lease_fence
-            || lease.holder_jkt != grant.cnf_jkt
-            || (!replay_grant.present && ledger.handoff_grant_id != grant.id)
             || ledger.challenge_id != challenge_id
             || ledger.request_digest != *request_digest
         {
@@ -3437,7 +3462,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if lease.lease_id != context.lease.lease_id
             || lease.fence != context.lease.fence
             || lease.holder_jkt != context.grant.cnf_jkt
-            || lease.expires_at <= self.server_now().await?
+            || (!frozen_registration(&lease) && lease.expires_at <= self.server_now().await?)
             || context.challenge.request_digest != *request_digest
             || lease.reserved_identity.as_ref().is_none_or(|reserved| {
                 reserved.registration_anchor_digest != context.challenge.registration_anchor_digest
@@ -3521,8 +3546,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if lease.lease_id != context.lease.lease_id
             || lease.fence != context.lease.fence
             || lease.holder_jkt != context.grant.cnf_jkt
-            || (lease.state == IdentityCreationLeaseState::Reserved
-                && lease.expires_at <= self.server_now().await?)
+            || (lease.state == IdentityCreationLeaseState::Reserved && !frozen_registration(&lease))
             || (lease.state == IdentityCreationLeaseState::DidPublished
                 && !accepted_transcript(&lease, &context.challenge))
             || lease.reserved_identity.as_ref().is_none_or(|reserved| {
@@ -3551,8 +3575,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if !challenge_matches_context(&challenge, context)
             || challenge.replaced_at.is_some()
             || challenge.binding_kind != AccountBindingKind::IdentityCreation
-            || registration_did_evidence.accepted_at != Some(registry_receipt.accepted_at)
-            || registration_did_evidence.validated_at.is_some()
+            || registration_did_evidence.accepted_at() != Some(registry_receipt.accepted_at)
+            || registration_did_evidence.validated_at().is_some()
             || registration_did_evidence.validate_shape().is_err()
             || registration_did_evidence.principal_id != challenge.principal_id
             || registration_did_evidence.did != challenge.did
@@ -3593,7 +3617,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              log_head_digest = $2, registration_did_evidence = $3, updated_at = $4 \
              WHERE local_account_id = $5 AND audience_id = $6 AND lease_id = $7 AND fence = $8 \
              AND holder_jkt = $9 AND reserved_registration_anchor_digest = $10 \
-             AND state='reserved' AND expires_at > clock_timestamp() AND reserved_binding_kind='identity_creation'
+             AND state='reserved' AND reserved_binding_kind='identity_creation'
              RETURNING register_challenge_id)
              UPDATE identity_binding_challenges SET consumed_at=$4 WHERE challenge_id IN (SELECT register_challenge_id FROM accepted)
              AND consumed_at IS NULL AND replaced_at IS NULL",
@@ -3637,8 +3661,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if lease.lease_id != context.lease.lease_id
             || lease.fence != context.lease.fence
             || lease.holder_jkt != context.grant.cnf_jkt
-            || (lease.state == IdentityCreationLeaseState::Reserved
-                && lease.expires_at <= self.server_now().await?)
+            || (lease.state == IdentityCreationLeaseState::Reserved && !frozen_registration(&lease))
             || (lease.state == IdentityCreationLeaseState::DidValidated
                 && !accepted_transcript(&lease, &context.challenge))
             || lease.reserved_identity.as_ref().is_none_or(|reserved| {
@@ -3655,8 +3678,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                     reservation.challenge_id != context.challenge.challenge_id
                         || &reservation.request_digest != request_digest
                 })
-            || evidence.validated_at.is_none()
-            || evidence.accepted_at.is_some()
+            || evidence.validated_at().is_none()
+            || evidence.accepted_at().is_some()
             || evidence.validate_shape().is_err()
             || evidence.method_history_head != log_head_digest.as_str()
             || log_head_digest != &context.challenge.method_history_head
@@ -3694,7 +3717,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             "WITH accepted AS (UPDATE identity_creation_leases SET state='did_validated', log_head_digest=$1, registration_did_evidence=$2, updated_at=$3
              WHERE local_account_id=$4 AND audience_id=$5 AND lease_id=$6 AND fence=$7 AND holder_jkt=$8
              AND reserved_binding_kind='published_did' AND register_request_digest=$9 AND state='reserved'
-             AND expires_at > clock_timestamp() AND registration_did_evidence IS NULL RETURNING register_challenge_id)
+             AND registration_did_evidence IS NULL RETURNING register_challenge_id)
              UPDATE identity_binding_challenges SET consumed_at=$3 WHERE challenge_id IN (SELECT register_challenge_id FROM accepted)
              AND consumed_at IS NULL AND replaced_at IS NULL"
         ).bind::<Text,_>(log_head_digest.as_str())

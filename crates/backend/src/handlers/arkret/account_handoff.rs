@@ -707,11 +707,15 @@ fn verify_handoff_holder_signature(
 }
 
 pub(super) fn proof_invalid(message: impl Into<String>) -> ArkretRouteError {
-    ArkretRouteError::coded(
-        StatusCode::UNAUTHORIZED,
-        arkret_wire::ErrorCode::SIGNATURE_INVALID,
-        format!("reason_code=proof_invalid; {}", message.into()),
-    )
+    ArkretRouteError::CodedDetailed {
+        status: StatusCode::UNAUTHORIZED,
+        code: arkret_wire::ErrorCode::SIGNATURE_INVALID,
+        message: message.into(),
+        details: vec![(
+            "reason_code",
+            serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID),
+        )],
+    }
 }
 
 fn failed_precondition(message: impl Into<String>) -> ArkretRouteError {

@@ -429,6 +429,7 @@ pub enum IdentityCreationRegisterReserve {
 
 #[derive(Clone, Debug)]
 pub enum IdentityCreationRegisterReplay {
+    Unauthorized,
     Pending,
     // Boxed: the outcome is ~1 KiB while every other variant is a unit, so an
     // inline payload would make each `Pending` cost the same as a full replay.
