@@ -63,7 +63,7 @@ async function setup(page,{dark=false,locale='en',overrides={},csp=false,base='h
     if(p==='/self/viewer/preferences')return reply({available_channels:[{channel:'email',enabled:true},{channel:'sms',enabled:false}],preferences:notificationPrefs});
     if(p==='/self/linked-accounts')return reply({accounts:linked});
     if(p==='/self/passkeys')return reply({passkeys});
-    if(p.startsWith('/self/sessions/'))return reply(p.endsWith('/oauth_session:app-1')?{__typename:'OauthSession',...oauthSession}:{__typename:'BrowserSession',...browserSession,id:p.split('/').at(-1)});
+    if(p.startsWith('/self/sessions/'))return reply(p.endsWith('/oauth_session:app-1')?{__typename:'OAuthSession',...oauthSession}:{__typename:'BrowserSession',...browserSession,id:p.split('/').at(-1)});
     if(p.startsWith('/self/oauth-clients/'))return reply({id:'client-1',client_id:'inkson',client_name:'Inkson',client_uri:'https://inkson.example.test',tos_uri:'https://example.test/terms',policy_uri:'https://example.test/privacy',logo_uri:null});
     if(p.startsWith('/self/oauth/authorization-grants/')||p.startsWith('/self/device-grants/'))return reply({grant_id:'grant-1',csrf_token:'fixture-authorized-decision',response_mode:'query',client:{id:'client-1',client_id:'inkson',client_name:'Inkson',client_uri:'https://inkson.example.test',logo_uri:null},scope:'openid profile email',user:{principal_address:'@alice:example.test',display_name:'Alice Chen'},policy_violation:false});
     if(p.startsWith('/account/email-auth/'))return reply({id:'email-1',email:'alice@example.test',completed_at:null});

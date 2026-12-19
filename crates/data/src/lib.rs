@@ -39,7 +39,6 @@ pub mod accountability;
 /// Durable agent key authorizations + agent-key-proof replay table (AKP-0008).
 pub mod agent_key;
 /// App session models and repository ports.
-pub mod app_session;
 /// Admin operation logs and account security event models.
 pub mod audit;
 /// Clock abstraction for testability (`SystemClock` in production, mock clock

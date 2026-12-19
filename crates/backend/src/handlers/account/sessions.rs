@@ -20,7 +20,6 @@ use crate::salvo_utils::endpoint;
 #[serde(tag = "__typename")]
 pub enum SessionDetailOutcome {
     BrowserSession(BrowserSessionDetail),
-    #[serde(rename = "OauthSession")]
     OAuthSession(OAuthSessionDetail),
 }
 
@@ -339,5 +338,37 @@ fn map_account_session_error(error: AccountSessionError) -> RouteError {
         AccountSessionError::NotFound => RouteError::NotFound,
         AccountSessionError::Unauthorized => RouteError::Unauthorized,
         AccountSessionError::Repository(error) => RouteError::from(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_session_detail_uses_the_canonical_account_api_variant() {
+        let detail = SessionDetailOutcome::OAuthSession(OAuthSessionDetail {
+            id: "oauth_session:sample".to_owned(),
+            finished_at: None,
+            authorized_from_current_browser: Some(true),
+            scope: None,
+            display_name: None,
+            client: None,
+            user_agent: None,
+            last_active_ip: None,
+            last_active_at: None,
+            created_at: None,
+        });
+        let mut value = serde_json::to_value(detail).expect("serialize session detail endpoint");
+        assert_eq!(value["__typename"], "OAuthSession");
+        assert!(matches!(
+            serde_json::from_value::<coauth_account_types::Session>(value.clone()).unwrap(),
+            coauth_account_types::Session::OAuthSession(_)
+        ));
+        value["__typename"] = serde_json::json!("OauthSession");
+        assert!(matches!(
+            serde_json::from_value::<coauth_account_types::Session>(value).unwrap(),
+            coauth_account_types::Session::OAuthSession(_)
+        ));
     }
 }

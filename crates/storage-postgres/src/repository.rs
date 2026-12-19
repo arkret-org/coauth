@@ -3,7 +3,6 @@ use coauth_data::account::AccountRepository;
 use coauth_data::account_handoff::AccountHandoffRepository;
 use coauth_data::accountability::AccountabilityGrantRepository;
 use coauth_data::agent_key::AgentKeyAuthorizationRepository;
-use coauth_data::app_session::AppSessionRepository;
 use coauth_data::audit::{AuditRepository, HandleAuditRepository};
 use coauth_data::did_binding::VerifiedDidBindingRepository;
 use coauth_data::dpop_replay::DpopReplayRepository;
@@ -45,7 +44,6 @@ use crate::account_handoff::PgAccountHandoffRepository;
 use crate::account_status::PgAccountStatusLedgerRepository;
 use crate::accountability::PgAccountabilityGrantRepository;
 use crate::agent_key::PgAgentKeyAuthorizationRepository;
-use crate::app_session::PgAppSessionRepository;
 use crate::audit::PgAuditRepository;
 use crate::did_binding::PgVerifiedDidBindingRepository;
 use crate::dpop_replay::PgDpopReplayRepository;
@@ -287,7 +285,6 @@ pg_repository_access! {
     user_registration: UserRegistrationRepository => PgUserRegistrationRepository,
     user_registration_token: UserRegistrationTokenRepository => PgUserRegistrationTokenRepository,
     browser_session: BrowserSessionRepository => PgBrowserSessionRepository,
-    app_session: AppSessionRepository => PgAppSessionRepository,
     audit: AuditRepository => PgAuditRepository,
     handle_audit: HandleAuditRepository => PgHandleAuditRepository,
     notification: NotificationRepository => PgNotificationRepository,

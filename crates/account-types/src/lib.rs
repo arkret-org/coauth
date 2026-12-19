@@ -415,6 +415,8 @@ pub struct OAuthClient {
 #[allow(clippy::large_enum_variant)]
 pub enum Session {
     BrowserSession(BrowserSession),
+    // Keep reading the old session-detail tag until supported backend
+    // releases all emit OAuthSession; never serialize the old spelling.
     #[serde(alias = "OauthSession")]
     OAuthSession(OAuthSession),
 }

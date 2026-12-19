@@ -7,7 +7,6 @@ use crate::account::AccountRepository;
 use crate::account_handoff::AccountHandoffRepository;
 use crate::accountability::AccountabilityGrantRepository;
 use crate::agent_key::AgentKeyAuthorizationRepository;
-use crate::app_session::AppSessionRepository;
 use crate::audit::AuditRepository;
 use crate::did_binding::VerifiedDidBindingRepository;
 use crate::dpop_replay::DpopReplayRepository;
@@ -282,8 +281,6 @@ repository_access! {
     /// Get a [`BrowserSessionRepository`]
     browser_session: BrowserSessionRepository,
 
-    /// Get a [`AppSessionRepository`]
-    app_session: AppSessionRepository,
 
     /// Get an [`AuditRepository`]
     audit: AuditRepository,

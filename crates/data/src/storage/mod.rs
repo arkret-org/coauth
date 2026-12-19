@@ -112,7 +112,6 @@ pub mod accountability;
 /// Agent key authorization + agent-key-proof replay repositories (AKP-0008).
 pub mod agent_key;
 /// App session repositories.
-pub mod app_session;
 /// Audit log repositories.
 pub mod audit;
 /// Collaboration capability grant repositories.
