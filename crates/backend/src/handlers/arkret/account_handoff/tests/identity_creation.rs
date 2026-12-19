@@ -618,7 +618,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     };
     let public_jwk = serde_json::json!({"crv":"Ed25519", "kty":"OKP", "x":Base64UrlUnpadded::encode_string(&signing.verifying_key().to_bytes())}).to_string();
     let trust_domain = trust_domain_for(&state.url_builder, &state.arkret_config);
-    let fixture = build_local_identity_creation_fixture(
+    let mut fixture = build_local_identity_creation_fixture(
         &handoff.request_id,
         lease,
         &public_jwk,
@@ -669,10 +669,30 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     else {
         panic!("same-holder reauthentication lost its lease")
     };
-    assert_eq!(
-        renewed_lease.identity_creation_lease_id,
-        lease.identity_creation_lease_id
-    );
+    let extended = renewed_lease.expires_at > lease.expires_at;
+    if extended {
+        assert_ne!(
+            renewed_lease.identity_creation_lease_id,
+            lease.identity_creation_lease_id
+        );
+        let rejected = state
+            .request(authenticated_request(
+                REGISTER_PATH,
+                &reauthenticated.account_handoff_grant,
+                &signing,
+                &body,
+            ))
+            .await;
+        rejected.assert_status(StatusCode::CONFLICT);
+        assert!(peer.received_requests().await.unwrap().is_empty());
+        fixture.identity_creation_lease_id = renewed_lease.identity_creation_lease_id.clone();
+        fixture.lease_fence = renewed_lease.fence;
+    } else {
+        assert_eq!(
+            renewed_lease.identity_creation_lease_id,
+            lease.identity_creation_lease_id
+        );
+    }
     assert_eq!(renewed_lease.fence, lease.fence);
     assert_eq!(reauthenticated.account_subject, handoff.account_subject);
     assert_ne!(
@@ -680,7 +700,23 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         handoff.account_handoff_grant
     );
     assert_eq!(table_count(&state, "identity_binding_challenges").await, 0);
-    // Only current authentication changed. Keep the original proof bytes.
+    // Renewal keeps the frozen root and PCR material. Only an actual lease
+    // extension requires a newly signed registration proof.
+    let body = if extended {
+        serde_json::to_value(
+            build_identity_creation_register_request(
+                &fixture,
+                &reauthenticated.account_subject,
+                &origin,
+                &trust_domain,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    } else {
+        body
+    };
+    let lease = renewed_lease;
     let registry_calls = Arc::new(AtomicUsize::new(0));
     let registry_bodies = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let accepted_at =
