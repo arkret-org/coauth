@@ -257,6 +257,7 @@ COPY --from=builder /usr/local/bin/coauth-${TARGETARCH} /usr/local/bin/coauth
 COPY --from=share /share /usr/local/share/coauth
 COPY --from=runtime-rootfs --chown=65532:65532 /var/lib/coauth /var/lib/coauth
 
+USER 65532:65532
 WORKDIR /var/lib/coauth
 ENTRYPOINT ["/usr/local/bin/coauth"]
 
@@ -271,6 +272,7 @@ COPY --from=builder /usr/local/bin/coauth-${TARGETARCH} /usr/local/bin/coauth
 COPY --from=share /share /usr/local/share/coauth
 COPY --from=runtime-rootfs --chown=65532:65532 /var/lib/coauth /var/lib/coauth
 
+USER 65532:65532
 WORKDIR /var/lib/coauth
 
 # `coauth healthcheck` issues a real HTTP GET against the configured

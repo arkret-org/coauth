@@ -23,24 +23,29 @@ Configuration lives in `config.example.yaml` (committed) — copy to `config.loc
 http:
   listeners:
   - name: web
-    resources: [discovery, human, oauth, restapi, assets, health]
+    resources:
+    - name: discovery
+    - name: human
+    - name: oauth
+    - name: restapi
+    - name: assets
+    - name: health
     binds:
     - address: "0.0.0.0:8080"
   public_base_url: https://auth.acme.example/
   issuer: https://auth.acme.example/
-database:
-  uri: ${COAUTH_DATABASE_URI}
+# Supply the PostgreSQL URI through COAUTH_DATABASE__URI.
 secrets:
   backend: encrypted_file
   path: /var/lib/coauth/keystore.v1
-  master_key_file: /run/secrets/coauth_runtime_keys_master_key
+  master_key_file: /run/secrets/coauth/master-key
 arkret:
   trust_domain: ak:trust_domain:acme.example
   owning_station: coland
   stations:
   - name: coland
     trust_domain: ak:trust_domain:coland.acme.example
-    internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
+    internal_authority_shared_secret_file: /etc/coauth/station-channel
     endpoint: https://coland.acme.example/
     embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
 ```
@@ -78,17 +83,19 @@ For PITR-class recovery use `pg_basebackup` + WAL archiving; see PostgreSQL ops 
 
 ## Helm deployment
 
-Check `charts/coauth/` against the deployment before rollout. Mount the encrypted
-KeyStore on durable shared storage and mount its master key and the internal
-authority channel secret from the secret manager. Run a single initial server
-with `--first-provisioning`. After the bundle exists, remove that flag before
-scaling out. Verify that replacement pods read the same bundle.
+See the [Kubernetes deployment guide](docs/en/kubernetes.md) for the single-pod
+chart, PVC, Secret keys and restart checks. The example above expects a private
+configuration Secret with `config.yaml` and `station-channel` entries. Render
+placeholders before mounting. Supply the wrapping key in a separate Secret
+and the database URI through `COAUTH_DATABASE__URI`. Only the initial server
+creating the bundle should run with `--first-provisioning`.
 
 ## Operational hooks
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /healthz` | Liveness — process up |
+| `GET /livez` | Liveness — process up |
+| `GET /healthz` | PostgreSQL reachable |
 | `GET /readyz` | Readiness — DB reachable, dependencies healthy |
 | `GET /metrics` | Prometheus scrape (full OTel + counter / histogram) |
 
@@ -97,7 +104,7 @@ Scrape config example:
 scrape_configs:
   - job_name: coauth
     static_configs:
-      - targets: ['coauth.arkret-system.svc.cluster.local:8080']
+      - targets: ['coauth.arkret-system.svc.cluster.local:9091']
     metrics_path: /metrics
 ```
 

@@ -2,7 +2,9 @@
 # This file is intentionally minimal — production deployments should
 # override the database URL secret, image tag, and resource limits.
 
-replicaCount: 3
+replicaCount: 1
+# Enable only for the initial creation of a new, empty KeyStore.
+firstProvisioning: false
 
 nameOverride: ""
 fullnameOverride: ""
@@ -30,11 +32,37 @@ database:
   urlSecret: coauth-db   # Secret containing key `url`
   urlSecretKey: url
 
+# The encrypted store lives on a Coauth-only PVC. Mount the master key separately.
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+  size: 1Gi
+
+runtimeKeys:
+  secretName: coauth-keystore
+  secretKey: master-key
+
 config:
+  # For a complete private production config, supply a Secret with key config.yaml.
+  existingSecret: ""
   # Inline config.yaml; mounted as a ConfigMap.
   # Replace with your own configuration.
   yaml: |
+    arkret:
+      trust_domain: ak:trust_domain:coauth.example
+      owning_station: coland
+      stations:
+        - name: coland
+          endpoint: https://coland.example/
+          trust_domain: ak:trust_domain:coland.example
+    secrets:
+      backend: encrypted_file
+      path: /var/lib/coauth/keystore.v1
+      master_key_file: /run/secrets/coauth/master-key
     http:
+      public_base_url: https://coauth.example/
       listeners:
         - name: public
           resources:
@@ -63,7 +91,7 @@ resources:
     memory: 512Mi
 
 podDisruptionBudget:
-  enabled: true
+  enabled: false
   minAvailable: 1
 
 autoscaling:
@@ -91,7 +119,7 @@ networkPolicy:
 
 probes:
   liveness:
-    path: /healthz
+    path: /livez
     initialDelaySeconds: 5
     periodSeconds: 10
     timeoutSeconds: 2

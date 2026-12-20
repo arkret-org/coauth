@@ -19,6 +19,7 @@ dist
 .claude
 _*.*
 !_todos.md
+!charts/coauth/templates/_helpers.tpl
 .cladue
 *.log
 .sqlx

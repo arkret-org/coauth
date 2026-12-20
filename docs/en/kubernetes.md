@@ -1,200 +1,82 @@
-# Kubernetes Deployment
+# Kubernetes deployment
 
-This page captures the recommended native Kubernetes manifests for
-running `coauth` as a stateless authorization server in front of a
-PostgreSQL StatefulSet, plus a Helm chart skeleton operators can copy
-into their own packaging.
+The [Helm chart](../../charts/coauth/) and [native manifests](../../deploy/k8s/)
+run one Coauth pod. PostgreSQL stores account and replay state. A dedicated
+volume stores the encrypted KeyStore and local data. Give Coauth its own
+database role, configuration, PVC, wrapping key and service credentials.
+Communicate with the owning Station through its configured network endpoint.
+Never mount the Station's database, configuration or private keys.
 
-`coauth` itself is stateless — the source of truth is the database.
-PostgreSQL should be deployed as a StatefulSet (or, in production, an
-external managed instance such as RDS / CloudSQL); `coauth` itself runs
-as a horizontally-scaled Deployment.
+## Prepare the inputs
 
-## Health endpoints
+Use a verified release tag for `ghcr.io/arkret-org/coauth`. Replace all example
+origins and trust domains. Provision these Secrets in the Coauth namespace
+through the deployment's secret manager.
 
-`coauth` exposes three health endpoints via the `health` listener
-resource (see [Observability](./observability.md)):
+| Secret | Entry | Use |
+| --- | --- | --- |
+| `coauth-db` | `url` | PostgreSQL URI injected as `COAUTH_DATABASE__URI`. The CLI merges it into `database.uri` when loading the explicit config. |
+| `coauth-keystore` | `master-key` | File containing the base64 representation of a 32-byte wrapping key, mounted at `/run/secrets/coauth/master-key`. |
+| `coauth-config` | `config.yaml` | Complete private configuration, mounted read-only at `/etc/coauth/config.yaml`. Additional entries such as `station-channel` can supply per-edge file credentials. |
 
-- `/healthz` — liveness; confirms the process is responsive and that
-  the Postgres pool is reachable.
-- `/readyz` — readiness; additionally confirms the public JWKS can be
-  materialized from signing keys, so the pod is safe to receive
-  traffic.
-- `/metrics` — Prometheus exposition (separate listener; do not expose
-  publicly).
+Start with the [configuration example](../../DEPLOYMENT.md#configuration).
+Do not enable `--no-env-overrides` when using the database Secret. Never put
+credentials in `config.yaml` under Helm values. The chart renders that value
+as a ConfigMap when `config.existingSecret` is empty. With a private config
+Secret, the chart omits the ConfigMap. Restart the pod after external Secret
+changes so the process reads the new values.
 
-## Native Deployment
+Both deployment methods use UID/GID and fsGroup `65532`, a read-only root
+filesystem, a writable `/tmp` and a PVC mounted at `/var/lib/coauth`. The
+encrypted file belongs at `/var/lib/coauth/keystore.v1`. Ensure the storage
+driver honors fsGroup or provision ownership before starting the pod. Keep
+the wrapping key outside this volume.
 
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: coauth
-  namespace: auth
-  labels:
-    app.kubernetes.io/name: coauth
-spec:
-  replicas: 3
-  strategy:
-    type: RollingUpdate
-    rollingUpdate:
-      maxUnavailable: 1
-      maxSurge: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: coauth
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: coauth
-    spec:
-      serviceAccountName: coauth
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        fsGroup: 10001
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: coauth
-          image: ghcr.io/arkret-org/coauth:1.0.0
-          imagePullPolicy: IfNotPresent
-          args: ["server", "--config", "/etc/coauth/config.yaml"]
-          ports:
-            - name: http
-              containerPort: 8080
-            - name: metrics
-              containerPort: 9091
-          env:
-            - name: COAUTH_METRICS_BIND
-              value: "0.0.0.0:9091"
-            - name: DATABASE_URL
-              valueFrom:
-                secretKeyRef:
-                  name: coauth-db
-                  key: url
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: http
-            initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 2
-            failureThreshold: 3
-          readinessProbe:
-            httpGet:
-              path: /readyz
-              port: http
-            initialDelaySeconds: 3
-            periodSeconds: 5
-            timeoutSeconds: 2
-            failureThreshold: 2
-          resources:
-            requests:
-              cpu: 200m
-              memory: 256Mi
-            limits:
-              cpu: 1000m
-              memory: 512Mi
-          volumeMounts:
-            - name: config
-              mountPath: /etc/coauth
-              readOnly: true
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
-      volumes:
-        - name: config
-          configMap:
-            name: coauth-config
-```
+## Render and provision
 
-## Postgres StatefulSet (development; use managed Postgres in prod)
-
-```yaml
-apiVersion: apps/v1
-kind: StatefulSet
-metadata:
-  name: coauth-postgres
-  namespace: auth
-spec:
-  serviceName: coauth-postgres
-  replicas: 1
-  selector:
-    matchLabels:
-      app.kubernetes.io/name: coauth-postgres
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: coauth-postgres
-    spec:
-      containers:
-        - name: postgres
-          image: postgres:15.3
-          ports: [{ containerPort: 5432, name: pg }]
-          env:
-            - name: POSTGRES_DB
-              value: coauth
-            - name: POSTGRES_USER
-              valueFrom: { secretKeyRef: { name: coauth-db, key: user } }
-            - name: POSTGRES_PASSWORD
-              valueFrom: { secretKeyRef: { name: coauth-db, key: password } }
-          readinessProbe:
-            exec: { command: ["pg_isready", "-U", "$(POSTGRES_USER)"] }
-            initialDelaySeconds: 5
-            periodSeconds: 5
-          livenessProbe:
-            exec: { command: ["pg_isready", "-U", "$(POSTGRES_USER)"] }
-            initialDelaySeconds: 30
-            periodSeconds: 15
-          volumeMounts:
-            - name: data
-              mountPath: /var/lib/postgresql/data
-  volumeClaimTemplates:
-    - metadata: { name: data }
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources: { requests: { storage: 20Gi } }
-```
-
-## Helm chart skeleton
-
-A minimal Helm chart lives under `charts/coauth/`. The shape is:
-
-```text
-charts/coauth/
-  Chart.yaml
-  values.yaml
-  templates/
-    _helpers.tpl
-    deployment.yaml
-    service.yaml
-    configmap.yaml
-    serviceaccount.yaml
-    pdb.yaml
-    hpa.yaml
-    networkpolicy.yaml
-```
-
-Install with:
+Run from the Coauth repository. These commands render locally.
 
 ```sh
-helm install coauth ./charts/coauth \
-  --namespace auth --create-namespace \
-  --set image.tag=1.0.0 \
-  --set database.urlSecret=coauth-db
+helm lint --strict charts/coauth
+helm template coauth charts/coauth --namespace auth \
+  --set config.existingSecret=coauth-config \
+  --set database.urlSecret=coauth-db \
+  --set persistence.existingClaim=coauth-data
 ```
 
-The chart intentionally does **not** package PostgreSQL; depend on a
-managed Postgres or an external chart (e.g. `bitnami/postgresql`) and
-inject the connection URL through `database.urlSecret`.
+Omit `persistence.existingClaim` to let Helm create a ReadWriteOnce PVC.
+For a new, intentionally empty store, authorize one initial startup with
+`firstProvisioning=true`. Set it back to false once the bundle exists.
+For an existing deployment, point the release at its original PVC and key.
+The default Recreate strategy stops the old writer before starting its
+replacement. Disabling persistence uses temporary storage and is suitable
+only for disposable testing.
 
-Production operators should review `podDisruptionBudget`, `autoscaling`, and
-`networkPolicy` values before rollout. When `networkPolicy.enabled=true`, egress
-is limited to DNS plus the relevant Postgres, upstream OIDC, and coland CIDR
-blocks listed in values.
+When upgrading an older pod that used an emptyDir, preserve its encrypted
+bundle and required local data before terminating it. Arrange a consistent
+backup and restore into the new PVC using the original wrapping key. Never
+enable initial provisioning to repair a missing production bundle.
+
+The native alternative uses `deploy/k8s/pvc.yaml` and requires the three
+Secrets above. It listens on port 7080. The Helm example listens on 8080.
+Match the health listener in the supplied configuration to the selected
+container port. For native initial provisioning add `--first-provisioning`
+to server arguments once, then remove it.
+
+## Verify replacement and routing
+
+Check `/livez` for process liveness and `/healthz` for database availability.
+Readiness at `/readyz` also requires usable signing keys, Station trust and
+the TLS deployment probe. After replacing the pod, verify the same PVC,
+public signing identity and database state. Check that the old proof cannot
+be replayed. Keep admin endpoints off public ingress and metrics on the
+internal service port.
+
+Enable `networkPolicy.enabled` with the actual PostgreSQL, upstream OIDC and
+Station CIDRs. Adjust the DNS selectors to match the cluster. For a mounted
+public URL, preserve the configured prefix exactly once when forwarding
+requests. Reject duplicate authorization and DPoP fields before a proxy can
+combine them.
 
 ## Debugging a distroless container
 

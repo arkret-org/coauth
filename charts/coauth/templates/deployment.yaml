@@ -9,10 +9,14 @@ spec:
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   strategy:
+    {{- if .Values.persistence.enabled }}
+    type: Recreate
+    {{- else }}
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 1
       maxSurge: 1
+    {{- end }}
   selector:
     matchLabels:
       {{- include "coauth.selectorLabels" . | nindent 6 }}
@@ -20,13 +24,16 @@ spec:
     metadata:
       labels:
         {{- include "coauth.selectorLabels" . | nindent 8 }}
+      {{- if not .Values.config.existingSecret }}
       annotations:
         checksum/config: {{ .Values.config.yaml | sha256sum }}
+      {{- end }}
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      automountServiceAccountToken: false
       serviceAccountName: {{ include "coauth.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
@@ -34,7 +41,13 @@ spec:
         - name: coauth
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["server", "--config", "/etc/coauth/config.yaml"]
+          args:
+            - server
+            - --config
+            - /etc/coauth/config.yaml
+            {{- if .Values.firstProvisioning }}
+            - --first-provisioning
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.service.port }}
@@ -72,16 +85,41 @@ spec:
             - name: config
               mountPath: /etc/coauth
               readOnly: true
+            {{- if .Values.runtimeKeys.secretName }}
+            - name: master-key
+              mountPath: /run/secrets/coauth
+              readOnly: true
+            {{- end }}
             - name: data
               mountPath: /var/lib/coauth
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: config
+          {{- if .Values.config.existingSecret }}
+          secret:
+            secretName: {{ .Values.config.existingSecret | quote }}
+            defaultMode: 0440
+          {{- else }}
           configMap:
             name: {{ include "coauth.fullname" . }}-config
+          {{- end }}
+        {{- if .Values.runtimeKeys.secretName }}
+        - name: master-key
+          secret:
+            secretName: {{ .Values.runtimeKeys.secretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: {{ .Values.runtimeKeys.secretKey | quote }}
+                path: master-key
+        {{- end }}
         - name: data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" (include "coauth.fullname" .)) .Values.persistence.existingClaim }}
+          {{- else }}
           emptyDir: {}
+          {{- end }}
         - name: tmp
           emptyDir: {}
       {{- with .Values.nodeSelector }}
