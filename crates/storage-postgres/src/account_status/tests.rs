@@ -36,7 +36,7 @@ fn genesis_record(now: arkret_canonical::Timestamp) -> AccountStatusRecord {
         principal_control_realm_id: arkret_wire::RealmId::from_event_id(
             &arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0x31; 32]),
         ),
-        binding_version: 1,
+        binding_revision: 1,
         status_sequence: 1,
         previous_account_status_record_id: None,
         status: AccountStatus::Active,
@@ -149,7 +149,7 @@ async fn gate_exact_signed_replay_survives_new_status_head_and_changed_intent_re
         now,
     };
     let basis = ControllerAccountGateBasis::AccountBindingDefault {
-        binding_version: 1,
+        binding_revision: 1,
         binding_receipt_digest: hash(2),
     };
     let basis_digest = Hash::new(

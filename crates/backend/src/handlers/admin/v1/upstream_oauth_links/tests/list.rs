@@ -57,6 +57,7 @@ async fn test_list() {
         .associate_to_user(&link1, &alice)
         .await
         .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     let link2 = repo
         .upstream_oauth_link()
         .add(
@@ -72,6 +73,7 @@ async fn test_list() {
         .associate_to_user(&link2, &alice)
         .await
         .unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
     let link3 = repo
         .upstream_oauth_link()
         .add(

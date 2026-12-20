@@ -29,6 +29,13 @@ struct PrivateCurrentDeviceRequest {
     requested_at: Timestamp,
 }
 
+#[derive(serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PrivateCurrentEndpointBundleRequest {
+    account_id: AccountId,
+    requested_at: Timestamp,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum PrivateCurrentDeviceDecision {
@@ -58,12 +65,18 @@ struct PrivateCurrentDeviceResponse {
     expires_at: Timestamp,
     #[serde(default)]
     accepted_commit_id: Option<StreamCommitId>,
+    #[serde(default)]
+    delegation_depth: Option<usize>,
+    #[serde(default)]
+    min_chain_cert_expires_at: Option<Timestamp>,
 }
 
 /// A verifier-owned lifetime from the existing authenticated Station response.
 /// It is never deserialized as an authorization assertion from an API caller.
 pub(crate) struct CurrentDeviceAdmission {
     pub(crate) binding: SessionGrantDeviceBinding,
+    pub(crate) delegation_depth: Option<usize>,
+    pub(crate) min_chain_cert_expires_at: Option<Timestamp>,
     expires_at: Timestamp,
 }
 
@@ -156,6 +169,8 @@ pub(crate) async fn acquire_private_current_device_admission(
                     .device_generation_ref
                     .ok_or_else(|| gate_protocol_error("allow omitted device generation"))?,
             },
+            delegation_depth: outcome.delegation_depth,
+            min_chain_cert_expires_at: outcome.min_chain_cert_expires_at,
             expires_at: outcome.expires_at,
         }),
         PrivateCurrentDeviceDecision::AuthorityMismatch => Err(ArkretRouteError::coded(
@@ -175,6 +190,58 @@ pub(crate) async fn acquire_private_current_device_admission(
             "device authorization is revoked or generation-fenced",
         )),
     }
+}
+
+pub(crate) async fn acquire_private_current_endpoint_auth_bundle(
+    depot: &Depot,
+    account_id: &AccountId,
+    now: Timestamp,
+) -> Result<arkret_wire::EndpointAuthBundle, ArkretRouteError> {
+    let config = depot.arkret_config()?;
+    let destination = config
+        .stations
+        .iter()
+        .find(|server| {
+            crate::services::station_trust::effective_audience_shared(server)
+                .is_some_and(|audience_id| audience_id == account_id.station_id)
+        })
+        .ok_or_else(|| {
+            ArkretRouteError::coded(
+                StatusCode::BAD_REQUEST,
+                arkret_wire::ErrorCode::AUDIENCE_UNKNOWN,
+                "principal authority has no configured origin Station",
+            )
+        })?;
+    let http_client = depot.http_client()?;
+    let channel = InternalAuthorityChannel::new(
+        &destination.endpoint,
+        &http_client,
+        destination.internal_authority_shared_secret(),
+        account_id.station_id.clone(),
+    )
+    .map_err(map_peer_gate_error)?;
+    let request = PrivateCurrentEndpointBundleRequest {
+        account_id: account_id.clone(),
+        requested_at: arkret_canonical::normalize_timestamp_canonical(now),
+    };
+    let bundle: arkret_wire::EndpointAuthBundle = channel
+        .post_private_json(
+            "private_current_endpoint_auth_bundle",
+            PRIVATE_CURRENT_DEVICE_PATH,
+            &request,
+            None,
+        )
+        .await
+        .map_err(map_peer_gate_error)?;
+    bundle
+        .validate_shape()
+        .map_err(|error| gate_protocol_error(&error.to_string()))?;
+    if &bundle.account_id != account_id || !bundle.capability_certificates.is_empty() {
+        return Err(gate_protocol_error(
+            "origin Station returned an unbound or non-root current_endpoint_auth_bundle",
+        ));
+    }
+    Ok(bundle)
 }
 
 fn map_peer_gate_error(error: PeerProtocolClientError) -> ArkretRouteError {
@@ -353,6 +420,8 @@ mod tests {
                 )
                 .expect("test StreamCommit id"),
             ),
+            delegation_depth: Some(0),
+            min_chain_cert_expires_at: None,
         }
     }
 

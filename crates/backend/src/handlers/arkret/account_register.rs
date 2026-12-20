@@ -752,7 +752,7 @@ pub async fn account_register_endpoint(
                             verified_version_id: intent.did_version_id.clone(),
                             binding_receipt: receipt.clone(),
                             accepted_id: station.service_id.clone(),
-                            binding_version: 1,
+                            binding_revision: 1,
                             binding_receipt_digest: arkret_identifiers::Hash::new(
                                 arkret_canonical::canonical_sha256(&receipt)?,
                             )?,
@@ -1316,7 +1316,7 @@ fn verify_founding_generation(
     let p: arkret_models_kernel::events_payloads::device_identity::DeviceAuthorizePayload =
         serde_json::from_value(serde_json::to_value(&event.payload).map_err(|_| invalid())?)
             .map_err(|_| invalid())?;
-    let cert = p.account_generation_cert.ok_or_else(invalid)?;
+    let cert = p.account_generation_certificate.ok_or_else(invalid)?;
     let proof = &cert.authority_proof;
     let arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
         normalized_did_document,
@@ -1358,7 +1358,7 @@ fn verify_founding_generation(
     .map_err(|_| invalid())?;
     let hpke =
         arkret_canonical::decode_multibase_base58btc(p.hpke_key.as_str()).map_err(|_| invalid())?;
-    if p.endpoint_capability_cert.is_some()
+    if p.endpoint_capability_certificate.is_some()
         || cert.account_id != *account
         || cert.device_generation != 1
         || p.authorized_device_generation != 1
@@ -1388,7 +1388,7 @@ fn verify_founding_generation(
         algorithms: cert.anchor_algorithms,
     };
     let entry = arkret_wire::EndpointAuthBundleEntry {
-        endpoint_auth_bundle_id: bundle.content_id()?,
+        endpoint_bundle_id: bundle.content_id()?,
         bundle,
     };
     let pins = arkret_wire::EndpointAuthPins::default();

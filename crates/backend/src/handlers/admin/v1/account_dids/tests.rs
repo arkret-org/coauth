@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use std::sync::Arc;
 
 use arkret_identifiers::{Did, DidCoreId, Hash, RequestId, TrustDomainId, WebOrigin};

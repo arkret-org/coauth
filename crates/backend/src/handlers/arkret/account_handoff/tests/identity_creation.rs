@@ -129,8 +129,8 @@ fn build_local_identity_creation_fixture(
             .unwrap(),
     ];
     let mut authorize_payload = DeviceAuthorizePayload {
-        account_generation_cert: Some(cert),
-        endpoint_capability_cert: None,
+        account_generation_certificate: Some(cert),
+        endpoint_capability_certificate: None,
         pairing_proof_context: None,
         pairing_challenge_transcript_digest: None,
         device_id: initial_session.device_id.clone(),

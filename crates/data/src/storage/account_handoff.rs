@@ -28,6 +28,8 @@ pub struct DevicePairingFinalizeInput<'a> {
     pub account_id: &'a arkret_wire::AccountId,
     /// Target proof.
     pub target_proof: &'a arkret_models_kernel::device_pairing::DevicePairingTargetProof,
+    /// Candidate endpoint PoP.
+    pub candidate_pop: &'a arkret_models_kernel::device_pairing::DevicePairingCandidatePop,
     /// Request digest.
     pub request_digest: &'a arkret_identifiers::Hash,
     /// Canonical outcome.
@@ -136,8 +138,37 @@ repository_impl! {
             now: Timestamp,
         ) -> Result<Option<DevicePairingPendingRecord>, Self::Error>;
 
-        /// Compare the frozen proposal and save the next signed pairing state atomically.
-        async fn store_pairing_exchange(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,previous:Option<&crate::account_handoff::DevicePairingExchange>,next:&crate::account_handoff::DevicePairingExchange,now:Timestamp)->Result<bool,Self::Error>;
+        /// Serialize before code lookup. A hit with no row must never fall back to the code.
+        async fn resolve_pairing_claim(
+            &mut self,
+            account: &arkret_wire::AccountId,
+            device: &arkret_wire::DeviceId,
+            key: &str,
+            authorization: &str,
+            digest: &str,
+        ) -> Result<crate::account_handoff::PairingClaimLookup, Self::Error>;
+
+        /// Verify that an approving claim_request_id matches the winning claim receipt for this request.
+        async fn verify_pairing_claim_binding(
+            &mut self,
+            account: &arkret_wire::AccountId,
+            device: &arkret_wire::DeviceId,
+            key: &str,
+            authorization: &str,
+            request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
+        ) -> Result<bool, Self::Error>;
+
+        /// Save the minimal success binding in the claimant transaction.
+        async fn save_pairing_claim(
+            &mut self,
+            account: &arkret_wire::AccountId,
+            device: &arkret_wire::DeviceId,
+            key: &str,
+            authorization: &str,
+            digest: &str,
+            request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
+        ) -> Result<(), Self::Error>;
+
         /// Freeze the first authenticated claimant under the pending row lock.
         async fn claim_device_pairing(&mut self,request_id:&arkret_models_kernel::device_pairing::DevicePairingRequestId,account:&arkret_wire::AccountId,device:&arkret_wire::DeviceId,now:Timestamp)->Result<bool,Self::Error>;
 

@@ -201,7 +201,7 @@ impl PreparedAccountStatusIssuerSource {
             || record.issued_at < self.prepared_at
             || record.account_id != binding.account_id
             || record.principal_control_realm_id != binding.principal_control_realm_id
-            || record.binding_version != binding.binding_version
+            || record.binding_revision != binding.binding_revision
             || record.account_authority_id != binding.binding_receipt.account_authority_id
         {
             return Err("account_status_issuer_source_mismatch".into());
@@ -250,7 +250,7 @@ fn validate_original_binding_tuple(
         || binding.account_id.station_id != *authority
         || binding.audience_id != *authority
         || binding.accepted_id != *authority
-        || binding.binding_version == 0
+        || binding.binding_revision == 0
     {
         return Err("account_status_original_binding_tuple_mismatch".into());
     }
@@ -309,7 +309,7 @@ pub fn verify_retained_account_status_source(
         || source.accepted.binding().purpose() != DidBindingPurpose::Issuer
         || record.account_id != binding.account_id
         || record.principal_control_realm_id != binding.principal_control_realm_id
-        || record.binding_version != binding.binding_version
+        || record.binding_revision != binding.binding_revision
         || record.account_authority_id != binding.binding_receipt.account_authority_id
         || source.binding_receipt != binding.binding_receipt
         || source.binding_receipt_digest != binding.binding_receipt_digest
@@ -526,7 +526,7 @@ mod tests {
             .unwrap();
         let context = state.account_status_issuer_context();
         let mut stale_binding = binding.clone();
-        stale_binding.binding_version += 1;
+        stale_binding.binding_revision += 1;
         assert!(
             super::super::author_and_enqueue_transition(
                 &mut transaction,
@@ -646,7 +646,7 @@ mod tests {
                 account_authority_id: record.account_authority_id.clone(),
                 account_id: record.account_id.clone(),
                 principal_control_realm_id: record.principal_control_realm_id.clone(),
-                binding_version: record.binding_version,
+                binding_revision: record.binding_revision,
                 status_sequence: record.status_sequence,
                 previous_account_status_record_id: record.previous_account_status_record_id.clone(),
                 status: record.status,
@@ -680,7 +680,7 @@ mod tests {
                 account_authority_id: record.account_authority_id.clone(),
                 account_id: record.account_id.clone(),
                 principal_control_realm_id: record.principal_control_realm_id.clone(),
-                binding_version: record.binding_version,
+                binding_revision: record.binding_revision,
                 status_sequence: record.status_sequence,
                 previous_account_status_record_id: record.previous_account_status_record_id.clone(),
                 status: record.status,
@@ -722,7 +722,7 @@ mod tests {
             signed_record_digest(&record).unwrap()
         );
         let mut wrong_record = record.clone();
-        wrong_record.binding_version += 1;
+        wrong_record.binding_revision += 1;
         assert!(
             verify_retained_account_status_source(source.clone(), &wrong_record, &binding).is_err()
         );

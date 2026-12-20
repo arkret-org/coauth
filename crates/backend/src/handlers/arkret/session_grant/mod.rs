@@ -16,6 +16,7 @@ pub(crate) use current_authority::{
 };
 pub(crate) use device_revocation_gate::{
     CurrentDeviceAdmission, acquire_private_current_device_admission,
+    acquire_private_current_endpoint_auth_bundle,
 };
 pub use introspection::introspect_session_grant;
 #[cfg(test)]

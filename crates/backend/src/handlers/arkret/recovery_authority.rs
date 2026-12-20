@@ -14,6 +14,7 @@ use coauth_data::{
     SessionGrantCommitOutcome, SessionGrantExactOutcome, SessionGrantProofAuthorization,
     SessionGrantReserveOutcome, UserPatch,
 };
+#[cfg(test)]
 use jiff::SignedDuration;
 use salvo::prelude::*;
 
@@ -433,7 +434,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
     if head.as_ref().is_some_and(|head| {
         head.status != current_user.status
             || head.account_id != receipt.account_id
-            || head.binding_version != binding.binding_version
+            || head.binding_revision != binding.binding_revision
     }) {
         return Err(failed_precondition(
             "local lifecycle and accepted issuer head disagree",
@@ -1125,7 +1126,7 @@ async fn lock_replay_issuer_qualification(
         || head.as_ref().is_some_and(|head| {
             head.status != user.status
                 || head.account_id != binding.account_id
-                || head.binding_version != binding.binding_version
+                || head.binding_revision != binding.binding_revision
         })
     {
         return Err(failed_precondition(

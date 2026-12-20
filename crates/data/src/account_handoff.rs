@@ -162,7 +162,7 @@ pub struct AccountHandoffGrant {
     pub browser_session_id: Option<Ulid>,
     pub audience_id: String,
     pub cnf_jkt: String,
-    pub allowed_operations: [arkret_models_identity::AccountHandoffAllowedOperation; 6],
+    pub allowed_operations: [arkret_models_identity::AccountHandoffAllowedOperation; 7],
     pub account_handoff_grant: String,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
@@ -170,23 +170,13 @@ pub struct AccountHandoffGrant {
     pub consumed_at: Option<Timestamp>,
 }
 
-/// Immutable candidate and the two authenticated request identities.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DevicePairingExchange {
-    pub proposal_key: String,
-    pub confirmation_idempotency_digest: Option<String>,
-    pub candidate: arkret_wire::EndpointCapabilityProposal,
-    pub candidate_digest: arkret_wire::Hash,
-    pub candidate_pop_signature: Option<arkret_wire::Base64UrlString>,
-}
-
 /// Durable, initially account-less device-pairing stage owned by the Account
 /// Authority.  The complete server challenge inputs are retained so finalize
 /// can reconstruct the protocol transcript without trusting request mirrors.
 #[derive(Clone, Debug)]
 pub struct DevicePairingPendingRecord {
-    pub exchange: Option<DevicePairingExchange>,
+    pub candidate_pop: Option<arkret_models_kernel::device_pairing::DevicePairingCandidatePop>,
+    pub claimed_by_device_id: Option<arkret_identifiers::DeviceId>,
     pub device_pairing_request_id: arkret_models_kernel::device_pairing::DevicePairingRequestId,
     pub pairing_code: arkret_models_kernel::device_pairing::DevicePairingCode,
     pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
@@ -648,4 +638,16 @@ pub enum IdentityCreationRegistrationAdmission {
     ExecutionAuthorityInvalid,
     ChallengeMismatch,
     ChallengeReplaced,
+}
+
+/// Result of a claim-key lookup after checking the active authorization instance.
+pub enum PairingClaimLookup {
+    /// Only a new key may resolve a short code.
+    New,
+    /// Original pending row remains locked until the transaction finishes.
+    Replay(Box<DevicePairingPendingRecord>),
+    /// A different body used this key.
+    Conflict,
+    /// Original request gone or claimant no longer eligible.
+    Unavailable,
 }

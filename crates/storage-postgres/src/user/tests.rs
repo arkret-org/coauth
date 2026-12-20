@@ -60,7 +60,7 @@ fn registration_binding_input(
             key_log_head,
         ),
         accepted_id: audience_id,
-        binding_version: 1,
+        binding_revision: 1,
         binding_receipt_digest: arkret_identifiers::Hash::new(format!("sha256:{}", "c".repeat(64)))
             .unwrap(),
         account_id,

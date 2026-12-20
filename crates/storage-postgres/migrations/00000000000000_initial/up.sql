@@ -592,13 +592,13 @@ CREATE TABLE public.principal_did_bindings (
     verified_version_id text NOT NULL,
     binding_receipt jsonb NOT NULL,
     accepted_id text NOT NULL,
-    binding_version bigint NOT NULL,
+    binding_revision bigint NOT NULL,
     binding_receipt_digest text NOT NULL,
     account_id jsonb NOT NULL,
     principal_control_realm_id text NOT NULL,
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL
-    ,CONSTRAINT principal_did_binding_basis_shape CHECK (audience_id = accepted_id AND audience_id LIKE 'ak:did_core:%' AND binding_version >= 1 AND binding_receipt_digest ~ '^sha256:[0-9a-f]{64}$'::text AND principal_control_realm_id LIKE 'ak:realm:%')
+    ,CONSTRAINT principal_did_binding_basis_shape CHECK (audience_id = accepted_id AND audience_id LIKE 'ak:did_core:%' AND binding_revision >= 1 AND binding_receipt_digest ~ '^sha256:[0-9a-f]{64}$'::text AND principal_control_realm_id LIKE 'ak:realm:%')
     ,CONSTRAINT principal_did_binding_resolution_snapshot_shape CHECK (verified_did ~ '^did:[a-z0-9]+:[^[:space:]/?#]+$'::text AND btrim(verified_version_id) <> ''::text AND jsonb_typeof(binding_receipt) = 'object'::text AND jsonb_typeof(account_id) = 'object'::text)
 );
 

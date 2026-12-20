@@ -18,7 +18,7 @@ fn attestation() -> ControllerAccountGateAttestation {
         eligibility: ControllerAccountEligibility::Active,
         status: ControllerAccountStatus::Active,
         basis: ControllerAccountGateBasis::AccountBindingDefault {
-            binding_version: 7,
+            binding_revision: 7,
             binding_receipt_digest: digest(0x11),
         },
         basis_digest: digest(0x22),
@@ -53,7 +53,7 @@ fn gate_default_requires_exact_initial_binding_and_never_masks_a_successor() {
                 account_authority_id: account.station_id.clone(),
                 account_id: account.clone(),
                 principal_control_realm_id: pcr.clone(),
-                binding_version: 7,
+                binding_revision: 7,
                 status_sequence: sequence,
                 previous_account_status_record_id: previous,
                 status,
@@ -83,7 +83,7 @@ fn gate_default_requires_exact_initial_binding_and_never_masks_a_successor() {
     assert_eq!(
         basis(Some(&initial), AccountStatus::Active).unwrap(),
         ControllerAccountGateBasis::AccountBindingDefault {
-            binding_version: 7,
+            binding_revision: 7,
             binding_receipt_digest: digest(0x11)
         }
     );
@@ -103,7 +103,7 @@ fn gate_default_requires_exact_initial_binding_and_never_masks_a_successor() {
     foreign.account_id.station_id = DidCoreId::new("ak:did_core:web:other.example").unwrap();
     assert!(basis(Some(&foreign), AccountStatus::Active).is_err());
     let mut wrong_version = initial.clone();
-    wrong_version.binding_version += 1;
+    wrong_version.binding_revision += 1;
     assert!(basis(Some(&wrong_version), AccountStatus::Active).is_err());
     let mut wrong_pcr = initial.clone();
     wrong_pcr.principal_control_realm_id = arkret_wire::RealmId::from_event_id(

@@ -2104,14 +2104,13 @@ fn issue_handle_claim_emits_canonical_handle_and_aliases() {
             "did:web:space.example".to_owned()
         ))
     );
-    assert!(
-        material
-            .payload
-            .claim
-            .proofs
-            .iter()
-            .all(|proof| proof.jws.as_deref().is_some_and(|jws| !jws.is_empty()))
-    );
+    assert!(material.payload.claim.proofs.iter().all(|proof| {
+        proof
+            .signature
+            .as_deref()
+            .is_some_and(|sig| !sig.is_empty())
+            && proof.jws.is_none()
+    }));
     assert!(matches!(
         material.payload.claim.claim,
         arkret_models_identity::HandleClaimVariant::HandleBinding

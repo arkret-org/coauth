@@ -92,8 +92,10 @@ pub(super) struct HandoffRow {
 
 #[derive(QueryableByName)]
 pub(super) struct DevicePairingPendingRow {
-    #[diesel(sql_type=Nullable<Jsonb>)]
-    pub(super) candidate_exchange: Option<serde_json::Value>,
+    #[diesel(sql_type = Nullable<Jsonb>)]
+    pub(super) candidate_pop: Option<serde_json::Value>,
+    #[diesel(sql_type = Nullable<Text>)]
+    pub(super) claimed_by_device_id: Option<String>,
     #[diesel(sql_type = Text)]
     pub(super) device_pairing_request_id: String,
     #[diesel(sql_type = Text)]
@@ -243,9 +245,10 @@ pub(super) fn device_pairing_pending_from_row(
         }
     };
     Ok(DevicePairingPendingRecord {
-        exchange: row
-            .candidate_exchange
-            .map(serde_json::from_value)
+        candidate_pop: row.candidate_pop.map(serde_json::from_value).transpose()?,
+        claimed_by_device_id: row
+            .claimed_by_device_id
+            .map(arkret_identifiers::DeviceId::new)
             .transpose()?,
         device_pairing_request_id:
             arkret_models_kernel::device_pairing::DevicePairingRequestId::new(
@@ -799,4 +802,14 @@ pub(super) fn challenge_from_row(
         consumed_at: row.consumed_at,
         replaced_at: row.replaced_at,
     })
+}
+
+#[derive(QueryableByName)]
+pub(super) struct PairingClaimRow {
+    #[diesel(sql_type = Text)]
+    pub(super) authorization_event_id: String,
+    #[diesel(sql_type = Text)]
+    pub(super) intent_digest: String,
+    #[diesel(sql_type = Text)]
+    pub(super) device_pairing_request_id: String,
 }

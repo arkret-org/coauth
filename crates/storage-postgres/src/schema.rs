@@ -892,7 +892,7 @@ diesel::table! {
         verified_version_id -> Text,
         binding_receipt -> Jsonb,
         accepted_id -> Text,
-        binding_version -> Int8,
+        binding_revision -> Int8,
         binding_receipt_digest -> Text,
         account_id -> Jsonb,
         principal_control_realm_id -> Text,

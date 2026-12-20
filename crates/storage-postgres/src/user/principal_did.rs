@@ -61,8 +61,8 @@ struct PrincipalDidJoinedRow {
     binding_receipt: serde_json::Value,
     #[diesel(select_expression = principal_did_bindings::accepted_id)]
     accepted_id: arkret_identifiers::DidCoreId,
-    #[diesel(select_expression = principal_did_bindings::binding_version)]
-    binding_version: i64,
+    #[diesel(select_expression = principal_did_bindings::binding_revision)]
+    binding_revision: i64,
     #[diesel(select_expression = principal_did_bindings::binding_receipt_digest)]
     binding_receipt_digest: String,
     #[diesel(select_expression = principal_did_bindings::account_id)]
@@ -133,9 +133,9 @@ fn binding_from_row(row: PrincipalDidJoinedRow) -> Result<PrincipalDidBinding, D
         verified_version_id: row.verified_version_id,
         binding_receipt,
         accepted_id: row.accepted_id,
-        binding_version: u64::try_from(row.binding_version).map_err(|error| {
+        binding_revision: u64::try_from(row.binding_revision).map_err(|error| {
             DatabaseInconsistencyError::on("principal_did_bindings")
-                .column("binding_version")
+                .column("binding_revision")
                 .row(id)
                 .source(error)
         })?,
@@ -192,7 +192,7 @@ struct NewPrincipalDidBinding {
     verified_version_id: String,
     binding_receipt: serde_json::Value,
     accepted_id: arkret_identifiers::DidCoreId,
-    binding_version: i64,
+    binding_revision: i64,
     binding_receipt_digest: String,
     account_id: serde_json::Value,
     principal_control_realm_id: String,
@@ -278,7 +278,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             verified_version_id,
             binding_receipt,
             accepted_id,
-            binding_version,
+            binding_revision,
             binding_receipt_digest,
             account_id,
             principal_control_realm_id,
@@ -295,7 +295,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             && binding_receipt.did == verified_did
             && binding_receipt.did_version_id == verified_version_id;
         if !resolution_snapshot_is_valid
-            || binding_version < 1
+            || binding_revision < 1
             || accepted_id != audience_id
             || account_id.principal_id != principal_id
             || account_id.station_id != accepted_id
@@ -358,7 +358,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             verified_version_id: verified_version_id.clone(),
             binding_receipt: serde_json::to_value(&binding_receipt)?,
             accepted_id: accepted_id.clone(),
-            binding_version: i64::try_from(binding_version)?,
+            binding_revision: i64::try_from(binding_revision)?,
             binding_receipt_digest: binding_receipt_digest.to_string(),
             account_id: serde_json::to_value(&account_id)?,
             principal_control_realm_id: principal_control_realm_id.to_string(),
@@ -377,7 +377,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 principal_did_bindings::verified_version_id.eq(verified_version_id),
                 principal_did_bindings::binding_receipt.eq(serde_json::to_value(&binding_receipt)?),
                 principal_did_bindings::accepted_id.eq(&accepted_id),
-                principal_did_bindings::binding_version.eq(i64::try_from(binding_version)?),
+                principal_did_bindings::binding_revision.eq(i64::try_from(binding_revision)?),
                 principal_did_bindings::binding_receipt_digest
                     .eq(binding_receipt_digest.to_string()),
                 principal_did_bindings::account_id.eq(serde_json::to_value(&account_id)?),

@@ -1,7 +1,13 @@
--- Preserve pending requests and admissions. A new approval requires a fresh
--- candidate exchange, while a previously reserved submission remains replayable.
-ALTER TABLE public.device_pairing_pending ADD COLUMN candidate_exchange jsonb;
-CREATE UNIQUE INDEX device_pairing_proposal_key ON public.device_pairing_pending
-    ((candidate_exchange->>'proposal_key')) WHERE candidate_exchange IS NOT NULL;
-CREATE UNIQUE INDEX device_pairing_confirmation_key ON public.device_pairing_pending
-    ((candidate_exchange->>'confirmation_idempotency_digest')) WHERE candidate_exchange->>'confirmation_idempotency_digest' IS NOT NULL;
+-- Store the frozen candidate endpoint PoP created atomically in create.v1, and
+-- persist minimal claim idempotency receipts keyed to the approving device authorization.
+ALTER TABLE public.device_pairing_pending ADD COLUMN candidate_pop jsonb;
+
+CREATE TABLE public.device_pairing_claim_receipts (
+    account_id jsonb NOT NULL,
+    approving_device_id text NOT NULL,
+    claim_request_id text NOT NULL,
+    authorization_event_id text NOT NULL,
+    intent_digest text NOT NULL,
+    device_pairing_request_id text NOT NULL,
+    PRIMARY KEY (account_id, approving_device_id, claim_request_id)
+);

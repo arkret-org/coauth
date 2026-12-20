@@ -197,12 +197,16 @@ fn pairing_fixture(
         )
     ))
     .unwrap();
+    let hpke_multibase = NonEmptyString::new(arkret_canonical::encode_multibase_base58btc(
+        [&[0xec, 1][..], &[u8::try_from(tag + 10).unwrap(); 32][..]].concat(),
+    ))
+    .unwrap();
     let proof = sign_device_pairing_target_proof(
         UnsignedDevicePairingTargetProof::new(
             account_id.clone(),
             DeviceId::new(kid).unwrap(),
             did_key,
-            NonEmptyString::new("hpke-public-key-fixture").unwrap(),
+            hpke_multibase,
             vec![NonEmptyString::new("Ed25519").unwrap()],
             arkret_models_kernel::device_pairing::PairingProofContext {
                 gate_audience_uri: stage_outcome.gate_audience_uri.clone(),
@@ -214,11 +218,13 @@ fn pairing_fixture(
         &signing_key,
     )
     .unwrap();
+    let candidate_pop = candidate_pop_for_proof(tag, now, &proof, &public_key);
     let stage_request = DevicePairingCreateRequestBody {
         device_id: proof.device_id.clone(),
         hpke_key: proof.hpke_key.clone(),
         algorithms: proof.algorithms.clone(),
         target_proof: proof.clone(),
+        candidate_pop,
         new_device_public_key: public_key.clone(),
         client_nonce: client_nonce.clone(),
         display_name: None,
@@ -248,6 +254,37 @@ fn pairing_fixture(
         },
         proof,
     )
+}
+
+fn candidate_pop_for_proof(
+    tag: u64,
+    now: Timestamp,
+    proof: &arkret_models_kernel::device_pairing::DevicePairingTargetProof,
+    public_key: &arkret_models_kernel::governance::agent_artifacts::PublicKey,
+) -> arkret_models_kernel::device_pairing::DevicePairingCandidatePop {
+    let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
+        &[u8::try_from(tag).unwrap(); 32],
+    );
+    arkret_signatures::device_pairing::sign_device_pairing_candidate_pop(
+        proof.account_id.clone(),
+        1,
+        arkret_wire::EndpointSubject::HumanDevice {
+            device_id: proof.device_id.clone(),
+            signing_key: public_key.key.clone(),
+            hpke_key: arkret_signatures::device_pairing::multibase_hpke_key_to_base64url(
+                proof.hpke_key.as_str(),
+            )
+            .unwrap(),
+            algorithms: proof
+                .algorithms
+                .iter()
+                .map(|alg| alg.as_str().to_owned())
+                .collect(),
+        },
+        now,
+        &signing_key,
+    )
+    .unwrap()
 }
 
 #[tokio::test]
@@ -313,7 +350,9 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
         arkret_identifiers::DidCoreId::new("ak:did_core:webvh:zpairingStation").unwrap(),
     );
     let (first, first_proof) = pairing_fixture(1, now, &account_id);
+    let first_pop = candidate_pop_for_proof(1, now, &first_proof, &first.new_device_public_key);
     let (second, second_proof) = pairing_fixture(2, now, &account_id);
+    let second_pop = candidate_pop_for_proof(2, now, &second_proof, &second.new_device_public_key);
     let factory = crate::PgRepositoryFactory::new((*pool).clone());
 
     let mut repo = factory.create().await.unwrap();
@@ -342,6 +381,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
                     pairing_code: &second.pairing_code,
                     account_id: &account_id,
                     target_proof: &first_proof,
+                    candidate_pop: &first_pop,
                     request_digest: &hash('0'),
                     canonical_outcome: b"{\"wrong_code\":true}",
                     now
@@ -375,6 +415,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
                 pairing_code: &first.pairing_code,
                 account_id: &account_id,
                 target_proof: &first_proof,
+                candidate_pop: &first_pop,
                 request_digest: &first_digest,
                 canonical_outcome: first_outcome,
                 now,
@@ -393,6 +434,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
                 pairing_code: &first.pairing_code,
                 account_id: &account_id,
                 target_proof: &first_proof,
+                candidate_pop: &first_pop,
                 request_digest: &first_digest,
                 canonical_outcome: first_outcome,
                 now,
@@ -412,6 +454,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
                     pairing_code: &first.pairing_code,
                     account_id: &account_id,
                     target_proof: &first_proof,
+                    candidate_pop: &first_pop,
                     request_digest: &hash('b'),
                     canonical_outcome: first_outcome,
                     now
@@ -454,6 +497,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
                     pairing_code: &second.pairing_code,
                     account_id: &account_id,
                     target_proof: &second_proof,
+                    candidate_pop: &second_pop,
                     request_digest: &second_digest,
                     canonical_outcome: b"{\"second\":true}",
                     now
@@ -496,6 +540,7 @@ async fn pairing_finalize_replays_exactly_conflicts_on_change_and_supersedes_pri
                 pairing_code: &first.pairing_code,
                 account_id: &account_id,
                 target_proof: &first_proof,
+                candidate_pop: &first_pop,
                 request_digest: &first_digest,
                 canonical_outcome: first_outcome,
                 now: now + jiff::SignedDuration::from_hours(1),
@@ -525,8 +570,10 @@ async fn claimant_is_frozen_and_survives_a_later_creation() {
     let other =
         arkret_wire::DeviceId::new("ak:device:00000000-0000-7000-8000-000000000008").unwrap();
     let (first, proof) = pairing_fixture(1, now, &account);
+    let pop1 = candidate_pop_for_proof(1, now, &proof, &first.new_device_public_key);
     let (second, proof2) = pairing_fixture(2, now, &account);
-    for (row, target_proof) in [(&first, &proof), (&second, &proof2)] {
+    let pop2 = candidate_pop_for_proof(2, now, &proof2, &second.new_device_public_key);
+    for (row, target_proof, candidate_pop) in [(&first, &proof, &pop1), (&second, &proof2, &pop2)] {
         let mut repo = factory.create().await.unwrap();
         assert_eq!(
             repo.account_handoff()
@@ -543,6 +590,7 @@ async fn claimant_is_frozen_and_survives_a_later_creation() {
                         pairing_code: &row.pairing_code,
                         account_id: &account,
                         target_proof,
+                        candidate_pop,
                         request_digest: &row.stage_request_digest,
                         canonical_outcome: &row.stage_outcome,
                         now
@@ -749,7 +797,11 @@ async fn pairing_failure_budget_linearizes_concurrent_failures_and_protects_term
     );
     let (pending, _) = pairing_fixture(5, now, &account_id);
     let (replayable, replayable_proof) = pairing_fixture(6, now, &account_id);
+    let replayable_pop =
+        candidate_pop_for_proof(6, now, &replayable_proof, &replayable.new_device_public_key);
     let (terminal, terminal_proof) = pairing_fixture(7, now, &account_id);
+    let terminal_pop =
+        candidate_pop_for_proof(7, now, &terminal_proof, &terminal.new_device_public_key);
     let factory = crate::PgRepositoryFactory::new((*pool).clone());
     let mut repo = factory.create().await.unwrap();
     for stage in [pending.clone(), replayable.clone(), terminal.clone()] {
@@ -797,6 +849,7 @@ async fn pairing_failure_budget_linearizes_concurrent_failures_and_protects_term
                     pairing_code: &replayable.pairing_code,
                     account_id: &account_id,
                     target_proof: &replayable_proof,
+                    candidate_pop: &replayable_pop,
                     request_digest: &replayable_digest,
                     canonical_outcome: replayable_outcome,
                     now
@@ -823,6 +876,7 @@ async fn pairing_failure_budget_linearizes_concurrent_failures_and_protects_term
                 pairing_code: &replayable.pairing_code,
                 account_id: &account_id,
                 target_proof: &replayable_proof,
+                candidate_pop: &replayable_pop,
                 request_digest: &replayable_digest,
                 canonical_outcome: replayable_outcome,
                 now,
@@ -844,6 +898,7 @@ async fn pairing_failure_budget_linearizes_concurrent_failures_and_protects_term
                     pairing_code: &terminal.pairing_code,
                     account_id: &account_id,
                     target_proof: &terminal_proof,
+                    candidate_pop: &terminal_pop,
                     request_digest: &terminal_digest,
                     canonical_outcome: terminal_outcome,
                     now

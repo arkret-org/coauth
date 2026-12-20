@@ -11,19 +11,84 @@ use crate::handlers::test_utils::{
 };
 use crate::salvo_utils::SessionInfoExt as _;
 
-fn assert_acceptance_outcome(outcome: &serde_json::Value) {
-    let accepted: AccountRequestErasureResponseBody =
-        serde_json::from_value(outcome.clone()).unwrap();
-    accepted.validate().unwrap();
-    assert_eq!(
-        outcome
-            .as_object()
-            .unwrap()
-            .keys()
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>(),
-        std::collections::BTreeSet::from(["request_id", "principal_id", "recorded_at"]),
+#[test]
+fn recovery_is_bound_to_target_holder_and_half_open_window() {
+    use ed25519_dalek::{Signer, SigningKey};
+    let key = SigningKey::from_bytes(&[11; 32]);
+    let issuer = arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap();
+    let account = arkret_wire::AccountId::new(
+        arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+        arkret_wire::DidCoreId::new("ak:did_core:web:home.example").unwrap(),
     );
+    let at = |ms: i64| Timestamp::from_millisecond(1_775_000_000_000 + ms).unwrap();
+    let mut body = AccountErasureRecoverRequestBody {
+        purpose: arkret_models_identity::ErasureRecoveryPurpose::Recover,
+        target_service_id: issuer.clone(),
+        account_id: account.clone(),
+        request_id: request_body().request_id,
+        issued_at: at(0),
+        holder_public_key: B64::encode_string(key.verifying_key().as_bytes()),
+        signature: String::new(),
+    };
+    body.signature = B64::encode_string(&key.sign(&body.signing_bytes().unwrap()).to_bytes());
+    let jkt = verify_recovery(&body, &issuer, at(-30_000)).unwrap();
+    assert!(verify_recovery(&body, &issuer, at(-30_001)).is_err());
+    assert!(verify_recovery(&body, &issuer, at(59_999)).is_ok());
+    assert!(verify_recovery(&body, &issuer, at(60_000)).is_err());
+    assert!(verify_recovery(&body, &account.principal_id, at(0)).is_err());
+    let record = StoredApplication {
+        issuer_id: issuer.clone(),
+        holder_jkt: jkt.clone(),
+        ticket_key: [17; 32],
+        application: ErasureApplication {
+            account_id: account,
+            request_id: body.request_id.clone(),
+            recorded_at: at(0),
+            retention_expires_at: at(600_000),
+            withdrawal_window_ends_at: None,
+        },
+    };
+    body.request_id = request_body().request_id;
+    assert!(verify_recovery(&body, &issuer, at(0)).is_err());
+    let stored = arkret_canonical::canonical_json_bytes(&record).unwrap();
+    assert!(StoredApplication::load(&stored, "wrong", at(0)).is_err());
+    assert!(StoredApplication::load(&stored, &jkt, at(600_000)).is_err());
+    let mut rng = ChaChaRng::seed_from_u64(123);
+    let issue = |now, rng: &mut ChaChaRng| {
+        StoredApplication::load(&stored, &jkt, now)
+            .unwrap()
+            .issue(now, rng)
+            .unwrap()
+    };
+    let first = issue(at(0), &mut rng);
+    let second = issue(at(500_000), &mut rng);
+    assert_eq!(first.application, second.application);
+    assert_eq!(second.read_grant.expires_at, at(600_000));
+    assert_ne!(
+        first.read_grant.erasure_status_token,
+        second.read_grant.erasure_status_token
+    );
+    assert!(
+        record
+            .check(&first.read_grant.erasure_status_token, at(299_999))
+            .is_ok()
+    );
+    assert!(
+        record
+            .check(&first.read_grant.erasure_status_token, at(300_000))
+            .is_err()
+    );
+    let mut bad = B64::decode_vec(&first.read_grant.erasure_status_token).unwrap();
+    bad[0] ^= 1;
+    assert!(record.check(&B64::encode_string(&bad), at(1)).is_err());
+    let wire = serde_json::to_string(&first).unwrap();
+    assert!(!wire.contains("ticket_key") && !wire.contains("holder_jkt"));
+}
+
+fn assert_acceptance_outcome(outcome: &serde_json::Value) {
+    let stored: StoredApplication = serde_json::from_value(outcome.clone()).unwrap();
+    stored.application.validate().unwrap();
+    assert_eq!(stored.holder_jkt, "test-holder");
 }
 
 fn fresh_config(state: &TestState) -> ArkretConfig {
@@ -126,6 +191,8 @@ async fn call(
         user,
         last_authenticated_at,
         body,
+        "test-holder",
+        false,
         &state.account_status_issuer_context(),
     )
     .await;
@@ -244,7 +311,10 @@ async fn acceptance_retains_original_bytes_and_terminal_record_fences_exact_repl
     .unwrap();
     let outcome: serde_json::Value = serde_json::from_slice(&first).unwrap();
     assert_acceptance_outcome(&outcome);
-    assert_eq!(outcome["request_id"], body.request_id.as_str());
+    assert_eq!(
+        outcome["application"]["request_id"],
+        body.request_id.as_str()
+    );
     assert!(
         outcome.get("withdrawal_window_ends_at").is_none(),
         "no withdrawal window is configured, so the field MUST be omitted"
@@ -398,6 +468,44 @@ async fn same_request_id_with_different_canonical_bytes_is_duplicate_conflict() 
 }
 
 #[tokio::test]
+async fn two_requests_for_one_account_can_issue_only_one_record() {
+    setup();
+    let pool = coauth_storage_postgres::test_utils::setup_test_pool()
+        .await
+        .expect("actual PostgreSQL is required for concurrent account erasure");
+    let state = TestState::from_pool_with_station(pool.clone())
+        .await
+        .unwrap();
+    let user = seed_account(&state).await;
+    let config = fresh_config(&state);
+    let first = request_body();
+    let second = request_body();
+    assert_ne!(first.request_id, second.request_id);
+    let auth = Some(arkret_canonical::Timestamp::now());
+    let (left, right) = tokio::join!(
+        call(&state, &config, &user, auth, &first),
+        call(&state, &config, &user, auth, &second)
+    );
+    assert_ne!(left.is_ok(), right.is_ok());
+    let mut repo = state.repository().await.unwrap();
+    for (body, result) in [(&first, left), (&second, right)] {
+        let row = repo
+            .user_erasure_request()
+            .lookup(body.request_id.as_str())
+            .await
+            .unwrap();
+        match result {
+            Ok(_) => assert!(row.unwrap().record_issued_at.is_some()),
+            Err(error) => {
+                assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
+                assert!(row.is_none());
+            }
+        }
+    }
+    repo.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn observed_intent_then_final_current_read_fences_overlapping_terminal_commit() {
     setup();
     let pool = coauth_storage_postgres::test_utils::setup_test_pool()
@@ -484,9 +592,14 @@ async fn active_unissued_intent_exact_replay_keeps_its_original_bytes() {
         .await
         .unwrap()
         .unwrap();
-    let original = arkret_canonical::canonical_json_bytes(&AccountRequestErasureResponseBody {
+    let original = arkret_canonical::canonical_json_bytes(&ErasureApplication {
         request_id: body.request_id.clone(),
-        principal_id: binding.principal_id,
+        account_id: arkret_wire::AccountId::new(
+            binding.principal_id,
+            owning_station_id_for(&state.arkret_config),
+        ),
+        retention_expires_at: Timestamp::from_millisecond(recorded_at.as_millisecond() + 60_000)
+            .unwrap(),
         recorded_at,
         withdrawal_window_ends_at: None,
     })
@@ -680,7 +793,7 @@ async fn entry_conditions_follow_the_section_8_1_matrix() {
 }
 
 #[tokio::test]
-async fn http_terminal_record_fences_live_and_finished_bound_browser_sessions() {
+async fn http_cookie_alone_cannot_authorize_erasure() {
     setup();
     let pool = coauth_storage_postgres::test_utils::setup_test_pool()
         .await
@@ -745,69 +858,5 @@ async fn http_terminal_record_fences_live_and_finished_bound_browser_sessions() 
             })),
         ))
         .await;
-    response.assert_status(hyper::StatusCode::OK);
-    let first_body = response.body().to_owned();
-    let outcome: serde_json::Value = serde_json::from_str(&first_body).unwrap();
-    assert_acceptance_outcome(&outcome);
-    assert_eq!(outcome["request_id"], request_id);
-    assert!(outcome.get("withdrawal_window_ends_at").is_none());
-
-    // No dispatcher runs in TestState: the browser session is still
-    // live, while the authority record already committed terminal.
-    let replay = state
-        .request(cookies.with_cookies(
-            Request::post("/_arkret/gate/account/erasure-requests").json(serde_json::json!({
-                "request_id": request_id,
-            })),
-        ))
-        .await;
-    replay.assert_status(hyper::StatusCode::UNAUTHORIZED);
-    let error: arkret_wire::problem_details::Problem = replay.json();
-    assert_eq!(error.code(), "account_erased");
-    let mut repo = state.repository().await.unwrap();
-    assert!(
-        repo.browser_session()
-            .lookup(session.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .finished_at
-            .is_none()
-    );
-    let stored = repo
-        .user_erasure_request()
-        .lookup(&request_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(stored.canonical_outcome, first_body.as_bytes());
-    repo.browser_session()
-        .finish(&clock, session.clone())
-        .await
-        .unwrap();
-    repo.save().await.unwrap();
-    let finished = state
-        .request(
-            cookies.with_cookies(
-                Request::post("/_arkret/gate/account/erasure-requests")
-                    .json(serde_json::json!({"request_id":request_id})),
-            ),
-        )
-        .await;
-    finished.assert_status(hyper::StatusCode::UNAUTHORIZED);
-    let error: arkret_wire::problem_details::Problem = finished.json();
-    assert_eq!(error.code(), "account_erased");
-
-    // A distinct request_id now fails at the authentication layer:
-    // the account is erasure_pending.
-    let after = state
-        .request(cookies.with_cookies(
-            Request::post("/_arkret/gate/account/erasure-requests").json(serde_json::json!({
-                "request_id": format!("ak:request:{}", uuid::Uuid::now_v7()),
-            })),
-        ))
-        .await;
-    after.assert_status(hyper::StatusCode::UNAUTHORIZED);
-    let error: arkret_wire::problem_details::Problem = after.json();
-    assert_eq!(error.code(), "account_erased");
+    response.assert_status(hyper::StatusCode::UNAUTHORIZED);
 }

@@ -629,6 +629,8 @@ mod tests {
         for path in [
             "/_arkret/gate/account/device-pairings",
             "/_arkret/gate/account/erasure-requests",
+            "/_arkret/gate/account/erasure-requests/recover",
+            "/_arkret/gate/account/erasure-requests/{request_id}",
             "/_arkret/gate/account/register",
             "/_arkret/gate/account/recovery-policy-approvals",
             "/_arkret/gate/account/security-rotation-approvals",

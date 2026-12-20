@@ -60,7 +60,7 @@ pub enum AgentAuthRejection {
     /// authorizations.
     AgentKeyAuthorizationExpired,
     /// `agent_deactivated` — the target agent has been deactivated; the
-    /// `ak.self.agent.deactivate` FSM transition is terminal so this rejection
+    /// `ak.agent.deactivate` FSM transition is terminal so this rejection
     /// is permanent. Renders 403.
     AgentDeactivated,
     /// `agent_paused` — the agent is in the `paused` FSM state. Renders 403.
@@ -71,7 +71,7 @@ pub enum AgentAuthRejection {
     /// `accountability_grant_missing` — the controller's accountability
     /// relation for this Agent is absent, revoked, or expired.
     /// Used on `ak.gate.account.session_grant.command.issue.v1` (agent branch) and
-    /// `ak.self.agent.command.provision.v1` / `ak.self.agent.resume` per
+    /// `ak.self.agent.command.provision.v1` / `ak.agent.resume` per
     /// `operations↔error mapping` §0.8. It is deliberately not a
     /// `ak.gate.account.command.pair_agent_key.v1` rejection: provisioning already
     /// established the durable accountability event before issuing a pairing

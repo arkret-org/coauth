@@ -33,13 +33,14 @@ use uuid::Uuid;
 
 use crate::DatabaseError;
 
-const ALLOWED_OPERATIONS: [&str; 6] = [
+const ALLOWED_OPERATIONS: [&str; 7] = [
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_READ_ONBOARDING_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_IDENTITY_CREATION_COMMAND_ABANDON_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_COMMAND_REGISTER_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CREATE_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1,
     arkret_wire::ServiceOperationId::GATE_ACCOUNT_RECOVERY_COMPLETION_GRANT_COMMAND_ISSUE_V1,
+    arkret_wire::ServiceOperationId::GATE_ACCOUNT_ERASURE_REQUEST_COMMAND_CREATE_V1,
 ];
 
 fn canonical_json_digest_matches(bytes: &[u8], expected: &arkret_identifiers::Hash) -> bool {
@@ -1125,7 +1126,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_exchange, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_pop, claimed_by_device_id, expires_at \
              FROM device_pairing_pending WHERE device_pairing_request_id = $1",
         )
         .bind::<Text, _>(request_id.as_str())
@@ -1147,7 +1148,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_exchange, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_pop, claimed_by_device_id, expires_at \
              FROM device_pairing_pending WHERE pairing_code = $1 AND retained_until > $2 FOR UPDATE",
         )
         .bind::<Text, _>(pairing_code.as_str())
@@ -1158,26 +1159,106 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         row.map(device_pairing_pending_from_row).transpose()
     }
 
-    async fn store_pairing_exchange(
+    async fn verify_pairing_claim_binding(
         &mut self,
+        account: &arkret_wire::AccountId,
+        device: &arkret_wire::DeviceId,
+        key: &str,
+        authorization: &str,
         request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
-        previous: Option<&coauth_data::account_handoff::DevicePairingExchange>,
-        next: &coauth_data::account_handoff::DevicePairingExchange,
-        now: Timestamp,
     ) -> Result<bool, Self::Error> {
-        let count=diesel::sql_query(
-            "UPDATE device_pairing_pending SET candidate_exchange=$3, claimed_by_device_id=$5
-              WHERE device_pairing_request_id=$1 AND candidate_exchange IS NOT DISTINCT FROM $2
-                AND admission_state IS NULL AND expires_at>$4 AND state='ready_for_claim'
-                AND (claimed_by_device_id=$5 OR (claimed_by_device_id IS NULL AND candidate_exchange IS NULL)) AND account_id=$6"
-        ).bind::<Text,_>(request_id.as_str())
-        .bind::<Nullable<Jsonb>,_>(previous.map(serde_json::to_value).transpose()?)
-        .bind::<Jsonb,_>(serde_json::to_value(next)?)
-        .bind::<Timestamptz,_>(now)
-        .bind::<Text,_>(next.candidate.issuer_device_id.as_str())
-        .bind::<Jsonb,_>(serde_json::to_value(&next.candidate.account_id)?)
-        .execute(self.conn).await?;
-        Ok(count == 1)
+        let row = diesel::sql_query(
+            "SELECT authorization_event_id, intent_digest, device_pairing_request_id
+             FROM device_pairing_claim_receipts
+             WHERE account_id=$1 AND approving_device_id=$2 AND claim_request_id=$3",
+        )
+        .bind::<Jsonb, _>(serde_json::to_value(account)?)
+        .bind::<Text, _>(device.as_str())
+        .bind::<Text, _>(key)
+        .get_result::<PairingClaimRow>(self.conn)
+        .await
+        .optional()?;
+        Ok(row.is_some_and(|row| {
+            row.authorization_event_id == authorization
+                && row.device_pairing_request_id == request_id.as_str()
+        }))
+    }
+
+    async fn resolve_pairing_claim(
+        &mut self,
+        account: &arkret_wire::AccountId,
+        device: &arkret_wire::DeviceId,
+        key: &str,
+        authorization: &str,
+        digest: &str,
+    ) -> Result<coauth_data::account_handoff::PairingClaimLookup, Self::Error> {
+        use coauth_data::account_handoff::PairingClaimLookup;
+        self.lock_device_pairing_account(account).await?;
+        let row = diesel::sql_query(
+            "SELECT authorization_event_id, intent_digest, device_pairing_request_id
+             FROM device_pairing_claim_receipts
+             WHERE account_id=$1 AND approving_device_id=$2 AND claim_request_id=$3",
+        )
+        .bind::<Jsonb, _>(serde_json::to_value(account)?)
+        .bind::<Text, _>(device.as_str())
+        .bind::<Text, _>(key)
+        .get_result::<PairingClaimRow>(self.conn)
+        .await
+        .optional()?;
+        let Some(row) = row else {
+            return Ok(PairingClaimLookup::New);
+        };
+        if row.authorization_event_id != authorization {
+            return Ok(PairingClaimLookup::Unavailable);
+        }
+        if row.intent_digest != digest {
+            return Ok(PairingClaimLookup::Conflict);
+        }
+        let id = arkret_models_kernel::device_pairing::DevicePairingRequestId::new(
+            row.device_pairing_request_id,
+        )
+        .map_err(|_| DatabaseError::invalid_operation())?;
+        let locked = diesel::sql_query(
+            "SELECT TRUE AS locked FROM device_pairing_pending
+             WHERE device_pairing_request_id=$1 AND claimed_by_device_id=$2
+             AND state='ready_for_claim' AND admission_state IS NULL FOR UPDATE",
+        )
+        .bind::<Text, _>(id.as_str())
+        .bind::<Text, _>(device.as_str())
+        .get_result::<AdvisoryLockRow>(self.conn)
+        .await
+        .optional()?;
+        if locked.is_some() {
+            if let Some(record) = self.get_device_pairing_stage(&id).await? {
+                return Ok(PairingClaimLookup::Replay(Box::new(record)));
+            }
+        }
+        Ok(PairingClaimLookup::Unavailable)
+    }
+
+    async fn save_pairing_claim(
+        &mut self,
+        account: &arkret_wire::AccountId,
+        device: &arkret_wire::DeviceId,
+        key: &str,
+        authorization: &str,
+        digest: &str,
+        request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
+    ) -> Result<(), Self::Error> {
+        diesel::sql_query(
+            "INSERT INTO device_pairing_claim_receipts
+             (account_id, approving_device_id, claim_request_id, authorization_event_id,
+              intent_digest, device_pairing_request_id) VALUES ($1,$2,$3,$4,$5,$6)",
+        )
+        .bind::<Jsonb, _>(serde_json::to_value(account)?)
+        .bind::<Text, _>(device.as_str())
+        .bind::<Text, _>(key)
+        .bind::<Text, _>(authorization)
+        .bind::<Text, _>(digest)
+        .bind::<Text, _>(request_id.as_str())
+        .execute(self.conn)
+        .await?;
+        Ok(())
     }
 
     async fn claim_device_pairing(
@@ -1286,6 +1367,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             pairing_code,
             account_id,
             target_proof,
+            candidate_pop,
             request_digest,
             canonical_outcome,
             now,
@@ -1298,7 +1380,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_exchange, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_pop, claimed_by_device_id, expires_at \
              FROM device_pairing_pending WHERE device_pairing_request_id = $1 FOR UPDATE",
         )
         .bind::<Text, _>(request_id.as_str())
@@ -1338,7 +1420,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             self.record_device_pairing_failure(request_id, now).await?;
             return Ok(DevicePairingFinalizeCommit::NotFound);
         }
-        if target_proof.account_id != *account_id {
+        if target_proof.account_id != *account_id || candidate_pop.account_id != *account_id {
             self.record_device_pairing_failure(request_id, now).await?;
             return Ok(DevicePairingFinalizeCommit::DuplicateConflict);
         }
@@ -1358,7 +1440,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
         let updated = diesel::sql_query(
             "UPDATE device_pairing_pending SET state='ready_for_claim', account_id=$1, \
-             target_proof=$2, finalize_request_digest=$3, finalize_outcome=$4, finalized_at=$5 \
+             target_proof=$2, candidate_pop=$8, finalize_request_digest=$3, finalize_outcome=$4, finalized_at=$5 \
              WHERE device_pairing_request_id=$6 AND pairing_code=$7 AND state='staged' \
              AND expires_at>$5",
         )
@@ -1369,6 +1451,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .bind::<Timestamptz, _>(now)
         .bind::<Text, _>(request_id.as_str())
         .bind::<Text, _>(pairing_code.as_str())
+        .bind::<Jsonb, _>(serde_json::to_value(candidate_pop)?)
         .execute(self.conn)
         .await?;
         Ok(if updated == 1 {
@@ -1434,7 +1517,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
              admission_request_bytes=$4, admission_authorize_event_bytes=$5, \
              admission_authorize_event_id=$6, admission_submission_started_at=$7 \
              WHERE device_pairing_request_id=$8 AND pairing_code=$9 \
-             AND state='ready_for_claim' AND account_id=$1 AND expires_at>$7 AND claimed_by_device_id=$2 AND candidate_exchange->>'candidate_pop_signature' IS NOT NULL \
+             AND state='ready_for_claim' AND account_id=$1 AND expires_at>$7 AND (claimed_by_device_id IS NULL OR claimed_by_device_id=$2) AND target_proof IS NOT NULL AND candidate_pop IS NOT NULL \
              AND admission_state IS NULL",
         )
         .bind::<Jsonb, _>(serde_json::to_value(&input.approving_account_id)?)

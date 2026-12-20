@@ -825,6 +825,12 @@ fn production_resolution_calls(source: &str) -> usize {
     }
 
     impl<'ast> syn::visit::Visit<'ast> for Calls {
+        fn visit_file(&mut self, node: &'ast syn::File) {
+            if !test_only(&node.attrs) {
+                syn::visit::visit_file(self, node);
+            }
+        }
+
         fn visit_item_mod(&mut self, node: &'ast syn::ItemMod) {
             if !test_only(&node.attrs) {
                 syn::visit::visit_item_mod(self, node);

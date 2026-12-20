@@ -42,18 +42,6 @@ pub(super) async fn approve(
         return Ok(outcome);
     }
 
-    let validated = match validate_pairing_intent(&record, &body, &authenticated, now) {
-        Ok(validated) => validated,
-        Err(error) => {
-            let mut repo = depot.repo().await?;
-            repo.account_handoff()
-                .record_device_pairing_failure(&body.device_pairing_request_id, now)
-                .await?;
-            repo.save().await?;
-            return Err(error);
-        }
-    };
-
     let intent_digest = Hash::new(arkret_canonical::canonical_sha256(
         &PairingAdmissionIntent {
             operation_id:
@@ -81,6 +69,48 @@ pub(super) async fn approve(
             "device pairing approver is no longer the current accepted device",
         ));
     }
+
+    let claim_ok = if let Some(claim_request_id) = &body.claim_request_id {
+        record.claimed_by_device_id.as_ref() == Some(&authenticated.device_id) && {
+            let mut repo = depot.read_repo().await?;
+            let ok = repo
+                .account_handoff()
+                .verify_pairing_claim_binding(
+                    &authenticated.account_id,
+                    &authenticated.device_id,
+                    claim_request_id.as_str(),
+                    authenticated.device_binding.authorization_event_id.as_str(),
+                    &body.device_pairing_request_id,
+                )
+                .await?;
+            repo.cancel().await.ok();
+            ok
+        }
+    } else {
+        record.claimed_by_device_id.is_none()
+            || record.claimed_by_device_id.as_ref() == Some(&authenticated.device_id)
+    };
+    if !claim_ok {
+        let mut repo = depot.repo().await?;
+        repo.account_handoff()
+            .record_device_pairing_failure(&body.device_pairing_request_id, now)
+            .await?;
+        repo.save().await?;
+        return Err(ArkretRouteError::NotFound);
+    }
+
+    let validated =
+        match validate_pairing_intent(&record, &body, &authenticated, &current_device, now) {
+            Ok(validated) => validated,
+            Err(error) => {
+                let mut repo = depot.repo().await?;
+                repo.account_handoff()
+                    .record_device_pairing_failure(&body.device_pairing_request_id, now)
+                    .await?;
+                repo.save().await?;
+                return Err(error);
+            }
+        };
 
     let config = depot.arkret_config()?;
     if crate::services::station_trust::owning_station_id_for(&config)
@@ -159,7 +189,7 @@ pub(super) async fn approve(
     }
 }
 
-fn require_pairing_first_admission_current(
+pub(super) fn require_pairing_first_admission_current(
     result: &DevicePairingAdmissionReserve,
     current_device: &CurrentDeviceAdmission,
     pending_expires_at: arkret_canonical::Timestamp,
@@ -182,6 +212,7 @@ fn validate_pairing_intent<'a>(
     record: &DevicePairingPendingRecord,
     body: &'a AccountDevicePairRequestBody,
     authenticated: &AuthenticatedCurrentDevice,
+    current_device: &CurrentDeviceAdmission,
     now: arkret_canonical::Timestamp,
 ) -> Result<ValidatedPairingIntent<'a>, ArkretRouteError> {
     if record.state != Some(DevicePairingState::ReadyForClaim)
@@ -237,29 +268,61 @@ fn validate_pairing_intent<'a>(
             "authorize Event is not bound to the approving accepted device",
         ));
     }
-    let exchange = record
-        .exchange
+    let stored_pop = record
+        .candidate_pop
         .as_ref()
         .ok_or_else(pairing_failed_precondition)?;
     let signed = payload
-        .endpoint_capability_cert
+        .endpoint_capability_certificate
         .as_ref()
         .ok_or_else(pairing_failed_precondition)?;
-    let candidate = &exchange.candidate;
-    if exchange.candidate_pop_signature.as_ref() != Some(&signed.candidate_pop_signature)
-        || signed.account_id != candidate.account_id
-        || signed.issuer_device_id != candidate.issuer_device_id
-        || signed.device_generation != candidate.device_generation
-        || signed.delegation_depth != candidate.delegation_depth
-        || signed.endpoint_subject != candidate.endpoint_subject
-        || signed.not_before != candidate.not_before
-        || signed.expires_at != candidate.expires_at
+    if stored_pop.candidate_pop_signature != signed.candidate_pop_signature
+        || signed.account_id != stored_pop.account_id
+        || signed.issuer_device_id != authenticated.device_id
+        || signed.device_generation != stored_pop.device_generation
+        || signed.endpoint_subject != stored_pop.endpoint_subject
+        || signed.candidate_issued_at != stored_pop.candidate_issued_at
         || signed.device_generation != authenticated.device_binding.device_generation
     {
         return Err(proof_invalid(
-            "device certificate differs from the approved candidate",
+            "device certificate differs from the frozen candidate PoP or approver generation",
         ));
     }
+    let parent_depth = current_device
+        .delegation_depth
+        .unwrap_or_else(|| usize::try_from(signed.delegation_depth.saturating_sub(1)).unwrap_or(0));
+    signed
+        .validate_first_acceptance(
+            now,
+            parent_depth,
+            current_device.min_chain_cert_expires_at,
+            Some(record.expires_at),
+        )
+        .map_err(|error| {
+            proof_invalid(format!(
+                "device certificate acceptance window is invalid: {error}"
+            ))
+        })?;
+    arkret_signatures::device_pairing::verify_device_pairing_candidate_pop(stored_pop)
+        .map_err(|error| proof_invalid(format!("frozen candidate PoP is invalid: {error}")))?;
+    let proposal = arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal {
+        account_id: signed.account_id.clone(),
+        device_generation: signed.device_generation,
+        delegation_depth: signed.delegation_depth,
+        issuer_device_id: signed.issuer_device_id.clone(),
+        endpoint_subject: signed.endpoint_subject.clone(),
+        candidate_issued_at: signed.candidate_issued_at,
+        not_before: signed.not_before,
+        expires_at: signed.expires_at,
+    };
+    proposal
+        .with_candidate_pop(signed.candidate_pop_signature.clone())
+        .and_then(|with_pop| with_pop.verify())
+        .map_err(|error| {
+            proof_invalid(format!(
+                "device certificate candidate PoP is invalid: {error}"
+            ))
+        })?;
     let context = payload
         .pairing_proof_context
         .as_ref()

@@ -179,16 +179,6 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .post(arkret::create_device_pairing),
         )
         .push(
-            Router::with_path("gate/account/device-pairings/propose")
-                .options(oidc_preflight_handler)
-                .post(arkret::propose_device_pairing),
-        )
-        .push(
-            Router::with_path("gate/account/device-pairings/confirm")
-                .options(oidc_preflight_handler)
-                .post(arkret::confirm_device_pairing),
-        )
-        .push(
             Router::with_path("gate/account/device-pairings/approve")
                 .options(oidc_preflight_handler)
                 .post(arkret::pair_device),
@@ -261,7 +251,17 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
         .push(
             Router::with_path("gate/account/erasure-requests")
                 .options(oidc_preflight_handler)
-                .post(arkret::request_account_erasure),
+                .post(arkret::request_account_erasure)
+                .push(
+                    Router::with_path("recover")
+                        .options(oidc_preflight_handler)
+                        .post(arkret::recover_account_erasure),
+                )
+                .push(
+                    Router::with_path("{request_id}")
+                        .options(oidc_preflight_handler)
+                        .get(arkret::read_account_erasure),
+                ),
         )
         .push(
             Router::with_path("peer/account-status/resolve").post(arkret::resolve_account_status),
@@ -588,6 +588,8 @@ mod private_tcb_surface_tests {
             .0;
         for removed in [
             "gate/account/device-pairing/stages",
+            "gate/account/device-pairings/propose",
+            "gate/account/device-pairings/confirm",
             "internal/device-pairing/stages",
             "internal/device-pairing/confirmations",
             "gate/account/device-pairing/finalizations",

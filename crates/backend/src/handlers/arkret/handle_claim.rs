@@ -213,14 +213,16 @@ fn handle_claim_proof(
         audience: audience.map(|value| Audience::Single(value.to_owned())),
         proof_purpose: Some(proof_purpose),
         signature: None,
-        jws: Some(String::new()),
+        jws: None,
     };
-    proof.jws = Some(
-        arkret_signatures::jws::sign_jws_ed25519(
-            &handle_claim_proof_signing_bytes(&proof)?,
-            signing_key,
-        )
-        .map_err(|error| SessionGrantError::Other(anyhow::anyhow!(error)))?,
-    );
+    let detached_jws = arkret_signatures::jws::sign_jws_ed25519(
+        &handle_claim_proof_signing_bytes(&proof)?,
+        signing_key,
+    )
+    .map_err(|error| SessionGrantError::Other(anyhow::anyhow!(error)))?;
+    let (_, raw_signature) = detached_jws.split_once("..").ok_or_else(|| {
+        SessionGrantError::Other(anyhow::anyhow!("invalid detached JWS signature format"))
+    })?;
+    proof.signature = Some(raw_signature.to_owned());
     Ok(proof)
 }

@@ -122,7 +122,11 @@ fn pending_fixture(
     now: arkret_canonical::Timestamp,
     ttl: jiff::SignedDuration,
     account: &arkret_wire::AccountId,
-) -> (NewDevicePairingPendingRecord, DevicePairingTargetProof) {
+) -> (
+    NewDevicePairingPendingRecord,
+    DevicePairingTargetProof,
+    arkret_models_kernel::device_pairing::DevicePairingCandidatePop,
+) {
     use arkret_models_kernel::device_pairing::UnsignedDevicePairingTargetProof;
     use arkret_models_kernel::governance::agent_artifacts::PublicKey;
     use arkret_signatures::device_pairing::sign_device_pairing_target_proof;
@@ -179,11 +183,32 @@ fn pending_fixture(
         &key,
     )
     .unwrap();
+    let candidate_pop = arkret_signatures::device_pairing::sign_device_pairing_candidate_pop(
+        account.clone(),
+        1,
+        arkret_wire::EndpointSubject::HumanDevice {
+            device_id: proof.device_id.clone(),
+            signing_key: public_key.key.clone(),
+            hpke_key: arkret_signatures::device_pairing::multibase_hpke_key_to_base64url(
+                proof.hpke_key.as_str(),
+            )
+            .unwrap(),
+            algorithms: proof
+                .algorithms
+                .iter()
+                .map(|alg| alg.as_str().to_owned())
+                .collect(),
+        },
+        now,
+        &key,
+    )
+    .unwrap();
     let stage_request = DevicePairingCreateRequestBody {
         device_id: proof.device_id.clone(),
         hpke_key: proof.hpke_key.clone(),
         algorithms: proof.algorithms.clone(),
         target_proof: proof.clone(),
+        candidate_pop: candidate_pop.clone(),
         new_device_public_key: public_key.clone(),
         client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
         display_name: None,
@@ -211,6 +236,7 @@ fn pending_fixture(
             created_at: now,
         },
         proof,
+        candidate_pop,
     )
 }
 
@@ -218,6 +244,7 @@ async fn seed_pending(
     factory: &coauth_storage_postgres::PgRepositoryFactory,
     pending: &NewDevicePairingPendingRecord,
     proof: &DevicePairingTargetProof,
+    candidate_pop: &arkret_models_kernel::device_pairing::DevicePairingCandidatePop,
     now: arkret_canonical::Timestamp,
 ) {
     let mut repo = factory.create().await.unwrap();
@@ -236,6 +263,7 @@ async fn seed_pending(
                     pairing_code: &pending.pairing_code,
                     account_id: &proof.account_id,
                     target_proof: proof,
+                    candidate_pop,
                     request_digest: &Hash::new(arkret_canonical::canonical_sha256(proof).unwrap())
                         .unwrap(),
                     canonical_outcome: b"{\"state\":\"ready_for_claim\"}",
@@ -308,9 +336,9 @@ async fn code_claim_row_wait_cannot_extend_current_device_observation() {
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     ));
     let (account, binding, commit) = authority_fixture();
-    let (pending, proof) =
+    let (pending, proof, candidate_pop) =
         pending_fixture(clock.now(), jiff::SignedDuration::from_mins(10), &account);
-    seed_pending(&factory, &pending, &proof, clock.now()).await;
+    seed_pending(&factory, &pending, &proof, &candidate_pop, clock.now()).await;
     let peer = MockServer::start().await;
     let observation = current_observation(
         &peer,
@@ -368,78 +396,22 @@ async fn code_claim_row_wait_cannot_extend_current_device_observation() {
     assert_eq!(peer.received_requests().await.unwrap().len(), 1);
 }
 
-async fn seed_exchange(
+async fn seed_claim(
     factory: &coauth_storage_postgres::PgRepositoryFactory,
     pending: &NewDevicePairingPendingRecord,
     proof: &DevicePairingTargetProof,
     binding: &arkret_models_identity::SessionGrantDeviceBinding,
     now: arkret_canonical::Timestamp,
 ) {
-    let proposal = EndpointCapabilityProposal {
-        account_id: proof.account_id.clone(),
-        device_generation: binding.device_generation,
-        delegation_depth: 1,
-        issuer_device_id: binding.device_id.clone(),
-        endpoint_subject: arkret_wire::EndpointSubject::HumanDevice {
-            device_id: proof.device_id.clone(),
-            signing_key: pending.new_device_public_key.key.clone(),
-            hpke_key: arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
-                [46; 32],
-            ))
-            .unwrap(),
-            algorithms: vec!["Ed25519".into()],
-        },
-        not_before: now,
-        expires_at: now + jiff::SignedDuration::from_hours(24 * 10),
-    };
     let mut repo = factory.create().await.unwrap();
-    let signature = arkret_signatures::endpoint_auth::sign_endpoint_input(
-        &proposal.signing_input().unwrap(),
-        &[47; 32],
-    )
-    .unwrap();
-    proposal
-        .clone()
-        .with_candidate_pop(signature.clone())
-        .unwrap()
-        .verify()
-        .unwrap();
-    let proposed = DevicePairingExchange {
-        proposal_key: "proposal".into(),
-        confirmation_idempotency_digest: None,
-        candidate_digest: proposal.digest().unwrap(),
-        candidate: proposal.into(),
-        candidate_pop_signature: None,
-    };
-    let signed = DevicePairingExchange {
-        confirmation_idempotency_digest: Some("confirmation".into()),
-        candidate_pop_signature: Some(signature),
-        ..proposed.clone()
-    };
-    let id = &pending.device_pairing_request_id;
     assert!(
         repo.account_handoff()
-            .store_pairing_exchange(id, None, &proposed, now)
-            .await
-            .unwrap()
-    );
-    assert!(
-        !repo
-            .account_handoff()
-            .store_pairing_exchange(id, None, &proposed, now)
-            .await
-            .unwrap()
-    );
-    assert!(
-        repo.account_handoff()
-            .store_pairing_exchange(id, Some(&proposed), &signed, now)
-            .await
-            .unwrap()
-    );
-    assert!(
-        !repo
-            .account_handoff()
-            .store_pairing_exchange(id, Some(&proposed), &signed, now)
+            .claim_device_pairing(
+                &pending.device_pairing_request_id,
+                &proof.account_id,
+                &binding.device_id,
+                now,
+            )
             .await
             .unwrap()
     );
@@ -455,9 +427,9 @@ async fn first_fence_wait(delta: jiff::SignedDuration, ttl: jiff::SignedDuration
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     ));
     let (account, binding, commit) = authority_fixture();
-    let (pending, proof) = pending_fixture(clock.now(), ttl, &account);
-    seed_pending(&factory, &pending, &proof, clock.now()).await;
-    seed_exchange(&factory, &pending, &proof, &binding, clock.now()).await;
+    let (pending, proof, candidate_pop) = pending_fixture(clock.now(), ttl, &account);
+    seed_pending(&factory, &pending, &proof, &candidate_pop, clock.now()).await;
+    seed_claim(&factory, &pending, &proof, &binding, clock.now()).await;
     let peer = MockServer::start().await;
     let observation = current_observation(
         &peer,
@@ -502,7 +474,7 @@ async fn first_fence_wait(delta: jiff::SignedDuration, ttl: jiff::SignedDuration
             .await
             .unwrap();
         assert!(matches!(result, DevicePairingAdmissionReserve::Started(_)));
-        let qualification = require_pairing_first_admission_current(
+        let qualification = admission::require_pairing_first_admission_current(
             &result,
             &observation,
             pending.expires_at,
@@ -552,8 +524,13 @@ async fn first_fence_wait(delta: jiff::SignedDuration, ttl: jiff::SignedDuration
             .reserve_device_pairing_admission(admission.clone(), clock.now())
             .await
             .unwrap();
-        require_pairing_first_admission_current(&result, &fresh, pending.expires_at, clock.now())
-            .unwrap();
+        admission::require_pairing_first_admission_current(
+            &result,
+            &fresh,
+            pending.expires_at,
+            clock.now(),
+        )
+        .unwrap();
         assert!(matches!(result, DevicePairingAdmissionReserve::Started(_)));
         repo.save().await.unwrap();
         clock.advance(jiff::SignedDuration::from_mins(11));
@@ -563,8 +540,13 @@ async fn first_fence_wait(delta: jiff::SignedDuration, ttl: jiff::SignedDuration
             .reserve_device_pairing_admission(admission.clone(), clock.now())
             .await
             .unwrap();
-        require_pairing_first_admission_current(&result, &fresh, pending.expires_at, clock.now())
-            .unwrap();
+        admission::require_pairing_first_admission_current(
+            &result,
+            &fresh,
+            pending.expires_at,
+            clock.now(),
+        )
+        .unwrap();
         let DevicePairingAdmissionReserve::Resume(original) = result else {
             panic!("a durable same-intent fence must resume after both old windows");
         };
@@ -649,10 +631,11 @@ async fn credentials_cannot_outlive_pending_wait(outer_near_bound: bool, first_f
     let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
     let clock = Arc::new(MockClock::new(now));
     let (account, binding, commit) = authority_fixture();
-    let (pending, proof) = pending_fixture(now, jiff::SignedDuration::from_mins(10), &account);
-    seed_pending(&factory, &pending, &proof, now).await;
+    let (pending, proof, candidate_pop) =
+        pending_fixture(now, jiff::SignedDuration::from_mins(10), &account);
+    seed_pending(&factory, &pending, &proof, &candidate_pop, now).await;
     if first_fence {
-        seed_exchange(&factory, &pending, &proof, &binding, now).await;
+        seed_claim(&factory, &pending, &proof, &binding, now).await;
     }
     let verified = verified_outer(now, outer_near_bound);
     let authenticated = AuthenticatedCurrentDevice {
@@ -806,9 +789,9 @@ async fn pairing_authentication_jti_wait_rolls_back_when_outer_or_opaque_expire(
         let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
         let clock = Arc::new(MockClock::new(now));
         let (account, binding, _) = authority_fixture();
-        let (pending, target_proof) =
+        let (pending, target_proof, candidate_pop) =
             pending_fixture(now, jiff::SignedDuration::from_mins(10), &account);
-        seed_pending(&factory, &pending, &target_proof, now).await;
+        seed_pending(&factory, &pending, &target_proof, &candidate_pop, now).await;
         let proof = verified_outer(now, near_outer);
         let authenticated = AuthenticatedCurrentDevice {
             account_id: account,
@@ -868,4 +851,260 @@ async fn pairing_authentication_jti_wait_rolls_back_when_outer_or_opaque_expire(
             "failed authentication must not retain its JTI or pairing effects"
         );
     }
+}
+
+#[tokio::test]
+async fn claim_receipt_outlives_pending_row_and_never_resolves_a_recycled_code() {
+    use coauth_data::account_handoff::PairingClaimLookup;
+    let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+        return;
+    };
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let (account, binding, _) = authority_fixture();
+    let (pending, proof, candidate_pop) =
+        pending_fixture(now, jiff::SignedDuration::from_mins(10), &account);
+    seed_pending(&factory, &pending, &proof, &candidate_pop, now).await;
+    let device = &binding.device_id;
+    let event = binding.authorization_event_id.as_str();
+    let id = &pending.device_pairing_request_id;
+    let mut repo = factory.create().await.unwrap();
+    assert!(matches!(
+        repo.account_handoff()
+            .resolve_pairing_claim(&account, device, "key", event, "body")
+            .await
+            .unwrap(),
+        PairingClaimLookup::New
+    ));
+    assert!(
+        repo.account_handoff()
+            .claim_device_pairing(id, &account, device, now)
+            .await
+            .unwrap()
+    );
+    repo.account_handoff()
+        .save_pairing_claim(&account, device, "key", event, "body", id)
+        .await
+        .unwrap();
+    repo.save().await.unwrap();
+
+    let mut repo = factory.create().await.unwrap();
+    assert!(matches!(
+        repo.account_handoff().resolve_pairing_claim(&account, device, "key", event, "body").await.unwrap(),
+        PairingClaimLookup::Replay(original) if original.device_pairing_request_id == *id
+    ));
+    assert!(matches!(
+        repo.account_handoff()
+            .resolve_pairing_claim(&account, device, "key", event, "changed")
+            .await
+            .unwrap(),
+        PairingClaimLookup::Conflict
+    ));
+    assert!(matches!(
+        repo.account_handoff()
+            .resolve_pairing_claim(&account, device, "key", "replacement", "body")
+            .await
+            .unwrap(),
+        PairingClaimLookup::Unavailable
+    ));
+    repo.save().await.unwrap();
+    let mut conn = coauth_storage_postgres::pool::get_connection(&pool)
+        .await
+        .unwrap();
+    // Simulate collection and code reuse while keeping the same eight-character code.
+    diesel::sql_query(
+        "UPDATE device_pairing_pending SET device_pairing_request_id=$2, claimed_by_device_id=NULL
+         WHERE device_pairing_request_id=$1",
+    )
+    .bind::<diesel::sql_types::Text, _>(id.as_str())
+    .bind::<diesel::sql_types::Text, _>(
+        "device_pairing_request:01999999-0000-7000-8000-000000000048",
+    )
+    .execute(&mut conn)
+    .await
+    .unwrap();
+    drop(conn);
+    let mut repo = factory.create().await.unwrap();
+    assert!(matches!(
+        repo.account_handoff()
+            .resolve_pairing_claim(&account, device, "key", event, "body")
+            .await
+            .unwrap(),
+        PairingClaimLookup::Unavailable
+    ));
+    assert!(matches!(
+        repo.account_handoff()
+            .resolve_pairing_claim(&account, device, "new", event, "body")
+            .await
+            .unwrap(),
+        PairingClaimLookup::New
+    ));
+    repo.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn pairing_three_crash_points_and_concurrent_dual_device_approval_produce_one_terminal_commit()
+ {
+    let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+        return;
+    };
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let (account, binding, _) = authority_fixture();
+    let (pending, proof, candidate_pop) =
+        pending_fixture(now, jiff::SignedDuration::from_mins(10), &account);
+    seed_pending(&factory, &pending, &proof, &candidate_pop, now).await;
+
+    let winner_req = b"{\"approver\":\"device-a\",\"intent\":1}".to_vec();
+    let winner_digest = Hash::new(arkret_canonical::sha256_digest(&winner_req)).unwrap();
+    let loser_req = b"{\"approver\":\"device-b\",\"intent\":2}".to_vec();
+    let loser_digest = Hash::new(arkret_canonical::sha256_digest(&loser_req)).unwrap();
+    let other_device =
+        arkret_wire::DeviceId::new("ak:device:01999999-0000-7000-8000-000000000099").unwrap();
+
+    let winner_admission = NewDevicePairingAdmission {
+        device_pairing_request_id: pending.device_pairing_request_id.clone(),
+        pairing_code: pending.pairing_code.clone(),
+        approving_account_id: account.clone(),
+        approving_device_id: binding.device_id.clone(),
+        canonical_request_digest: winner_digest.clone(),
+        canonical_request_bytes: winner_req.clone(),
+        authorize_event_bytes: b"{\"event\":\"device.authorize\"}".to_vec(),
+        authorize_event_id: binding.authorization_event_id.clone(),
+    };
+    let loser_admission = NewDevicePairingAdmission {
+        device_pairing_request_id: pending.device_pairing_request_id.clone(),
+        pairing_code: pending.pairing_code.clone(),
+        approving_account_id: account.clone(),
+        approving_device_id: other_device,
+        canonical_request_digest: loser_digest,
+        canonical_request_bytes: loser_req,
+        authorize_event_bytes: b"{\"event\":\"device.authorize.competing\"}".to_vec(),
+        authorize_event_id: binding.authorization_event_id.clone(),
+    };
+
+    // Crash point 1 & concurrent dual-device QR direct approval race:
+    // Both devices race on an unclaimed ready_for_claim row; exactly one wins Started.
+    let f1 = factory.clone();
+    let f2 = factory.clone();
+    let w = winner_admission.clone();
+    let l = loser_admission.clone();
+    let (r1, r2) = tokio::join!(
+        async move {
+            let mut repo = f1.create().await.unwrap();
+            let res = repo
+                .account_handoff()
+                .reserve_device_pairing_admission(w, now)
+                .await
+                .unwrap();
+            repo.save().await.unwrap();
+            res
+        },
+        async move {
+            let mut repo = f2.create().await.unwrap();
+            let res = repo
+                .account_handoff()
+                .reserve_device_pairing_admission(l, now)
+                .await
+                .unwrap();
+            repo.save().await.unwrap();
+            res
+        }
+    );
+    let (winner_chosen, started_count, conflict_count) = match (&r1, &r2) {
+        (
+            DevicePairingAdmissionReserve::Started(_),
+            DevicePairingAdmissionReserve::DuplicateConflict,
+        ) => (winner_admission.clone(), 1, 1),
+        (
+            DevicePairingAdmissionReserve::DuplicateConflict,
+            DevicePairingAdmissionReserve::Started(_),
+        ) => (loser_admission.clone(), 1, 1),
+        other => panic!("unexpected concurrent reserve outcomes: {other:?}"),
+    };
+    assert_eq!(started_count, 1);
+    assert_eq!(conflict_count, 1);
+
+    // Restart at crash point 1 (before PCR commit): exact winner resumes SubmissionPending.
+    let mut repo = factory.create().await.unwrap();
+    let resumed_1 = repo
+        .account_handoff()
+        .reserve_device_pairing_admission(winner_chosen.clone(), now)
+        .await
+        .unwrap();
+    assert!(matches!(
+        resumed_1,
+        DevicePairingAdmissionReserve::Resume(ref rec)
+            if rec.state == DevicePairingAdmissionState::SubmissionPending
+    ));
+    repo.cancel().await.unwrap();
+
+    // Crash point 2 (PCR commit recorded, before local terminal completion):
+    let commit_bytes = b"{\"commit_id\":\"ak:commit:1\"}".to_vec();
+    let commit_digest = Hash::new(arkret_canonical::sha256_digest(&commit_bytes)).unwrap();
+    let mut repo = factory.create().await.unwrap();
+    assert!(
+        repo.account_handoff()
+            .record_device_pairing_commit(
+                &pending.device_pairing_request_id,
+                &winner_chosen.canonical_request_digest,
+                &commit_bytes,
+                &commit_digest,
+                now,
+            )
+            .await
+            .unwrap()
+    );
+    repo.save().await.unwrap();
+
+    // Restart at crash point 2: exact winner resumes CommitRecorded with identical commit bytes.
+    let mut repo = factory.create().await.unwrap();
+    let resumed_2 = repo
+        .account_handoff()
+        .reserve_device_pairing_admission(winner_chosen.clone(), now)
+        .await
+        .unwrap();
+    assert!(matches!(
+        resumed_2,
+        DevicePairingAdmissionReserve::Resume(ref rec)
+            if rec.state == DevicePairingAdmissionState::CommitRecorded
+                && rec.recorded_commit_bytes.as_deref() == Some(commit_bytes.as_slice())
+    ));
+    repo.cancel().await.unwrap();
+
+    // Crash point 3 (terminal completion saved, HTTP response lost):
+    let outcome_bytes = b"{\"authorized\":true}".to_vec();
+    let mut repo = factory.create().await.unwrap();
+    let completed = repo
+        .account_handoff()
+        .complete_device_pairing_admission(
+            &pending.device_pairing_request_id,
+            &winner_chosen.canonical_request_digest,
+            &proof.device_id,
+            &winner_chosen.authorize_event_id,
+            &outcome_bytes,
+            now,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        completed,
+        DevicePairingAdmissionCommit::Completed(ref b) if b == &outcome_bytes
+    ));
+    repo.save().await.unwrap();
+
+    // Restart after crash point 3 (even past original TTL): exact winner replays identical terminal
+    // bytes.
+    let after_ttl = now + jiff::SignedDuration::from_mins(25);
+    let mut repo = factory.create().await.unwrap();
+    let replayed = repo
+        .account_handoff()
+        .reserve_device_pairing_admission(winner_chosen, after_ttl)
+        .await
+        .unwrap();
+    assert!(matches!(
+        replayed,
+        DevicePairingAdmissionReserve::Replay(ref b) if b == &outcome_bytes
+    ));
+    repo.cancel().await.unwrap();
 }

@@ -422,10 +422,9 @@ pub async fn account_onboarding_state(
 ) -> Result<Json<AccountOnboardingState>, ArkretRouteError> {
     let (grant, _dpop) = authenticate_account_handoff_state(req, depot).await?;
     let observed_at = make_clock().now();
-    let account_subject = account_subject(
-        &crate::services::station_trust::owning_station_id_for(&depot.arkret_config()?),
-        grant.local_account_id,
-    )?;
+    let owning_station_id =
+        crate::services::station_trust::owning_station_id_for(&depot.arkret_config()?);
+    let account_subject = account_subject(&owning_station_id, grant.local_account_id)?;
     let mut repo = depot.read_repo().await?;
     let creation = repo
         .account_handoff()
@@ -438,12 +437,29 @@ pub async fn account_onboarding_state(
     }
     let goal = AccountOnboardingGoal::CompleteIdentity;
     repo.cancel().await.ok();
+    let current_endpoint_auth_bundle = match &binding {
+        AccountHandoffBinding::Bound { principal_id, .. } => {
+            let account_id =
+                arkret_wire::AccountId::new(principal_id.clone(), owning_station_id.clone());
+            Some(
+                super::session_grant::acquire_private_current_endpoint_auth_bundle(
+                    depot,
+                    &account_id,
+                    observed_at,
+                )
+                .await?,
+            )
+        }
+        AccountHandoffBinding::IdentityCreationActive { .. }
+        | AccountHandoffBinding::IdentityCreationBusy { .. } => None,
+    };
     let snapshot = AccountOnboardingState {
         handoff_request_id: grant.request_id,
         account_subject,
         observed_at,
         binding,
         goal,
+        current_endpoint_auth_bundle,
     };
     snapshot.validate()?;
     let (binding_state, lease_state) = match &snapshot.binding {

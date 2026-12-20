@@ -168,7 +168,7 @@ pub(crate) async fn author_and_enqueue_prepared_transition(
             station_id: binding.account_id.station_id.clone(),
         },
         principal_control_realm_id: binding.principal_control_realm_id.clone(),
-        binding_version: binding.binding_version,
+        binding_revision: binding.binding_revision,
         status_sequence: current.as_ref().map_or(1, |head| head.status_sequence + 1),
         previous_account_status_record_id: current
             .as_ref()
@@ -260,7 +260,7 @@ pub fn validate_transition_plan(
         || binding.principal_id != record.account_id.principal_id
         || binding.account_id.station_id != record.account_id.station_id
         || binding.principal_control_realm_id != record.principal_control_realm_id
-        || binding.binding_version != record.binding_version
+        || binding.binding_revision != record.binding_revision
         || binding.binding_receipt.account_authority_id != record.account_authority_id
         || plan.local_account_id.as_str() != user.id.to_string()
         || record.status != target_status

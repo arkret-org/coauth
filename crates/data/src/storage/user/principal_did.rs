@@ -25,7 +25,7 @@ pub struct VerifiedPrincipalDidBindingInput {
     /// attestations bind to this exact Account Authority identity.
     pub accepted_id: arkret_identifiers::DidCoreId,
     /// Monotonic private Account Authority binding generation.
-    pub binding_version: u64,
+    pub binding_revision: u64,
     /// Digest of the complete authority-signed binding receipt that installed
     /// this generation.
     pub binding_receipt_digest: arkret_identifiers::Hash,

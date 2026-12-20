@@ -141,7 +141,7 @@ pub async fn issue_controller_gate_attestation(
         head.status_sequence == 1 && head.previous_account_status_record_id.is_none()
     }) {
         default_basis_for_locked_head(
-            binding.binding_version,
+            binding.binding_revision,
             binding.binding_receipt_digest.clone(),
             &binding.account_id,
             &binding.principal_control_realm_id,
@@ -256,7 +256,7 @@ pub async fn issue_controller_gate_attestation(
 /// No registered Event/checkpoint source is available for the strict branch;
 /// record identity and digest must never be cast into those wire members.
 fn default_basis_for_locked_head(
-    binding_version: u64,
+    binding_revision: u64,
     binding_receipt_digest: arkret_identifiers::Hash,
     account: &arkret_wire::AccountId,
     pcr: &arkret_identifiers::RealmId,
@@ -271,7 +271,7 @@ fn default_basis_for_locked_head(
             && head.account_id == *account
             && head.principal_control_realm_id == *pcr
             && head.account_authority_id == *authority
-            && head.binding_version == binding_version
+            && head.binding_revision == binding_revision
     });
     if !is_initial || user_status != AccountStatus::Active {
         return Err(ArkretRouteError::coded(
@@ -281,7 +281,7 @@ fn default_basis_for_locked_head(
         ));
     }
     Ok(ControllerAccountGateBasis::AccountBindingDefault {
-        binding_version,
+        binding_revision,
         binding_receipt_digest,
     })
 }

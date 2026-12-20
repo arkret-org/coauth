@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use coauth_data::personal::session::PersonalSessionOwner;
 use coauth_data::{Clock, RepositoryAccess};
 use coauth_principal::ConnectorAdmin;
@@ -656,7 +658,7 @@ async fn native_admin_for_token(
         .unwrap(),
         binding_receipt: receipt,
         accepted_id: audience.clone(),
-        binding_version: 1,
+        binding_revision: 1,
         account_id: coauth_storage_postgres::test_utils::account_id(
             principal_id.as_str(),
             audience.as_str(),

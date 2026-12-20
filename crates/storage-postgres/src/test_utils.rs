@@ -230,15 +230,17 @@ async fn verify_schema_fingerprint(connection: &mut AsyncPgConnection, database_
         "SELECT to_regclass('public.users') IS NOT NULL
            AND to_regclass('public.queue_workers') IS NOT NULL
            AND to_regclass('public.queue_jobs') IS NOT NULL
-           AND to_regclass('public.device_pairing_proposal_key') IS NOT NULL
-           AND to_regclass('public.device_pairing_confirmation_key') IS NOT NULL
+           AND to_regclass('public.device_pairing_claim_receipts') IS NOT NULL
            AND EXISTS (SELECT FROM information_schema.columns
                         WHERE table_schema='public' AND table_name='device_pairing_pending'
                           AND column_name='claimed_by_device_id' AND data_type='text')
+           AND EXISTS (SELECT FROM information_schema.columns
+                        WHERE table_schema='public' AND table_name='device_pairing_pending'
+                          AND column_name='candidate_pop' AND data_type='jsonb')
            AND EXISTS (SELECT FROM pg_constraint
                         WHERE conrelid=to_regclass('public.account_handoff_grants')
                           AND conname='account_handoff_grants_allowed_operations_closed'
-                          AND pg_get_constraintdef(oid) LIKE '%ak.gate.account.device_pairing.command.create.v1%')
+                          AND pg_get_constraintdef(oid) LIKE '%ak.gate.account.erasure_request.command.create.v1%')
            AS present",
     )
     .get_result::<SchemaPresence>(&mut *connection)
@@ -486,7 +488,7 @@ pub fn verified_principal_binding_input(
         // scoped to; the Account Authority that accepted it is carried by the
         // receipt.
         accepted_id: audience_id,
-        binding_version: 1,
+        binding_revision: 1,
         binding_receipt_digest: arkret_identifiers::Hash::new(format!("sha256:{}", "b".repeat(64)))
             .unwrap(),
         account_id,

@@ -115,7 +115,7 @@ mod tests {
             "display_name": "Laptop",
             "risk_level": "high",
             "mfa_state": "required",
-            "registered_at": "2026-05-09T12:00:00Z",
+            "registered_at": "2026-05-09T12:00:00.000Z",
             "revoked_at": null
         }))
         .unwrap();
