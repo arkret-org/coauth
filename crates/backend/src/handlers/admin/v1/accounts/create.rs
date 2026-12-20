@@ -8,8 +8,6 @@ use arkret_wire::{ConsentScope, DidCoreId};
 use coauth_config::ArkretConfig;
 use coauth_data::audit::{AdminOperation, NewAdminOperationLog};
 use coauth_data::{BoxClock, BoxRepository};
-use coauth_principal::ConnectorProvisionRequest;
-use jiff::SignedDuration;
 use rand::distributions::{Alphanumeric, DistString};
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -92,11 +90,6 @@ pub async fn add_account(
 
     // Admin creation persists only the service account. Principal identity
     // onboarding remains a separate client-signed flow.
-
-    station
-        .provision_user(&ConnectorProvisionRequest::new(&user.localpart, &user.sub))
-        .await
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
 
     crate::handlers::admin::audit_helper::record_admin_operation(
         &mut repo,

@@ -6,7 +6,6 @@ use std::str::FromStr as _;
 
 use coauth_data::RepositoryAccess;
 use coauth_data::audit::AdminOperation;
-use coauth_data::queue::{ProvisionUserJob, QueueJobRepositoryExt as _};
 use coauth_data::user::UserEmailFilter;
 use salvo::http::StatusCode;
 use salvo::prelude::*;
@@ -92,11 +91,6 @@ pub async fn add_email(
         .add(&mut rng, &clock, &owner, body.email)
         .await?;
 
-    // Enqueue a provisioning job so downstream systems pick up the change
-    repo.queue_job()
-        .schedule_job(&mut rng, &clock, ProvisionUserJob::new_for_id(owner.id))
-        .await?;
-
     crate::handlers::admin::audit_helper::record_admin_operation(
         &mut repo,
         &mut rng,
@@ -138,13 +132,7 @@ pub async fn delete_email(req: &mut Request, depot: &Depot) -> AppResult<StatusC
 
     let user_id = entry.user_id;
     let email = entry.email.clone();
-    let provision_job = ProvisionUserJob::new_for_id(user_id);
     repo.user_email().remove(entry).await?;
-
-    // Notify downstream systems about the change
-    repo.queue_job()
-        .schedule_job(&mut rng, &clock, provision_job)
-        .await?;
 
     crate::handlers::admin::audit_helper::record_admin_operation(
         &mut repo,

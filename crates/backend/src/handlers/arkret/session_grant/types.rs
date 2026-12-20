@@ -2,7 +2,7 @@ use arkret_canonical::Timestamp;
 use arkret_identifiers::{DidCoreId, SessionGrantId};
 use coauth_data::SessionGrant;
 use salvo::http::StatusCode;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionGrantTarget {
@@ -51,15 +51,6 @@ impl From<SessionGrant> for SessionGrantRecord {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct PatchPrimaryHandlePreferenceRequestBody {
-    #[serde(
-        default,
-        deserialize_with = "serde_with::rust::double_option::deserialize"
-    )]
-    pub primary_handle: Option<Option<String>>,
-}
-
 /// HTTP status the Spec registry assigns `code` in a given entry context.
 ///
 /// `error-code-registry.json` carries `http_status_by_context` for the account
@@ -73,12 +64,4 @@ pub(crate) fn account_lifecycle_status(
 ) -> StatusCode {
     StatusCode::from_u16(code.http_status_in(context))
         .expect("registry http statuses are valid HTTP status codes")
-}
-
-#[derive(Debug, Serialize)]
-pub struct PrimaryHandlePreferenceOutcome {
-    pub primary_handle: Option<String>,
-    #[serde(serialize_with = "arkret_canonical::serialize_canonical_timestamp")]
-    pub effective_at: Timestamp,
-    pub source_claim_id: Option<String>,
 }

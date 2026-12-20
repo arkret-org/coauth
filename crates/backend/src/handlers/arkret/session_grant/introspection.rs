@@ -370,19 +370,17 @@ pub(super) async fn inspect_input(
                 && let Some(event) = view.current_key_authorization.reducer_input()
                 && let Ok(current) =
                     arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(event)
-                && let Some(retained) = inspection.agent_fact(
-                    crate::handlers::account::agents::resolve_retained_agent_pairing(
-                        repo,
+                && let Some(authorization) = inspection.agent_fact(
+                    crate::handlers::account::agents::current_agent_authorization(
                         view,
                         reference,
                         grant.subject_id.as_str(),
                         current.verification_method.as_str(),
-                    )
-                    .await,
+                    ),
                 )?
             {
                 key_alive = crate::handlers::account::agents::validate_authoritative_agent_session_evidence(
-                    &retained,
+                    &authorization,
                     view,
                     &payload.scopes,
                     &depot.encrypter()?,

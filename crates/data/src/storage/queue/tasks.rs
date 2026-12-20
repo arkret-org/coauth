@@ -182,129 +182,10 @@ impl InsertableJob for AccountStatusPublicationJob {
     const QUEUE_NAME: &'static str = "account-status-publication";
 }
 
-/// A job to provision the user on the `Station`.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct ProvisionUserJob {
-    user_id: Ulid,
-    set_display_name: Option<String>,
-    #[serde(default)]
-    set_avatar_url: Option<String>,
-    #[serde(default)]
-    admin: bool,
-}
-
-impl ProvisionUserJob {
-    /// Create a new job to provision the user on the `Station`.
-    #[must_use]
-    pub fn new(user: &User) -> Self {
-        Self {
-            user_id: user.id,
-            set_display_name: None,
-            set_avatar_url: None,
-            admin: false,
-        }
-    }
-
-    #[doc(hidden)]
-    #[must_use]
-    pub fn new_for_id(user_id: Ulid) -> Self {
-        Self {
-            user_id,
-            set_display_name: None,
-            set_avatar_url: None,
-            admin: false,
-        }
-    }
-
-    /// Set the display name of the user.
-    #[must_use]
-    pub fn set_display_name(mut self, display_name: String) -> Self {
-        self.set_display_name = Some(display_name);
-        self
-    }
-
-    /// Set the avatar URL of the user.
-    #[must_use]
-    pub fn set_avatar_url(mut self, avatar_url: String) -> Self {
-        self.set_avatar_url = Some(avatar_url);
-        self
-    }
-
-    /// Mark the user as an admin on the `Station`.
-    #[must_use]
-    pub fn set_admin(mut self) -> Self {
-        self.admin = true;
-        self
-    }
-
-    /// Get the display name to be set.
-    #[must_use]
-    pub fn display_name_to_set(&self) -> Option<&str> {
-        self.set_display_name.as_deref()
-    }
-
-    /// Get the avatar URL to be set.
-    #[must_use]
-    pub fn avatar_url_to_set(&self) -> Option<&str> {
-        self.set_avatar_url.as_deref()
-    }
-
-    /// Whether the user should be made admin on the `Station`.
-    #[must_use]
-    pub fn is_admin(&self) -> bool {
-        self.admin
-    }
-
-    /// The ID of the user to provision.
-    #[must_use]
-    pub fn user_id(&self) -> Ulid {
-        self.user_id
-    }
-}
-
-impl InsertableJob for ProvisionUserJob {
-    const QUEUE_NAME: &'static str = "provision-user";
-}
-
-/// A job which syncs the list of devices of a user with the `Station`
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct SyncDevicesJob {
-    user_id: Ulid,
-}
-
-impl SyncDevicesJob {
-    /// Create a new job to sync the list of devices of a user with the
-    /// `Station`
-    #[must_use]
-    pub fn new(user: &User) -> Self {
-        Self { user_id: user.id }
-    }
-
-    /// Create a new job to sync the list of devices of a user with the
-    /// `Station` for the given user ID
-    ///
-    /// This is useful to use in cases where the [`User`] object isn't loaded
-    #[must_use]
-    pub fn new_for_id(user_id: Ulid) -> Self {
-        Self { user_id }
-    }
-
-    /// The ID of the user to sync the devices for
-    #[must_use]
-    pub fn user_id(&self) -> Ulid {
-        self.user_id
-    }
-}
-
-impl InsertableJob for SyncDevicesJob {
-    const QUEUE_NAME: &'static str = "sync-devices";
-}
-
 /// A job to deactivate and lock a user
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DeactivateUserJob {
     user_id: Ulid,
-    principal_erase: bool,
 }
 
 impl DeactivateUserJob {
@@ -313,25 +194,15 @@ impl DeactivateUserJob {
     /// # Parameters
     ///
     /// * `user` - The user to deactivate
-    /// * `principal_erase` - Whether to erase the user from the `Station`
     #[must_use]
-    pub fn new(user: &User, principal_erase: bool) -> Self {
-        Self {
-            user_id: user.id,
-            principal_erase,
-        }
+    pub fn new(user: &User) -> Self {
+        Self { user_id: user.id }
     }
 
     /// The ID of the user to deactivate
     #[must_use]
     pub fn user_id(&self) -> Ulid {
         self.user_id
-    }
-
-    /// Whether to erase the user from the `Station`
-    #[must_use]
-    pub fn principal_erase(&self) -> bool {
-        self.principal_erase
     }
 }
 

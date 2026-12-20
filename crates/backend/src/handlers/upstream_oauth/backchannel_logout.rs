@@ -1,10 +1,9 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
+use coauth_data::UpstreamOAuthProvider;
 use coauth_data::oauth::OAuthSessionFilter;
-use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
 use coauth_data::upstream_oauth::{UpstreamOAuthSessionFilter, provider};
 use coauth_data::user::BrowserSessionFilter;
-use coauth_data::{Pagination, UpstreamOAuthProvider};
 use coauth_jose::claims::{self, Claim, TimeOptions};
 use coauth_jose::jwt::JwtDecodeError;
 use coauth_oauth_types::errors::{ClientError, ClientErrorCode};
@@ -142,7 +141,6 @@ pub async fn post(req: &mut Request, depot: &mut Depot) -> Result<(), RouteError
         .param("provider_id")
         .ok_or(RouteError::ProviderNotFound)?;
     let clock = crate::handlers::account::make_clock();
-    let mut rng = crate::handlers::account::make_rng();
     let mut repo = depot.repo().await?;
     let metadata_cache = depot.metadata_cache()?;
     let client = depot.http_client()?;
@@ -260,25 +258,6 @@ pub async fn post(req: &mut Request, depot: &mut Depot) -> Result<(), RouteError
             let browser_session_filter = BrowserSessionFilter::new()
                 .authenticated_by_upstream_sessions_only(auth_session_filter);
 
-            // We need to loop through all the browser sessions to find all the
-            // users affected so that we can trigger a device sync job for them
-            let mut cursor = Pagination::first(1000);
-            let mut user_ids = HashSet::new();
-            loop {
-                let browser_sessions = repo
-                    .browser_session()
-                    .list(browser_session_filter, cursor)
-                    .await?;
-                for edge in browser_sessions.edges {
-                    user_ids.insert(edge.node.user.id);
-                    cursor = cursor.after(edge.cursor);
-                }
-
-                if !browser_sessions.has_next_page {
-                    break;
-                }
-            }
-
             let browser_sessions_affected = repo
                 .browser_session()
                 .finish_bulk(&clock, browser_session_filter.active_only())
@@ -296,12 +275,6 @@ pub async fn post(req: &mut Request, depot: &mut Depot) -> Result<(), RouteError
             tracing::info!(
                 "Finished {browser_sessions_affected} browser sessions and {oauth_sessions_affected} OAuth sessions"
             );
-
-            for user_id in user_ids {
-                tracing::info!(user.id = %user_id, "Queueing a device sync job for user");
-                let job = SyncDevicesJob::new_for_id(user_id);
-                repo.queue_job().schedule_job(&mut rng, &clock, job).await?;
-            }
         }
     }
 

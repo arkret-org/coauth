@@ -7,8 +7,6 @@ use coauth_data::{
 use coauth_keyring::Keyring;
 use coauth_oauth_types::errors::{ClientError, ClientErrorCode};
 use coauth_oauth_types::requests::{AccessTokenRequest, AccessTokenResponse};
-use coauth_principal::ConnectorAdmin;
-use coauth_templates::Templates;
 use opentelemetry::metrics::Counter;
 use opentelemetry::{Key, KeyValue};
 use rand_chacha::ChaChaRng;
@@ -116,9 +114,6 @@ pub(crate) enum RouteError {
 
     #[error("device code grant was already exchanged")]
     DeviceCodeExchanged,
-
-    #[error("failed to provision device")]
-    ProvisionDeviceFailed(#[source] anyhow::Error),
 }
 
 impl Scribe for RouteError {
@@ -131,8 +126,7 @@ impl Scribe for RouteError {
             Self::Internal(_)
             | Self::ClientCredentialsVerification { .. }
             | Self::NoSuchBrowserSession(_)
-            | Self::NoSuchOAuthSession(_)
-            | Self::ProvisionDeviceFailed(_) => {
+            | Self::NoSuchOAuthSession(_) => {
                 res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
                 res.render(Json(ClientError::from(ClientErrorCode::ServerError)));
             }
@@ -242,9 +236,6 @@ impl From<AuthorizationCodeExchangeError> for RouteError {
                 Self::NoSuchBrowserSession(id)
             }
             AuthorizationCodeExchangeError::NoSuchOAuthSession(id) => Self::NoSuchOAuthSession(id),
-            AuthorizationCodeExchangeError::ProvisionDeviceFailed(err) => {
-                Self::ProvisionDeviceFailed(err)
-            }
             AuthorizationCodeExchangeError::Repository(err) => Self::Internal(Box::new(err)),
             AuthorizationCodeExchangeError::Internal(err) => Self::Internal(err),
         }
@@ -291,7 +282,6 @@ impl From<DeviceCodeExchangeError> for RouteError {
             DeviceCodeExchangeError::DeviceCodeRejected => Self::DeviceCodeRejected,
             DeviceCodeExchangeError::DeviceCodeExchanged => Self::DeviceCodeExchanged,
             DeviceCodeExchangeError::NoSuchBrowserSession(id) => Self::NoSuchBrowserSession(id),
-            DeviceCodeExchangeError::ProvisionDeviceFailed(err) => Self::ProvisionDeviceFailed(err),
             DeviceCodeExchangeError::Repository(err) => Self::Internal(Box::new(err)),
             DeviceCodeExchangeError::Internal(err) => Self::Internal(err),
         }
@@ -348,18 +338,12 @@ async fn handle_post(
         .get::<ArkretConfig>("arkret_config")
         .cloned()
         .unwrap_or_default();
-    let station = depot
-        .get::<Arc<dyn ConnectorAdmin>>("station_admin")
-        .expect("ConnectorAdmin not found in depot");
     let site_config = depot
         .get::<SiteConfig>("site_config")
         .expect("SiteConfig not found in depot");
     let encrypter = depot
         .get::<coauth_keyring::Encrypter>("encrypter")
         .expect("Encrypter not found in depot");
-    let templates = depot
-        .get::<Templates>("templates")
-        .expect("Templates not found in depot");
     let repo_factory = depot
         .get::<BoxRepositoryFactory>("box_repository_factory")
         .expect("BoxRepositoryFactory not found in depot");
@@ -442,8 +426,6 @@ async fn handle_post(
                 &arkret_config,
                 site_config,
                 repo,
-                station,
-                templates,
                 user_agent,
             )
             .await?;
@@ -490,7 +472,6 @@ async fn handle_post(
                 &arkret_config,
                 site_config,
                 repo,
-                station,
                 user_agent,
             )
             .await?;

@@ -126,7 +126,7 @@ async fn reserve_issue_operation(
     match reserved {
         SessionGrantReserveOutcome::Reserved(operation) => {
             if let SessionGrantRequestBody::Agent(agent) = body {
-                validate_agent_before_reservation(depot, &mut repo, agent, holder_jkt).await?;
+                validate_agent_before_reservation(depot, agent, holder_jkt).await?;
             }
             // The reservation must be durable before any OIDC code, handoff or
             // agent proof can be consumed in a later transaction.
@@ -1236,7 +1236,6 @@ async fn consume_agent_replay_dpop(
 
 async fn validate_agent_before_reservation(
     depot: &Depot,
-    repo: &mut coauth_data::BoxRepository,
     body: &AgentSessionGrantRequestBody,
     holder_jkt: &str,
 ) -> Result<(), ArkretRouteError> {
@@ -1259,18 +1258,9 @@ async fn validate_agent_before_reservation(
     )
     .await
     .map_err(reject)?;
-    authenticate_agent_issue_proof(
-        repo,
-        &*clock,
-        &urls,
-        &config,
-        &depot.encrypter()?,
-        &view,
-        body,
-    )
-    .await
-    .map(|_| ())
-    .map_err(reject)
+    authenticate_agent_issue_proof(&*clock, &urls, &config, &depot.encrypter()?, &view, body)
+        .map(|_| ())
+        .map_err(reject)
 }
 
 /// AKP-0008 §4.6 agent runtime authentication branch. Validates the

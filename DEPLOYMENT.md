@@ -36,8 +36,11 @@ secrets:
   master_key_file: /run/secrets/coauth_runtime_keys_master_key
 arkret:
   trust_domain: ak:trust_domain:acme.example
+  owning_station: coland
   stations:
   - name: coland
+    trust_domain: ak:trust_domain:coland.acme.example
+    internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
     endpoint: https://coland.acme.example/
     embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
 ```
@@ -57,12 +60,9 @@ CREATE ROLE coauth WITH LOGIN PASSWORD 'changeme';
 CREATE DATABASE coauth OWNER coauth;
 SQL
 
-# Run migrations (Diesel)
-diesel setup --database-url "$DATABASE_URL"
-diesel migration run --database-url "$DATABASE_URL"
+# Apply the migrations embedded in the service binary.
+/usr/local/bin/coauth database migrate --config /etc/coauth/config.yaml
 ```
-
-Migrations are idempotent and located under `crates/storage-postgres/migrations/`.
 
 ### Backup / restore
 
@@ -78,34 +78,11 @@ For PITR-class recovery use `pg_basebackup` + WAL archiving; see PostgreSQL ops 
 
 ## Helm deployment
 
-A reference chart lives at `charts/coauth/` with values defaults at `charts/coauth/values.yaml`:
-
-```sh
-kubectl create secret generic coauth-db \
-  --namespace arkret-system \
-  --from-literal=url="postgres://coauth:$(vault read -field=password secret/coauth/db)@pg.acme.example/coauth"
-
-helm upgrade --install coauth charts/coauth \
-  --namespace arkret-system --create-namespace \
-  --set database.urlSecret=coauth-db \
-  --set image.tag=$(git rev-parse --short HEAD)
-```
-
-Defaults:
-- `replicaCount: 3`
-- `service.port: 8080`
-- `resources.requests.memory: 256Mi`
-- `livenessProbe: /healthz`, `readinessProbe: /readyz`
-- `podDisruptionBudget.enabled: true`
-- `autoscaling.enabled: false` (enable HPA explicitly)
-- `networkPolicy.enabled: false` (enable and fill ingress/egress CIDRs per cluster)
-
-External Postgres is REQUIRED — chart does not bundle a database.
-
-NetworkPolicy application egress is default-deny when enabled without explicit
-CIDRs. Add Postgres, upstream OIDC, and coland CIDR blocks through
-`networkPolicy.egress.{postgresCidrs,oidcProviderCidrs,colandCidrs}`; DNS egress
-is enabled for the cluster DNS pods by default.
+Check `charts/coauth/` against the deployment before rollout. Mount the encrypted
+KeyStore on durable shared storage and mount its master key and the internal
+authority channel secret from the secret manager. Run a single initial server
+with `--first-provisioning`. After the bundle exists, remove that flag before
+scaling out. Verify that replacement pods read the same bundle.
 
 ## Operational hooks
 

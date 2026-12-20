@@ -1,32 +1,11 @@
-//! Database-backed [`ConnectorAdmin`] for coauth's account/profile facade.
-//!
-//! Replaces the former in-memory connector mock, whose
-//! non-persistent state lost all accounts on every coauth restart and made the
-//! OIDC token-exchange device upsert fail with "No account found" (a
-//! `session-grants` 500 when logging back into a pre-existing account).
-//!
-//! coauth's own persistent `users` table is the authoritative account store —
-//! registration, profile updates and lifecycle changes write it directly (see
-//! `services::user_profile` / `services::user_admin`). This adapter therefore:
-//!
-//! * resolves reads (`query_user`, `is_handle_available`) straight from `users`, so the value is
-//!   always the real, persisted profile; and
-//! * treats the account/device *mutation* hooks as no-ops — they exist to mirror state into a
-//!   downstream principal projection, but here there is no separate projection to keep (the device
-//!   set has no reader: the admin device list aggregates session grants, and coland is the
-//!   authoritative device store).
-//!
-//! The result removes the mock-vs-real divergence entirely: a single source of
-//! truth (`users`), persistent across restarts, no shadow state to drift.
-
-use std::collections::HashSet;
+//! Local account directory and signed lifecycle publication gateway.
 
 use anyhow::Context as _;
 use async_trait::async_trait;
 use coauth_config::{ArkretConfig, StationConfig};
 use coauth_data::{BoxRepositoryFactory, RepositoryAccess};
 use coauth_principal::{
-    ConnectorAccountProfile, ConnectorAdmin, ConnectorProvider, ConnectorProvisionRequest,
+    ConnectorAccountProfile, ConnectorAdmin, ConnectorProvider,
     PrincipalAccountStatusPublicationRequest, PrincipalErasureReceiptRequest,
 };
 
@@ -157,51 +136,6 @@ impl ConnectorAdmin for DbConnectorAdmin {
             .map_err(|error| anyhow::anyhow!("user exists: {error}"))?;
         repo.cancel().await.ok();
         Ok(!exists)
-    }
-
-    // ── Mutation hooks: intentional no-ops ────────────────────────────────
-    // coauth maintains the authoritative `users` row directly for each of
-    // these (registration creates it; `user_profile`/`user_admin` patch the
-    // profile + activation; account deletion runs through the user repo /
-    // DeactivateUserJob). There is no separate persistent projection to update,
-    // and the device set has no reader, so mirroring here would only
-    // reintroduce drift.
-
-    async fn provision_user(
-        &self,
-        _request: &ConnectorProvisionRequest,
-    ) -> Result<bool, anyhow::Error> {
-        Ok(false)
-    }
-
-    async fn upsert_device(
-        &self,
-        _handle: &str,
-        _device_id: &str,
-        _initial_display_name: Option<&str>,
-    ) -> Result<(), anyhow::Error> {
-        Ok(())
-    }
-
-    async fn update_device_display_name(
-        &self,
-        _handle: &str,
-        _device_id: &str,
-        _display_name: &str,
-    ) -> Result<(), anyhow::Error> {
-        Ok(())
-    }
-
-    async fn delete_device(&self, _handle: &str, _device_id: &str) -> Result<(), anyhow::Error> {
-        Ok(())
-    }
-
-    async fn sync_devices(
-        &self,
-        _handle: &str,
-        _devices: HashSet<String>,
-    ) -> Result<(), anyhow::Error> {
-        Ok(())
     }
 
     async fn submit_account_status_publication(
@@ -396,22 +330,6 @@ impl ConnectorAdmin for DbConnectorAdmin {
         .await?;
         Ok(Some(package))
     }
-
-    async fn delete_user(&self, _handle: &str, erase: bool) -> Result<(), anyhow::Error> {
-        anyhow::bail!(unsupported_principal_delete_reason(erase))
-    }
-
-    async fn set_displayname(
-        &self,
-        _handle: &str,
-        _displayname: &str,
-    ) -> Result<(), anyhow::Error> {
-        Ok(())
-    }
-
-    async fn unset_displayname(&self, _handle: &str) -> Result<(), anyhow::Error> {
-        Ok(())
-    }
 }
 
 impl ConnectorProvider for DbConnectorAdmin {
@@ -424,17 +342,9 @@ impl ConnectorProvider for DbConnectorAdmin {
     }
 }
 
-fn unsupported_principal_delete_reason(erase: bool) -> &'static str {
-    if erase {
-        "hard erasure cannot be requested: the peer protocol has no typed erasure command carrier"
-    } else {
-        "principal account deactivation must be driven by the signed account-status publication"
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{default_station, unsupported_principal_delete_reason};
+    use super::default_station;
 
     fn station(name: &str) -> coauth_config::StationConfig {
         coauth_config::StationConfig {
@@ -494,11 +404,5 @@ mod tests {
         assert!(default_station(&config).is_err());
         config.stations.truncate(1);
         assert!(default_station(&config).is_err());
-    }
-
-    #[test]
-    fn unsupported_principal_delete_never_reports_false_success() {
-        assert!(unsupported_principal_delete_reason(false).contains("account-status publication"));
-        assert!(unsupported_principal_delete_reason(true).contains("no typed erasure command"));
     }
 }

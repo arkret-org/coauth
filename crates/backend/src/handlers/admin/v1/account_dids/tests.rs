@@ -144,7 +144,6 @@ async fn trust_and_auth_state(state: &TestState) -> serde_json::Value {
         "oauth_session_grants",
         "account_handoff_grants",
         "agent_session_proof_replay",
-        "accountability_grants",
     ] {
         let statement = format!(
             "SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)::text), '[]'::jsonb) AS value FROM public.{table} r"

@@ -20,10 +20,7 @@ use coauth_oauth_types::requests::{
     AccessTokenResponse, AuthorizationCodeGrant, GrantType, RefreshTokenGrant, ResponseMode,
 };
 use coauth_oauth_types::scope::{OPENID, Scope};
-use coauth_principal::ConnectorAdmin;
 use coauth_storage_postgres::PgRepositoryFactory;
-use coauth_templates::{SiteBranding, SiteFeatures, Templates};
-use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 use rand_core::SeedableRng;
 use serde_json::Value;
@@ -34,7 +31,6 @@ use url::Url;
 
 use super::*;
 use crate::handlers::{ActivityTracker, BoundActivityTracker};
-use crate::services::principal_facade::DbConnectorAdmin;
 
 fn client_with_auth_method(method: Option<OAuthClientAuthenticationMethod>) -> Client {
     Client {
@@ -64,28 +60,6 @@ fn ed25519_keyring() -> Keyring {
     let mut rng = ChaChaRng::seed_from_u64(701);
     let key = JsonWebKey::new(PrivateKey::generate_ed25519(&mut rng)).with_kid("oidc-test-ed25519");
     Keyring::new(JsonWebKeySet::new(vec![key]))
-}
-
-async fn test_templates(url_builder: UrlBuilder) -> Templates {
-    let workspace_root = camino::Utf8Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..");
-    Templates::load(
-        workspace_root.join("templates"),
-        url_builder,
-        workspace_root.join("translations"),
-        SiteBranding::new("example.com"),
-        SiteFeatures {
-            password_login: true,
-            password_registration: true,
-            password_registration_contact_required: false,
-            account_recovery: true,
-            login_with_email_allowed: true,
-        },
-        true,
-    )
-    .await
-    .unwrap()
 }
 
 #[test]
@@ -127,14 +101,7 @@ async fn authorization_code_openid_exchange_does_not_require_principal_id_row() 
     let site_config = crate::handlers::test_utils::test_site_config();
     let url_builder = UrlBuilder::new("https://auth.local.host/".parse().unwrap(), None, None);
     let arkret_config = ArkretConfig::default();
-    let templates = test_templates(url_builder.clone()).await;
     let keyring = ed25519_keyring();
-    let station: Arc<dyn ConnectorAdmin> = Arc::new(DbConnectorAdmin::new(
-        "example.com",
-        factory.clone().boxed(),
-        arkret_config.clone(),
-        crate::reqwest_client(),
-    ));
 
     let mut rng = ChaChaRng::seed_from_u64(702);
     let mut repo = factory.create().await.unwrap();
@@ -234,8 +201,6 @@ async fn authorization_code_openid_exchange_does_not_require_principal_id_row() 
         &arkret_config,
         &site_config,
         repo,
-        &station,
-        &templates,
         None,
     )
     .await

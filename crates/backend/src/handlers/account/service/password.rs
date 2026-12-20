@@ -153,7 +153,6 @@ pub async fn change_password(
     // out of the device they just used to change their password.
     crate::handlers::account::service::sessions::revoke_user_sessions(
         &mut repo,
-        rng,
         clock,
         &user,
         keep_browser_session_id,

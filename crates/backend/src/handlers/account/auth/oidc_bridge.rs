@@ -538,7 +538,6 @@ fn map_local_authorization_code_error(error: AuthorizationCodeExchangeError) -> 
         ),
         AuthorizationCodeExchangeError::NoSuchBrowserSession(_)
         | AuthorizationCodeExchangeError::NoSuchOAuthSession(_)
-        | AuthorizationCodeExchangeError::ProvisionDeviceFailed(_)
         | AuthorizationCodeExchangeError::Repository(_)
         | AuthorizationCodeExchangeError::Internal(_) => OidcExchangeError::new(
             "internal_error",

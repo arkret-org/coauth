@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use anyhow::Error as AnyhowError;
 use coauth_data::notification::NotificationRepository;
 use coauth_data::user::{UserEmailRepository, UserPasswordRepository, UserRepository};
 use coauth_data::{
@@ -58,9 +57,6 @@ pub enum UserProfileServiceError {
     DuplicateNotificationChannel(String),
 
     #[error(transparent)]
-    Station(AnyhowError),
-
-    #[error(transparent)]
     Repository(#[from] RepositoryError),
 }
 
@@ -68,7 +64,6 @@ pub async fn patch_viewer_profile(
     repo: &mut BoxRepository,
     requester: &Requester,
     clock: &dyn Clock,
-    station: &dyn ConnectorAdmin,
     patch: UserProfilePatch,
 ) -> Result<User, UserProfileServiceError> {
     let requester_user = requester
@@ -86,10 +81,7 @@ pub async fn patch_viewer_profile(
         return Ok(user);
     }
 
-    let display_name_patch = patch.display_name.clone();
     let user = repo.user().update_profile(clock, user, patch).await?;
-
-    sync_display_name_patch(station, &user, display_name_patch).await?;
 
     Ok(user)
 }
@@ -224,27 +216,6 @@ pub(crate) fn validate_display_name_patch(
             Err(UserProfileServiceError::InvalidDisplayName)
         }
         _ => Ok(()),
-    }
-}
-
-pub(crate) async fn sync_display_name_patch(
-    station: &dyn ConnectorAdmin,
-    user: &User,
-    patch: Option<Option<String>>,
-) -> Result<(), UserProfileServiceError> {
-    let Some(display_name) = patch else {
-        return Ok(());
-    };
-
-    match display_name {
-        Some(name) => station
-            .set_displayname(&user.localpart, &name)
-            .await
-            .map_err(UserProfileServiceError::Station),
-        None => station
-            .unset_displayname(&user.localpart)
-            .await
-            .map_err(UserProfileServiceError::Station),
     }
 }
 

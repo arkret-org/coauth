@@ -71,8 +71,6 @@ pub mod account;
 pub mod account_handoff;
 /// PostgreSQL Account Authority issuer ledger.
 pub mod account_status;
-/// PostgreSQL accountability grant repositories.
-pub mod accountability;
 /// Shared helpers for PostgreSQL advisory locks.
 pub mod advisory_lock;
 /// PostgreSQL agent key authorization + agent-key-proof replay repositories.
@@ -92,8 +90,6 @@ pub mod dpop_replay;
 /// PostgreSQL self-service erasure intent repository
 /// (account-lifecycle.md §8.1).
 pub mod erasure_request;
-/// PostgreSQL append-only handle audit log repository (T3.2).
-pub mod handle_audit;
 /// PostgreSQL notification persistence repositories.
 pub mod notification;
 /// PostgreSQL OAuth repositories.

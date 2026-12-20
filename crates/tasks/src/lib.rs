@@ -37,7 +37,6 @@ mod account_status_publication;
 mod cleanup;
 mod new_queue;
 mod notifications;
-mod principal;
 mod sessions;
 mod supervisor;
 mod user;
@@ -182,8 +181,6 @@ fn register_all_handlers(w: &mut QueueWorker) {
     w.register_handler::<queue::AccountProjectionRewriteJob>();
 
     // principal device management
-    w.register_handler::<queue::ProvisionUserJob>();
-    w.register_handler::<queue::SyncDevicesJob>();
 
     // Collaboration capability fanout
 

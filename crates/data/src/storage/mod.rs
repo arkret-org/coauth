@@ -107,8 +107,6 @@ pub mod account;
 pub mod account_handoff;
 /// Durable Account Authority issuer-ledger repository.
 pub mod account_status;
-/// Accountability grant repositories.
-pub mod accountability;
 /// Agent key authorization + agent-key-proof replay repositories (AKP-0008).
 pub mod agent_key;
 /// App session repositories.
@@ -122,9 +120,6 @@ pub mod dpop_replay;
 /// Durable self-service account erasure intent repositories
 /// (account-lifecycle.md §8.1).
 pub mod erasure_request;
-/// Append-only handle audit log repository (T3.2: handle reassignment,
-/// revocation, TTL expiry, DID Document `alsoKnownAs` divergence).
-pub mod handle_audit;
 /// Notification persistence repositories.
 pub mod notification;
 /// Notification template version repositories.

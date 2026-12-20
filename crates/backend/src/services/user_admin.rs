@@ -24,7 +24,7 @@ use crate::handlers::admin::audit_helper::{
 use crate::services::account_status_publication::{
     author_and_enqueue_transition, validate_transition_plan,
 };
-use crate::services::user_profile::{sync_display_name_patch, validate_display_name_patch};
+use crate::services::user_profile::validate_display_name_patch;
 
 #[derive(Debug, Error)]
 pub enum UserAdminServiceError {
@@ -102,7 +102,6 @@ pub async fn patch_user(
         return Ok(user);
     }
 
-    let display_name_patch = patch.display_name.clone();
     let next_status = account_status_from_admin_patch(user.status, &patch);
     validate_admin_status_transition(user.status, next_status)?;
     let status_changes = user.status != next_status;
@@ -155,41 +154,9 @@ pub async fn patch_user(
         .patch(clock, user.clone(), patch.clone().into())
         .await?;
 
-    if !account_status_needs_deactivation_fanout(updated.status) {
-        sync_display_name_patch(station, &updated, display_name_patch)
-            .await
-            .map_err(|error| match error {
-                crate::services::user_profile::UserProfileServiceError::Station(error) => {
-                    UserAdminServiceError::Station(error)
-                }
-                crate::services::user_profile::UserProfileServiceError::InvalidDisplayName => {
-                    UserAdminServiceError::InvalidDisplayName
-                }
-                crate::services::user_profile::UserProfileServiceError::Repository(error) => {
-                    UserAdminServiceError::Repository(error)
-                }
-                crate::services::user_profile::UserProfileServiceError::NotFound => {
-                    UserAdminServiceError::UserNotFound(user_id)
-                }
-                crate::services::user_profile::UserProfileServiceError::Unauthorized => {
-                    UserAdminServiceError::UserNotFound(user_id)
-                }
-                crate::services::user_profile::UserProfileServiceError::UnsupportedNotificationChannel(_) => {
-                    UserAdminServiceError::UserNotFound(user_id)
-                }
-                crate::services::user_profile::UserProfileServiceError::DuplicateNotificationChannel(_) => {
-                    UserAdminServiceError::UserNotFound(user_id)
-                }
-            })?;
-    }
-
     if should_schedule_deactivation {
         repo.queue_job()
-            .schedule_job(
-                rng,
-                clock,
-                DeactivateUserJob::new(&updated, principal_erase),
-            )
+            .schedule_job(rng, clock, DeactivateUserJob::new(&updated))
             .await?;
     }
     if should_schedule_erasure || (should_schedule_deactivation && principal_erase) {

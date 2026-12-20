@@ -346,15 +346,12 @@ pub async fn remove_email(
     let config = depot.site_config()?;
     let password_manager = depot.password_manager()?;
     let clock = make_clock();
-    let mut rng = make_rng();
 
     let (requester, repo) =
         crate::handlers::account::authenticated_requester(req, depot, &clock).await?;
 
     match remove_user_email(
         repo,
-        &mut rng,
-        &clock,
         &password_manager,
         requester.user().map(|user| user.id),
         requester.is_admin(),

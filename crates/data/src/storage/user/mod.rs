@@ -10,7 +10,6 @@ use crate::{Page, Pagination, repository_impl};
 mod email;
 mod password;
 mod phone;
-mod primary_handle;
 mod principal_did;
 mod recovery;
 mod registration;
@@ -21,7 +20,6 @@ mod terms;
 pub use self::email::{UserEmailFilter, UserEmailRepository};
 pub use self::password::UserPasswordRepository;
 pub use self::phone::UserPhoneRepository;
-pub use self::primary_handle::UserPrimaryHandlePreferenceRepository;
 pub use self::principal_did::{PrincipalDidRepository, VerifiedPrincipalDidBindingInput};
 pub use self::recovery::UserRecoveryRepository;
 pub use self::registration::UserRegistrationRepository;
@@ -325,17 +323,5 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails.
         async fn acquire_bootstrap_admin_lock(&mut self) -> Result<(), Self::Error>;
 
-        /// Acquire a lock on the user to make sure device operations are done in a
-        /// sequential way. The lock is released when the repository is saved or
-        /// rolled back.
-        ///
-        /// # Parameters
-        ///
-        /// * `user`: The user to lock
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Self::Error`] if the underlying repository fails
-        async fn acquire_lock_for_sync(&mut self, user: &User) -> Result<(), Self::Error>;
     }
 }

@@ -66,14 +66,6 @@ Options:
 $ coauth manage issue-user-registration-token --token <token> --usage-limit <usage_limit> --expires-in <expires_in>
 ```
 
-## `manage provision-all-users`
-
-Trigger a provisioning job for all users.
-
-```
-$ coauth manage provision-all-users
-```
-
 ## `manage kill-sessions`
 
 Kill all sessions for a user.

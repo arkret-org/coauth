@@ -1,9 +1,7 @@
 use coauth_data::oauth::{
     OAuthAccessTokenRepository, OAuthRefreshTokenRepository, OAuthSessionRepository,
 };
-use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
-use coauth_data::user::UserRepository;
-use coauth_data::{BoxRepository, BoxRng, Clock, RepositoryAccess, RepositoryError, TokenType};
+use coauth_data::{BoxRepository, Clock, RepositoryAccess, RepositoryError, TokenType};
 use coauth_iana::oauth::OAuthTokenTypeHint;
 use thiserror::Error;
 use ulid::Ulid;
@@ -33,7 +31,6 @@ pub enum RevocationError {
 /// concerns. This function only touches the repository.
 pub async fn revoke_token(
     repo: &mut BoxRepository,
-    rng: &mut BoxRng,
     clock: &dyn Clock,
     activity_tracker: &BoundActivityTracker,
     token_str: &str,
@@ -100,20 +97,6 @@ pub async fn revoke_token(
     }
 
     activity_tracker.record_oauth_session(clock, &session).await;
-
-    // If the session is associated with a user, make sure we schedule a device
-    // deletion job for all the devices associated with the session.
-    if let Some(user_id) = session.user_id {
-        let user = repo
-            .user()
-            .lookup(user_id)
-            .await?
-            .ok_or(RevocationError::UnknownToken)?;
-
-        repo.queue_job()
-            .schedule_job(rng, clock, SyncDevicesJob::new(&user))
-            .await?;
-    }
 
     // Now that we checked everything, we can end the session.
     repo.oauth_session().finish(clock, session).await?;

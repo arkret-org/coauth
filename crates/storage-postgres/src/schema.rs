@@ -82,115 +82,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    handle_audit_log (id) {
-        id -> Uuid,
-        user_id -> Nullable<Uuid>,
-        event_type -> Text,
-        handle -> Nullable<Text>,
-        handle_aliases -> Array<Text>,
-        old_did -> Nullable<Text>,
-        new_did -> Nullable<Text>,
-        issuer_id -> Nullable<Text>,
-        audience -> Nullable<Text>,
-        claim_digest -> Nullable<Text>,
-        details -> Jsonb,
-        actor_id -> Nullable<Uuid>,
-        created_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    user_primary_handle_preferences (id) {
-        id -> Uuid,
-        user_id -> Uuid,
-        handle -> Nullable<Text>,
-        effective_at -> Timestamptz,
-        replaced_at -> Nullable<Timestamptz>,
-        source_claim_id -> Nullable<Uuid>,
-        actor_user_id -> Nullable<Uuid>,
-        source -> Text,
-        created_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    accountability_grants (id) {
-        id -> Uuid,
-        accountability_grant_id -> Text,
-        agent_id -> Text,
-        controller_principal_id -> Text,
-        capabilities -> Array<Text>,
-        capabilities_digest -> Text,
-        reason -> Nullable<Text>,
-        issued_at -> Timestamptz,
-        revoked_at -> Nullable<Timestamptz>,
-        revoked_reason -> Nullable<Text>,
-        raw_payload_digest -> Text,
-        coland_fanout_state -> Text,
-        coland_fanout_idempotency_key -> Text,
-        coland_fanout_payload -> Jsonb,
-        coland_fanout_attempt -> Int4,
-        coland_fanout_next_retry_at -> Nullable<Timestamptz>,
-        coland_fanout_dead_letter_reason -> Nullable<Text>,
-        created_at -> Timestamptz,
-        updated_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    agent_key_authorization_collision_variants (id) {
-        id -> Uuid,
-        authorized_event_id -> Text,
-        canonical_preimage -> Bytea,
-        envelope -> Jsonb,
-        observed_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    accountability_subject_revocations (id) {
-        id -> Uuid,
-        subject_kind -> Text,
-        subject_id -> Text,
-        reason -> Text,
-        revoked_at -> Timestamptz,
-        created_at -> Timestamptz,
-        updated_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
-    agent_key_authorizations (id) {
-        id -> Uuid,
-        authorized_event_id -> Text,
-        agent_id -> Text,
-        key_id -> Text,
-        verification_method -> Text,
-        public_key -> Jsonb,
-        accountable_principal_id -> Text,
-        agent_key_scope -> Text,
-        audience -> Array<Text>,
-        issued_at -> Timestamptz,
-        expires_at -> Nullable<Timestamptz>,
-        pairing_request_id -> Text,
-        request_canonical_digest -> Text,
-        revoked_at -> Nullable<Timestamptz>,
-        revoked_reason -> Nullable<Text>,
-        quarantined_at -> Nullable<Timestamptz>,
-        quarantine_reason -> Nullable<Text>,
-        raw_payload_digest -> Text,
-        coland_fanout_state -> Text,
-        coland_fanout_idempotency_key -> Text,
-        coland_fanout_payload -> Jsonb,
-        coland_fanout_attempt -> Int4,
-        coland_fanout_next_retry_at -> Nullable<Timestamptz>,
-        coland_fanout_dead_letter_reason -> Nullable<Text>,
-        created_at -> Timestamptz,
-        updated_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
     agent_session_proof_replay (id) {
         id -> Uuid,
         agent_id -> Text,
@@ -1036,7 +927,6 @@ diesel::table! {
 }
 
 // Foreign key relationships
-diesel::joinable!(user_primary_handle_preferences -> users (user_id));
 diesel::joinable!(principal_did_bindings -> principal_did_owners (principal_did_owner_id));
 diesel::joinable!(principal_did_owners -> users (user_id));
 diesel::joinable!(user_passwords -> users (user_id));
@@ -1121,10 +1011,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     notification_template_versions,
     admin_operation_logs,
     account_security_events,
-    handle_audit_log,
-    user_primary_handle_preferences,
-    accountability_grants,
-    accountability_subject_revocations,
     organization_principal_controls,
     organization_delegations,
 );

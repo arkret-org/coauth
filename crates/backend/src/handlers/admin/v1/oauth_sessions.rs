@@ -7,7 +7,6 @@ use std::str::FromStr;
 use coauth_data::RepositoryAccess;
 use coauth_data::audit::AdminOperation;
 use coauth_data::oauth::OAuthSessionFilter;
-use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
 use coauth_oauth_types::scope::{Scope, ScopeToken};
 use salvo::prelude::*;
 use serde::Deserialize;
@@ -22,9 +21,7 @@ use crate::handlers::admin::response::{
 use crate::salvo_utils::endpoint;
 use crate::{AppError, JsonResult};
 
-/// Terminate an active OAuth session. If the session is associated with a
-/// user, a device-sync job is enqueued so that downstream `Stations`
-/// learn about the revocation promptly.
+/// Terminate an active OAuth session.
 #[endpoint]
 #[tracing::instrument(name = "handler.admin.v1.oauth_sessions.finish", skip_all)]
 pub async fn finish_session(
@@ -53,16 +50,6 @@ pub async fn finish_session(
         return Err(AppError::bad_request(format!(
             "OAuth session with ID {session_id} is already finished"
         )));
-    }
-
-    // When the session belongs to a user, schedule a device list sync so that
-    // the Station is notified of the change.
-    if let Some(uid) = oauth_session.user_id {
-        tracing::info!(user.id = %uid, "Scheduling device sync job for user");
-        let sync_job = SyncDevicesJob::new_for_id(uid);
-        repo.queue_job()
-            .schedule_job(&mut rng, &clock, sync_job)
-            .await?;
     }
 
     let ended = repo.oauth_session().finish(&clock, oauth_session).await?;
@@ -358,7 +345,6 @@ pub async fn list_sessions(
 mod tests {
     use coauth_data::RepositoryAccess as _;
     use hyper::{Request, StatusCode};
-    use jiff::SignedDuration;
     use ulid::Ulid;
 
     use crate::handlers::test_utils::{

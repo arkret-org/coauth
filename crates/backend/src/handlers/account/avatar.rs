@@ -24,7 +24,6 @@ pub async fn upload_avatar(
     depot: &Depot,
 ) -> Result<Json<UploadAvatarOutcome>, RouteError> {
     let repo_factory = depot.repo_factory()?;
-    let station = depot.station()?;
     let url_builder = depot.url_builder()?;
     let clock = make_clock();
 
@@ -108,15 +107,9 @@ pub async fn upload_avatar(
         preferred_locale: None,
     };
 
-    crate::services::user_profile::patch_viewer_profile(
-        &mut repo,
-        &requester,
-        &clock,
-        station.as_ref(),
-        patch,
-    )
-    .await
-    .map_err(|e| RouteError::Internal(Box::new(e)))?;
+    crate::services::user_profile::patch_viewer_profile(&mut repo, &requester, &clock, patch)
+        .await
+        .map_err(|e| RouteError::Internal(Box::new(e)))?;
 
     repo.save().await?;
 

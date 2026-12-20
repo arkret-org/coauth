@@ -5,8 +5,7 @@ use thiserror::Error;
 use super::notification_template::NotificationTemplateRepository;
 use crate::account::AccountRepository;
 use crate::account_handoff::AccountHandoffRepository;
-use crate::accountability::AccountabilityGrantRepository;
-use crate::agent_key::AgentKeyAuthorizationRepository;
+use crate::agent_key::AgentSessionProofReplayRepository;
 use crate::audit::AuditRepository;
 use crate::did_binding::VerifiedDidBindingRepository;
 use crate::dpop_replay::DpopReplayRepository;
@@ -28,9 +27,8 @@ use crate::upstream_oauth::{
 };
 use crate::user::{
     BrowserSessionRepository, PrincipalDidRepository, UserEmailRepository, UserPasswordRepository,
-    UserPhoneRepository, UserPrimaryHandlePreferenceRepository, UserRecoveryRepository,
-    UserRegistrationRepository, UserRegistrationTokenRepository, UserRepository,
-    UserTermsRepository,
+    UserPhoneRepository, UserRecoveryRepository, UserRegistrationRepository,
+    UserRegistrationTokenRepository, UserRepository, UserTermsRepository,
 };
 
 /// A [`RepositoryFactory`] is a factory that can create a [`BoxRepository`].
@@ -217,11 +215,9 @@ repository_access! {
     /// Get the Account Authority issuer ledger.
     account_status_ledger: crate::AccountStatusLedgerRepository,
 
-    /// Get an [`AccountabilityGrantRepository`]
-    accountability_grant: AccountabilityGrantRepository,
 
-    /// Get an [`AgentKeyAuthorizationRepository`]
-    agent_key_authorization: AgentKeyAuthorizationRepository,
+    /// Get an [`AgentSessionProofReplayRepository`]
+    agent_session_proof_replay: AgentSessionProofReplayRepository,
 
 
     /// Get an [`OrganizationControlRepository`].
@@ -272,8 +268,6 @@ repository_access! {
     /// Get an [`UserTermsRepository`]
     user_terms: UserTermsRepository,
 
-    /// Get a [`UserPrimaryHandlePreferenceRepository`].
-    user_primary_handle_preference: UserPrimaryHandlePreferenceRepository,
 
     /// Get a [`PrincipalDidRepository`]
     principal_did: PrincipalDidRepository,
@@ -285,8 +279,6 @@ repository_access! {
     /// Get an [`AuditRepository`]
     audit: AuditRepository,
 
-    /// Get an append-only handle audit log repository (T3.2).
-    handle_audit: coauth_data::audit::HandleAuditRepository,
 
     /// Get a [`NotificationRepository`]
     notification: NotificationRepository,

@@ -13,7 +13,6 @@ use anyhow::Context;
 use clap::CommandFactory;
 use coauth_backend::util::{diesel_pool_from_config, password_manager_from_config};
 use coauth_config::{ConfigurationSectionExt, DatabaseConfig, PasswordsConfig};
-use coauth_data::queue::{ProvisionUserJob, QueueJobRepositoryExt as _};
 use coauth_data::user::{UserEmailRepository, UserPasswordRepository, UserRepository};
 use coauth_data::{Clock, RepositoryAccess, SystemClock, UpstreamOAuthProvider, User};
 use coauth_messaging::email::Address;
@@ -223,14 +222,20 @@ impl UserCreationRequest<'_> {
             user = repo.user().set_can_request_admin(user, admin).await?;
         }
 
-        let mut provision_job = ProvisionUserJob::new(&user);
-        if let Some(display_name) = display_name {
-            provision_job = provision_job.set_display_name(display_name);
+        if let Some(name) = display_name {
+            user = repo
+                .user()
+                .update_profile(
+                    clock,
+                    user,
+                    coauth_data::UserProfilePatch {
+                        display_name: Some(Some(name)),
+                        avatar_url: None,
+                        preferred_locale: None,
+                    },
+                )
+                .await?;
         }
-
-        repo.queue_job()
-            .schedule_job(rng, clock, provision_job)
-            .await?;
 
         Ok(user)
     }

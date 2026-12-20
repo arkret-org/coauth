@@ -1,5 +1,4 @@
 use anyhow::Error as AnyhowError;
-use coauth_data::queue::{ProvisionUserJob, QueueJobRepositoryExt as _};
 use coauth_data::upstream_oauth::{UpstreamOAuthLinkRepository, UpstreamOAuthSessionRepository};
 use coauth_data::user::{
     BrowserSessionRepository, UserEmailFilter, UserEmailRepository, UserPasswordRepository,
@@ -231,7 +230,7 @@ pub async fn complete_registration(
 
     // Mirror the registration's display_name / avatar_url onto coauth's
     // local user record so the account UI ("Edit profile") shows them
-    // immediately, before the async Station-provision job runs.
+    // immediately.
     if registration.display_name.is_some() || registration.avatar_url.is_some() {
         let profile_patch = coauth_data::UserProfilePatch {
             display_name: registration.display_name.clone().map(Some),
@@ -298,18 +297,6 @@ pub async fn complete_registration(
             .accept_terms(rng, clock, &user, terms_url)
             .await?;
     }
-
-    let mut job = ProvisionUserJob::new(&user);
-    if let Some(display_name) = registration.display_name.clone() {
-        job = job.set_display_name(display_name);
-    }
-    if let Some(avatar_url) = registration.avatar_url.clone() {
-        job = job.set_avatar_url(avatar_url);
-    }
-    if user.can_request_admin {
-        job = job.set_admin();
-    }
-    repo.queue_job().schedule_job(rng, clock, job).await?;
 
     repo.save().await?;
 

@@ -54,10 +54,9 @@ pub async fn patch_profile(
         preferred_locale,
     };
 
-    let user =
-        user_profile::patch_viewer_profile(&mut repo, &requester, &clock, station.as_ref(), patch)
-            .await
-            .map_err(super::map_user_profile_error)?;
+    let user = user_profile::patch_viewer_profile(&mut repo, &requester, &clock, patch)
+        .await
+        .map_err(super::map_user_profile_error)?;
 
     repo.save().await?;
 
@@ -155,7 +154,6 @@ fn map_account_profile_error(error: AccountProfileError) -> RouteError {
 mod tests {
     use coauth_data::RepositoryAccess;
     use coauth_data::user::{BrowserSessionRepository, UserRepository};
-    use coauth_principal::{ConnectorAdmin, ConnectorProvisionRequest};
     use hyper::{Request, StatusCode};
     use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
@@ -215,12 +213,6 @@ mod tests {
             .unwrap();
         repo.save().await.unwrap();
 
-        state
-            .station_admin
-            .provision_user(&ConnectorProvisionRequest::new(&user.localpart, &user.sub))
-            .await
-            .unwrap();
-
         let cookies = CookieHelper::new();
         cookies.import(state.cookie_jar().set_session(&session));
 
@@ -266,8 +258,5 @@ mod tests {
         let cleared = repo.user().lookup(user.id).await.unwrap().unwrap();
         assert_eq!(cleared.display_name.as_deref(), Some("Alice Example"));
         assert!(cleared.avatar_url.is_none());
-
-        let principal_user = state.station_admin.query_user(&username).await.unwrap();
-        assert_eq!(principal_user.displayname.as_deref(), Some("Alice Example"));
     }
 }

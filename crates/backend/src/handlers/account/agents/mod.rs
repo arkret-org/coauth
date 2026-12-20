@@ -22,10 +22,10 @@ pub(crate) use session_proof::test_issuer_view;
 pub use session_proof::{
     AGENT_SESSION_MAX_TTL, AgentSessionAuthorization, AgentSessionProofError,
     enforce_authoritative_agent_lifecycle, fetch_agent_participation_overlay,
-    validate_agent_session_proof, validate_agent_session_refresh_proof,
+    validate_agent_session_proof,
 };
 pub(crate) use session_proof::{
-    apply_agent_participation_overlay, authenticate_agent_issue_proof,
-    resolve_retained_agent_pairing, revalidate_content_session_scope,
+    apply_agent_participation_overlay, authenticate_agent_issue_proof, current_agent_authorization,
+    revalidate_content_session_scope, validate_agent_session_refresh_proof,
     validate_authoritative_agent_session_evidence,
 };

@@ -14,7 +14,6 @@ arkret-models-kernel = { workspace = true }
 arkret-canonical = { workspace = true }
 arkret-identifiers = { workspace = true }
 arkret-locale = { workspace = true, features = ["serde"] }
-arkret-models-collaboration = { workspace = true }
 arkret-models-identity = { workspace = true }
 arkret-wire = { workspace = true }
 async-trait = { workspace = true }

@@ -19,7 +19,6 @@ use crate::schema::users;
 mod email;
 mod password;
 mod phone;
-mod primary_handle;
 mod principal_did;
 mod recovery;
 mod registration;
@@ -33,7 +32,6 @@ mod tests;
 pub use self::email::PgUserEmailRepository;
 pub use self::password::PgUserPasswordRepository;
 pub use self::phone::PgUserPhoneRepository;
-pub use self::primary_handle::PgUserPrimaryHandlePreferenceRepository;
 pub use self::principal_did::PgPrincipalDidRepository;
 pub use self::recovery::PgUserRecoveryRepository;
 pub use self::registration::PgUserRegistrationRepository;
@@ -586,23 +584,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn acquire_bootstrap_admin_lock(&mut self) -> Result<(), Self::Error> {
         diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
             .bind::<diesel::sql_types::BigInt, _>(BOOTSTRAP_ADMIN_LOCK_ID)
-            .execute(self.conn)
-            .await?;
-
-        Ok(())
-    }
-
-    #[tracing::instrument(
-        name = "db.user.acquire_lock_for_sync",
-        skip_all,
-        fields(user.id = %user.id),
-        err,
-    )]
-    async fn acquire_lock_for_sync(&mut self, user: &User) -> Result<(), Self::Error> {
-        let lock_id = (u128::from(user.id) & 0xffff_ffff_ffff_ffff) as i64;
-
-        diesel::sql_query("SELECT pg_advisory_xact_lock($1)")
-            .bind::<diesel::sql_types::BigInt, _>(lock_id)
             .execute(self.conn)
             .await?;
 

@@ -90,9 +90,6 @@ enum Subcommand {
         expires_in: Option<u32>,
     },
 
-    /// Trigger a provisioning job for all users
-    ProvisionAllUsers,
-
     /// Kill all sessions for a user
     KillSessions {
         /// User for which to kill sessions
@@ -213,8 +210,6 @@ impl Options {
                 )
                 .await
             }
-
-            SC::ProvisionAllUsers => command_handlers::handle_provision_all_users(figment).await,
 
             SC::KillSessions { handle, dry_run } => {
                 command_handlers::handle_kill_sessions(figment, handle, dry_run).await

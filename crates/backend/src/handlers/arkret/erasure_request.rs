@@ -355,7 +355,7 @@ pub(crate) async fn accept_erasure_request(
     // erasure command); AccountProjectionRewriteJob rewrites local account
     // projections for the erasure lifecycle.
     repo.queue_job()
-        .schedule_job(rng, clock, DeactivateUserJob::new(&updated_user, true))
+        .schedule_job(rng, clock, DeactivateUserJob::new(&updated_user))
         .await?;
     repo.queue_job()
         .schedule_job(
@@ -487,7 +487,6 @@ fn already_pending() -> ArkretRouteError {
 mod tests {
     use coauth_data::SystemClock;
     use hyper::Request;
-    use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
     use rand_core::SeedableRng;
     use ulid::Ulid;

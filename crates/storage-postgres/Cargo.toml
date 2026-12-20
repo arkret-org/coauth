@@ -30,7 +30,6 @@ arkret-canonical = { workspace = true, features = ["postgres"] }
 arkret-identifiers = { workspace = true, features = ["diesel"] }
 arkret-identity = { workspace = true }
 arkret-locale = { workspace = true }
-arkret-models-collaboration = { workspace = true }
 arkret-models-identity = { workspace = true }
 arkret-signatures = { workspace = true, optional = true }
 arkret-wire = { workspace = true }

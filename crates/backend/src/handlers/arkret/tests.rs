@@ -19,10 +19,7 @@ use salvo::test::{ResponseExt as SalvoResponseExt, TestClient};
 use ulid::Ulid;
 
 use super::*;
-use crate::handlers::test_utils::{
-    CookieHelper, RequestBuilderExt, ResponseExt, TestState, setup, unique_test_nonce,
-};
-use crate::salvo_utils::SessionInfoExt;
+use crate::handlers::test_utils::{RequestBuilderExt, ResponseExt, TestState, setup};
 #[cfg(test)]
 use crate::services::session_grant::issue_session_grant;
 #[cfg(test)]
@@ -1657,48 +1654,6 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
         serde_json::Value::Object(scope_details.clone())
     );
     let mut repo = state.repository().await.unwrap();
-    // A persisted unrevoked row cannot replace the Station's accepted current
-    // key authority. The HTTP fixture deliberately reports a not-ready Agent.
-    repo.agent_key_authorization()
-        .add(
-            &mut rng,
-            &coauth_data::SystemClock::default(),
-            coauth_data::agent_key::NewAgentKeyAuthorization {
-                authorized_event_id: authorization_event_id.to_owned(),
-                agent_id: "ak:did_core:web:agent.example".to_owned(),
-                key_id: "runtime-key".to_owned(),
-                verification_method: "did:web:agent.example#runtime-key".to_owned(),
-                public_key: serde_json::json!({
-                    "kty": "OKP",
-                    "crv": "Ed25519",
-                    "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                }),
-                accountable_principal_id: arkret_identifiers::DidCoreId::new(
-                    "ak:did_core:web:alice.example",
-                )
-                .unwrap(),
-                agent_key_scope: serde_json::json!({
-                    "actions": ["ak.agent.action:message.send"],
-                    "resources": [],
-                })
-                .to_string(),
-                audience: vec![audience.to_string()],
-                issued_at: now,
-                expires_at: None,
-                pairing_request_id: "agent-pairing-request".to_owned(),
-                request_canonical_digest: format!("sha256:{}", "a".repeat(64)),
-                raw_payload_digest: format!("sha256:{}", "b".repeat(64)),
-                coland_fanout_state:
-                    coauth_data::accountability::AccountabilityGrantFanoutState::Queued,
-                coland_fanout_idempotency_key: authorization_event_id.to_owned(),
-                coland_fanout_payload: serde_json::json!({}),
-                coland_fanout_attempt: 0,
-                coland_fanout_next_retry_at: None,
-                coland_fanout_dead_letter_reason: None,
-            },
-        )
-        .await
-        .unwrap();
     let persisted = persist_unbound_session_grant(
         &mut repo,
         &mut rng,
@@ -2034,148 +1989,6 @@ async fn canonical_session_revoke_commits_exact_grant_to_issuer_ledger() {
     );
 }
 
-/// Field names of a JSON object response, sorted.
-///
-/// `body["field"]` yields `Value::Null` for a field that is absent as well as
-/// for one that is present and null, so `is_null()` cannot tell a deleted
-/// field from an empty one. Asserting the whole set does.
-fn sorted_field_names(body: &serde_json::Value) -> Vec<&str> {
-    let mut names: Vec<&str> = body
-        .as_object()
-        .expect("response body is a JSON object")
-        .keys()
-        .map(String::as_str)
-        .collect();
-    names.sort_unstable();
-    names
-}
-
-#[tokio::test]
-async fn primary_handle_patch_validates_claims() {
-    setup();
-    let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
-        return;
-    };
-    let state = TestState::from_pool(pool.clone()).await.unwrap();
-    let unique = unique_test_nonce();
-    let alice_handle = format!("alice{unique}");
-    let bob_handle = format!("bob{unique}");
-
-    let mut rng = state.rng();
-    let mut repo = state.repository().await.unwrap();
-    let alice = repo
-        .user()
-        .add(&mut rng, &*state.clock, alice_handle)
-        .await
-        .unwrap();
-    let bob = repo
-        .user()
-        .add(&mut rng, &*state.clock, bob_handle)
-        .await
-        .unwrap();
-    let alice_session = repo
-        .browser_session()
-        .add(
-            &mut rng,
-            &*state.clock,
-            &alice,
-            Some("Mozilla/5.0".to_owned()),
-        )
-        .await
-        .unwrap();
-    let bob_session = repo
-        .browser_session()
-        .add(
-            &mut rng,
-            &*state.clock,
-            &bob,
-            Some("Mozilla/5.0".to_owned()),
-        )
-        .await
-        .unwrap();
-
-    let handle = user_handle(&state.url_builder, &alice);
-    repo.handle_audit()
-        .record(
-            &mut rng,
-            &*state.clock,
-            coauth_data::audit::NewHandleAuditEvent::new(
-                coauth_data::audit::HandleAuditEventType::ClaimIssued,
-            )
-            .with_user(alice.id)
-            .with_handle(&handle),
-        )
-        .await
-        .unwrap();
-    repo.save().await.unwrap();
-
-    // NOTE: coauth no longer hosts `/users/{id}/did.json` (no DID-document
-    // serving); the preference endpoint below is the only surface left.
-    let alice_cookies = CookieHelper::new();
-    alice_cookies.import(state.cookie_jar().set_session(&alice_session));
-    let response = state
-        .request(alice_cookies.with_cookies(
-            Request::patch("/_coauth/account/identity/primary-handle").json(serde_json::json!({
-                "primary_handle": handle,
-            })),
-        ))
-        .await;
-    response.assert_status(StatusCode::OK);
-    let body: serde_json::Value = response.json();
-    assert_eq!(body["primary_handle"], handle);
-    assert_eq!(
-        sorted_field_names(&body),
-        ["effective_at", "primary_handle", "source_claim_id"],
-        "the outcome carries exactly this field set, and no more"
-    );
-    assert!(
-        !body["source_claim_id"].is_null(),
-        "setting a handle records the audit claim that authorised it"
-    );
-
-    let response = state
-        .request(alice_cookies.with_cookies(
-            Request::patch("/_coauth/account/identity/primary-handle").json(serde_json::json!({
-                "primary_handle": "unknown:example.com",
-            })),
-        ))
-        .await;
-    response.assert_status(StatusCode::BAD_REQUEST);
-    let body: arkret_wire::problem_details::Problem = response.json();
-    assert_eq!(body.detail, "primary_handle_not_verified_for_holder");
-
-    let bob_cookies = CookieHelper::new();
-    bob_cookies.import(state.cookie_jar().set_session(&bob_session));
-    let response = state
-        .request(bob_cookies.with_cookies(
-            Request::patch("/_coauth/account/identity/primary-handle").json(serde_json::json!({
-                "primary_handle": handle,
-            })),
-        ))
-        .await;
-    response.assert_status(StatusCode::BAD_REQUEST);
-
-    let response = state
-        .request(alice_cookies.with_cookies(
-            Request::patch("/_coauth/account/identity/primary-handle").json(serde_json::json!({
-                "primary_handle": null,
-            })),
-        ))
-        .await;
-    response.assert_status(StatusCode::OK);
-    let body: serde_json::Value = response.json();
-    assert_eq!(body["primary_handle"], serde_json::Value::Null);
-    assert_eq!(
-        sorted_field_names(&body),
-        ["effective_at", "primary_handle", "source_claim_id"]
-    );
-    assert_eq!(
-        body["source_claim_id"],
-        serde_json::Value::Null,
-        "clearing the preference carries no source claim"
-    );
-}
-
 #[test]
 fn parse_local_handle_round_trips_local_user_handle() {
     let url_builder = UrlBuilder::new(
@@ -2206,40 +2019,6 @@ fn parse_local_handle_round_trips_local_user_handle() {
         parse_local_handle(&url_builder, "alice:elsewhere.example"),
         None
     );
-}
-
-#[test]
-fn require_canonical_handle_rejects_acct_aliases() {
-    let err = require_canonical_handle("acct:alice@example.com").unwrap_err();
-    match err {
-        ArkretRouteError::Coded { code, message, .. } => {
-            assert_eq!(code, arkret_wire::ErrorCode::PARAM_INVALID);
-            assert!(
-                message.contains("reason_code=handle_not_canonical"),
-                "expected canonical-handle reason code, got {message}"
-            );
-        }
-        other => panic!("expected Coded, got {other:?}"),
-    }
-}
-
-#[test]
-fn require_canonical_handle_rejects_non_canonical_inputs() {
-    require_canonical_handle("alice@example.com")
-        .expect_err("display `local@host` form MUST be rejected as canonical");
-    require_canonical_handle("@alice:example.com")
-        .expect_err("leading @ display marker MUST be rejected");
-    require_canonical_handle(":example.com").expect_err("empty localpart MUST be rejected");
-    require_canonical_handle("alice:").expect_err("empty domain MUST be rejected");
-    require_canonical_handle("Alice:example.com")
-        .expect_err("uppercase localpart MUST be rejected");
-    require_canonical_handle("").expect_err("empty input MUST be rejected");
-}
-
-#[test]
-fn require_canonical_handle_accepts_canonical_form() {
-    let result = require_canonical_handle("alice:example.com").unwrap();
-    assert_eq!(result, "alice:example.com");
 }
 
 #[test]

@@ -12,7 +12,6 @@
 mod tests {
     use coauth_data::RepositoryAccess;
     use coauth_data::user::{UserPasswordRepository, UserRepository};
-    use coauth_principal::{ConnectorAdmin, ConnectorProvisionRequest};
     use hyper::{Request, StatusCode};
     use jiff::SignedDuration;
     use rand_chacha::ChaChaRng;
@@ -58,10 +57,6 @@ mod tests {
             .unwrap();
 
         assert_eq!(user.localpart, "alice");
-
-        // Check that the user was created on the Station
-        let result = state.station_admin.query_user("alice").await;
-        assert!(result.is_ok());
     }
 
     #[tokio::test]
@@ -312,11 +307,6 @@ mod tests {
             .add(&mut rng, &state.clock, username.clone())
             .await
             .unwrap();
-        state
-            .station_admin
-            .provision_user(&ConnectorProvisionRequest::new(&user.localpart, &user.sub))
-            .await
-            .unwrap();
         repo.save().await.unwrap();
         state.seed_principal_binding(&user, "patchprofile").await;
 
@@ -360,8 +350,9 @@ mod tests {
             response.assert_status(StatusCode::BAD_REQUEST);
         }
 
-        let user = state.station_admin.query_user(&username).await.unwrap();
-        assert_eq!(user.displayname.as_deref(), Some("Alice Admin"));
+        let mut repo = state.repository().await.unwrap();
+        let persisted = repo.user().lookup(user.id).await.unwrap().unwrap();
+        assert_eq!(persisted.display_name.as_deref(), Some("Alice Admin"));
     }
 
     #[tokio::test]
@@ -388,12 +379,6 @@ mod tests {
         let user = repo.user().deactivate(&state.clock, user).await.unwrap();
         repo.save().await.unwrap();
 
-        state
-            .station_admin
-            .provision_user(&ConnectorProvisionRequest::new(&user.localpart, &user.sub))
-            .await
-            .unwrap();
-
         let request = Request::patch(format!("/_coauth/admin/accounts/{}", user.id))
             .bearer(&token)
             .json(serde_json::json!({
@@ -403,12 +388,9 @@ mod tests {
         let response = state.request(request).await;
         response.assert_status(StatusCode::BAD_REQUEST);
 
-        let principal_user = state
-            .station_admin
-            .query_user(&user.localpart)
-            .await
-            .unwrap();
-        assert!(principal_user.deactivated);
+        let mut repo = state.repository().await.unwrap();
+        let persisted = repo.user().lookup(user.id).await.unwrap().unwrap();
+        assert!(persisted.deactivated_at.is_some());
     }
 
     #[tokio::test]

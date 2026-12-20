@@ -135,7 +135,7 @@ pub struct AgentSessionAuthorization {
 /// Unlike initial issuance, refresh preserves the already-materialized scope
 /// and therefore authenticates the current authorization rather than accepting
 /// a new scope request.
-pub async fn validate_agent_session_refresh_proof<R>(
+pub(crate) async fn validate_agent_session_refresh_proof<R>(
     repo: &mut R,
     rng: &mut (dyn rand_core::RngCore + Send),
     clock: &dyn coauth_data::Clock,
@@ -146,7 +146,7 @@ pub async fn validate_agent_session_refresh_proof<R>(
     prior_session_grant: &arkret_identifiers::SessionGrantSecret,
     request: &arkret_models_kernel::session_grant_bodies::AgentSessionGrantRefreshRequestBody,
     proof: &arkret_models_kernel::session_grant_bodies::AgentSessionRefreshProof,
-) -> Result<coauth_data::agent_key::AgentKeyAuthorization, AgentSessionProofError>
+) -> Result<CurrentAgentAuthorization, AgentSessionProofError>
 where
     R: RepositoryAccess + ?Sized,
 {
@@ -197,14 +197,12 @@ where
     if authorization_ref != request.agent_key_authorization_ref.as_str() {
         return Err(AgentAuthRejection::ProofInvalid.into());
     }
-    let authorization = resolve_retained_agent_pairing(
-        repo,
+    let authorization = current_agent_authorization(
         authoritative_agent,
         authorization_ref,
         prior_claims.account_id.principal_id.as_str(),
         verification_method.as_str(),
-    )
-    .await?;
+    )?;
     validate_current_agent_key_binding(
         &authorization,
         authoritative_agent,
@@ -248,7 +246,7 @@ where
     }
 
     let won = repo
-        .agent_key_authorization()
+        .agent_session_proof_replay()
         .consume_proof_challenge(
             rng,
             clock,
@@ -302,20 +300,14 @@ struct AgentScopeRequestInput {
 
 /// Validate an `agent_key_proof` session-grant request. On success returns the
 /// resolved scope material the caller mints the session from.
-///
-/// `repo` is borrowed for the active-key lookup + replay consumption;
-/// `controller_status` reports whether the accountable controller is
-/// deactivated/suspended (resolved by the caller from the local user record or
-/// coland introspection) so a deactivated controller fails closed.
-pub(crate) async fn authenticate_agent_issue_proof(
-    repo: &mut coauth_data::BoxRepository,
+pub(crate) fn authenticate_agent_issue_proof(
     clock: &dyn coauth_data::Clock,
     url_builder: &coauth_data::UrlBuilder,
     arkret_config: &ArkretConfig,
     encrypter: &coauth_keyring::Encrypter,
     authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
-) -> Result<(coauth_data::agent_key::AgentKeyAuthorization, String), AgentAuthRejection> {
+) -> Result<(CurrentAgentAuthorization, String), AgentAuthRejection> {
     let now = clock.now();
     let proof = &body.proof;
 
@@ -372,14 +364,12 @@ pub(crate) async fn authenticate_agent_issue_proof(
     // `ak.agent.key.authorize`. Resolve it by the request's
     // `agent_key_authorization_ref` (the content-bound authorize Event id).
     let authorization_ref = body.agent_key_authorization_ref.as_str();
-    let authorization = resolve_retained_agent_pairing(
-        repo,
+    let authorization = current_agent_authorization(
         authoritative_agent,
         authorization_ref,
         agent_id,
         verification_method,
-    )
-    .await?;
+    )?;
 
     if let Err(error) = validate_current_agent_key_binding(
         &authorization,
@@ -443,15 +433,13 @@ pub async fn validate_agent_session_proof(
     http_client: &reqwest::Client,
 ) -> Result<AgentSessionAuthorization, AgentSessionProofError> {
     let (authorization, agent_key_scope) = authenticate_agent_issue_proof(
-        repo,
         clock,
         url_builder,
         arkret_config,
         encrypter,
         authoritative_agent,
         body,
-    )
-    .await?;
+    )?;
     let proof = &body.proof;
     let expires_at = proof.expires_at;
     let agent_id = body.principal_id.as_str();
@@ -589,7 +577,7 @@ pub async fn validate_agent_session_proof(
         // (or one already consumed within the grace window) fails closed.
         let prune_after = expires_at + AGENT_PROOF_REPLAY_GRACE;
         let won = repo
-            .agent_key_authorization()
+            .agent_session_proof_replay()
             .consume_proof_challenge(
                 rng,
                 clock,
@@ -626,24 +614,6 @@ fn canonical_session_grant_request_digest_without_signature(
     body.canonical_request_digest()
         .map(|digest| digest.to_string())
         .map_err(|_| AgentAuthRejection::ProofInvalid)
-}
-
-/// Classify the original pairing's delivery before using its private custody.
-fn require_retained_pairing_delivery(
-    state: &coauth_data::accountability::AccountabilityGrantFanoutState,
-    revoked: bool,
-    quarantined: bool,
-) -> Result<(), AgentAuthRejection> {
-    if revoked || quarantined {
-        return Err(AgentAuthRejection::ProofInvalid);
-    }
-    if *state != coauth_data::accountability::AccountabilityGrantFanoutState::Delivered {
-        // Station activation can precede the issuer's durable reconciliation.
-        // This known original intent remains unavailable until delivery; it is
-        // neither a bad holder signature nor usable authorization custody.
-        return Err(AgentAuthRejection::PolicyUnavailable);
-    }
-    Ok(())
 }
 
 /// Resolve immutable qualified pairing custody for the exact current source.
@@ -714,16 +684,25 @@ fn validate_issuer_signer_evidence_delivery(
     Ok(())
 }
 
-pub(crate) async fn resolve_retained_agent_pairing<R>(
-    repo: &mut R,
+/// Authorization derived exclusively from the Station's authenticated issuer view.
+#[derive(Debug, Clone)]
+pub(crate) struct CurrentAgentAuthorization {
+    pub(crate) authorized_event_id: String,
+    agent_id: String,
+    key_id: String,
+    pub(crate) verification_method: String,
+    public_key: serde_json::Value,
+    pub(crate) accountable_principal_id: arkret_identifiers::DidCoreId,
+    audience: Vec<String>,
+    pub(crate) expires_at: Option<arkret_canonical::Timestamp>,
+}
+
+pub(crate) fn current_agent_authorization(
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     authorization_ref: &str,
     agent_id: &str,
     method: &str,
-) -> Result<coauth_data::agent_key::AgentKeyAuthorization, AgentAuthRejection>
-where
-    R: RepositoryAccess + ?Sized,
-{
+) -> Result<CurrentAgentAuthorization, AgentAuthRejection> {
     validate_issuer_signer_evidence_delivery(view)?;
     let event = view
         .current_key_authorization
@@ -740,68 +719,28 @@ where
     {
         return Err(AgentAuthRejection::ProofInvalid);
     }
-    if let Some(row) = repo
-        .agent_key_authorization()
-        .lookup_by_event_id(authorization_ref)
-        .await
-        .map_err(|_| AgentAuthRejection::ProofInvalid)?
-    {
-        require_retained_pairing_delivery(
-            &row.coland_fanout_state,
-            row.revoked_at.is_some(),
-            row.quarantined_at.is_some(),
-        )?;
-        return Ok(row);
-    }
     let public_key =
         serde_json::to_value(&payload.public_key).map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let scope_json = serde_json::to_string(&payload.agent_key_scope)
-        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    Ok(coauth_data::agent_key::AgentKeyAuthorization {
-        id: coauth_data::Ulid::nil(),
+    Ok(CurrentAgentAuthorization {
         authorized_event_id: event.event_id.to_string(),
         agent_id: payload.agent_id.to_string(),
         key_id: payload.key_id.to_string(),
         verification_method: payload.verification_method.to_string(),
         public_key,
         accountable_principal_id: payload.accountable_principal_id.clone(),
-        agent_key_scope: scope_json,
         audience: payload.audience.clone(),
-        issued_at: payload.issued_at,
         expires_at: payload.expires_at,
-        pairing_request_id: String::new(),
-        request_canonical_digest: String::new(),
-        revoked_at: None,
-        revoked_reason: None,
-        quarantined_at: None,
-        quarantine_reason: None,
-        raw_payload_digest: String::new(),
-        coland_fanout_state: coauth_data::accountability::AccountabilityGrantFanoutState::Delivered,
-        coland_fanout_idempotency_key: String::new(),
-        coland_fanout_payload: serde_json::Value::Null,
-        coland_fanout_attempt: 0,
-        coland_fanout_next_retry_at: None,
-        coland_fanout_dead_letter_reason: None,
-        created_at: payload.issued_at,
-        updated_at: payload.issued_at,
     })
 }
 
 fn validate_current_agent_key_binding(
-    retained: &coauth_data::agent_key::AgentKeyAuthorization,
+    retained: &CurrentAgentAuthorization,
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     now: arkret_canonical::Timestamp,
     agent_id: &str,
     method: &str,
     audience: &str,
 ) -> Result<(), AgentAuthRejection> {
-    if retained.quarantined_at.is_some()
-        || retained.revoked_at.is_some()
-        || retained.coland_fanout_state
-            != coauth_data::accountability::AccountabilityGrantFanoutState::Delivered
-    {
-        return Err(AgentAuthRejection::ProofInvalid);
-    }
     validate_issuer_signer_evidence_delivery(view)?;
     let event = view
         .current_key_authorization
@@ -837,23 +776,12 @@ fn validate_current_agent_key_binding(
 }
 
 fn validate_agent_key_authorization_binding(
-    authorization: &coauth_data::agent_key::AgentKeyAuthorization,
+    authorization: &CurrentAgentAuthorization,
     now: arkret_canonical::Timestamp,
     agent_id: &str,
     verification_method: &str,
     audience: &str,
 ) -> Result<(), AgentAuthRejection> {
-    if authorization.quarantined_at.is_some() {
-        return Err(AgentAuthRejection::ProofInvalid);
-    }
-    if authorization.coland_fanout_state
-        != coauth_data::accountability::AccountabilityGrantFanoutState::Delivered
-    {
-        return Err(AgentAuthRejection::ProofInvalid);
-    }
-    if authorization.revoked_at.is_some() {
-        return Err(AgentAuthRejection::AgentDeactivated);
-    }
     // `expires_at` is optional: absent means the authorization never expires
     // by time and stays valid until revoked (key-management §3.6.1). An
     // elapsed declared expiry is a dedicated rejection so the runtime can
@@ -880,7 +808,7 @@ fn validate_agent_key_authorization_binding(
 }
 
 pub(crate) fn validate_authoritative_agent_session_evidence(
-    authorization: &coauth_data::agent_key::AgentKeyAuthorization,
+    authorization: &CurrentAgentAuthorization,
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     session_scope: &[String],
     _encrypter: &coauth_keyring::Encrypter,
@@ -2027,30 +1955,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pending_pairing_is_a_registered_dependency_refusal_not_a_bad_signature() {
-        use coauth_data::accountability::AccountabilityGrantFanoutState as Delivery;
-        for state in [Delivery::Queued, Delivery::DeadLettered] {
-            let error = require_retained_pairing_delivery(&state, false, false)
-                .expect_err("undelivered custody never authorizes a session");
-            assert_eq!(error.http_status(), http::StatusCode::SERVICE_UNAVAILABLE);
-            assert_eq!(error.code(), arkret_wire::ErrorCode::SERVICE_UNAVAILABLE);
-        }
-        for state in [
-            Delivery::Queued,
-            Delivery::Delivered,
-            Delivery::DeadLettered,
-        ] {
-            for (revoked, quarantined) in [(true, false), (false, true), (true, true)] {
-                let error = require_retained_pairing_delivery(&state, revoked, quarantined)
-                    .expect_err("terminal custody is never a retryable authorization source");
-                assert_eq!(error.http_status(), http::StatusCode::UNAUTHORIZED);
-                assert_eq!(error.code(), arkret_wire::ErrorCode::SIGNATURE_INVALID);
-            }
-        }
-        assert!(require_retained_pairing_delivery(&Delivery::Delivered, false, false).is_ok());
-    }
-
-    #[test]
     fn authenticated_content_source_keeps_empty_grant_refs_and_exact_intent_binding() {
         use arkret_deployment_contracts::agent_session_authority::{
             AgentSessionAuthorityRequest, AgentSessionAuthorityView,
@@ -2345,11 +2249,8 @@ mod tests {
         );
     }
 
-    fn agent_key_authorization(
-        now: arkret_canonical::Timestamp,
-    ) -> coauth_data::agent_key::AgentKeyAuthorization {
-        coauth_data::agent_key::AgentKeyAuthorization {
-            id: coauth_data::Ulid::from_string("01J44Q10GR4AMTFZEEF936DTCM").unwrap(),
+    fn agent_key_authorization(now: arkret_canonical::Timestamp) -> CurrentAgentAuthorization {
+        CurrentAgentAuthorization {
             authorized_event_id: "ak:event:AQoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK".to_owned(),
             agent_id: "ak:did_core:web:agent.example".to_owned(),
             key_id: "runtime-key-1".to_owned(),
@@ -2364,26 +2265,8 @@ mod tests {
                 "ak:did_core:web:controller.example",
             )
             .unwrap(),
-            agent_key_scope: canonical_agent_key_scope(),
             audience: vec!["https://arkret.example/_arkret".to_owned()],
-            issued_at: now,
             expires_at: Some(now + jiff::SignedDuration::from_mins(15)),
-            pairing_request_id: "pairing_request:01970000-0000-7000-8000-000000000020".to_owned(),
-            request_canonical_digest: format!("sha256:{}", "1".repeat(64)),
-            revoked_at: None,
-            revoked_reason: None,
-            quarantined_at: None,
-            quarantine_reason: None,
-            raw_payload_digest: format!("sha256:{}", "2".repeat(64)),
-            coland_fanout_state:
-                coauth_data::accountability::AccountabilityGrantFanoutState::Delivered,
-            coland_fanout_idempotency_key: "coauth:agent_key_authorize:test".to_owned(),
-            coland_fanout_payload: serde_json::json!({}),
-            coland_fanout_attempt: 0,
-            coland_fanout_next_retry_at: None,
-            coland_fanout_dead_letter_reason: None,
-            created_at: now,
-            updated_at: now,
         }
     }
 
@@ -2400,61 +2283,6 @@ mod tests {
             "https://arkret.example/_arkret",
         )
         .expect("active matching authorization should pass");
-    }
-
-    #[test]
-    fn authorization_binding_rejects_revoked_key() {
-        let now = arkret_canonical::Timestamp::now();
-        let mut authorization = agent_key_authorization(now);
-        authorization.revoked_at = Some(now);
-
-        let err = validate_agent_key_authorization_binding(
-            &authorization,
-            now,
-            "ak:did_core:web:agent.example",
-            "did:web:agent.example#runtime-key-1",
-            "https://arkret.example/_arkret",
-        )
-        .expect_err("revoked runtime keys must fail closed");
-
-        assert_eq!(err, AgentAuthRejection::AgentDeactivated);
-    }
-
-    #[test]
-    fn authorization_binding_rejects_collision_quarantine() {
-        let now = arkret_canonical::Timestamp::now();
-        let mut authorization = agent_key_authorization(now);
-        authorization.quarantined_at = Some(now);
-        authorization.quarantine_reason = Some("event_hash_collision".to_owned());
-
-        let error = validate_agent_key_authorization_binding(
-            &authorization,
-            now,
-            "ak:did_core:web:agent.example",
-            "did:web:agent.example#runtime-key-1",
-            "https://arkret.example/_arkret",
-        )
-        .expect_err("a quarantined Event cannot authorize sessions");
-        assert_eq!(error, AgentAuthRejection::ProofInvalid);
-    }
-
-    #[test]
-    fn authorization_binding_rejects_key_before_coland_acceptance() {
-        let now = arkret_canonical::Timestamp::now();
-        let mut authorization = agent_key_authorization(now);
-        authorization.coland_fanout_state =
-            coauth_data::accountability::AccountabilityGrantFanoutState::Queued;
-
-        let err = validate_agent_key_authorization_binding(
-            &authorization,
-            now,
-            "ak:did_core:web:agent.example",
-            "did:web:agent.example#runtime-key-1",
-            "https://arkret.example/_arkret",
-        )
-        .expect_err("queued Agent key authorization must not issue sessions");
-
-        assert_eq!(err, AgentAuthRejection::ProofInvalid);
     }
 
     #[test]
@@ -2490,26 +2318,6 @@ mod tests {
             "https://arkret.example/_arkret",
         )
         .expect("absent expires_at means the authorization never expires by time");
-    }
-
-    #[test]
-    fn authorization_binding_rejects_revoked_key_before_expiry_check() {
-        let now = arkret_canonical::Timestamp::now();
-        let mut authorization = agent_key_authorization(now);
-        authorization.expires_at = Some(now);
-        authorization.revoked_at = Some(now);
-        authorization.revoked_reason = Some(arkret_wire::ReasonCode::SUPERSEDED.to_owned());
-
-        let err = validate_agent_key_authorization_binding(
-            &authorization,
-            now,
-            "ak:did_core:web:agent.example",
-            "did:web:agent.example#runtime-key-1",
-            "https://arkret.example/_arkret",
-        )
-        .expect_err("revoked authorizations must fail closed regardless of expiry");
-
-        assert_eq!(err, AgentAuthRejection::AgentDeactivated);
     }
 
     #[test]

@@ -25,7 +25,6 @@ pub(crate) use issue::map_oidc_exchange_error;
 pub use refresh::refresh_session_grant;
 pub use revoke::revoke_session_grant_endpoint;
 pub use session_logout::logout_auth_session;
-pub use types::{PatchPrimaryHandlePreferenceRequestBody, PrimaryHandlePreferenceOutcome};
 pub(crate) use types::{SessionGrantRecord, SessionGrantTarget, account_lifecycle_status};
 
 /// Map a stored grant lifecycle onto the wire replay state, or `None` when the

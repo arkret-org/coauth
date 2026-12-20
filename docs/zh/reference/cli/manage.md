@@ -73,13 +73,3 @@ coauth manage kill-sessions -c config.yaml <用户名>
 ```bash
 coauth manage issue-user-registration-token -c config.yaml
 ```
-
-## 批量操作
-
-### 同步所有用户到 Station
-
-通过 Station 抽象同步 coauth 中的所有用户：
-
-```bash
-coauth manage provision-all-users -c config.yaml
-```

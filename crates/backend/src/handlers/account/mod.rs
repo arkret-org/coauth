@@ -35,7 +35,6 @@ pub mod oauth_clients;
 #[cfg(feature = "openapi")]
 pub mod openapi;
 pub mod password;
-pub mod primary_handle;
 pub mod recovery;
 pub mod register;
 pub mod session_grants;
@@ -239,7 +238,6 @@ pub(crate) fn map_user_profile_error(error: UserProfileServiceError) -> RouteErr
         UserProfileServiceError::DuplicateNotificationChannel(channel) => {
             RouteError::BadRequest(format!("Duplicate notification channel: {channel}"))
         }
-        UserProfileServiceError::Station(error) => RouteError::Internal(error.into()),
         UserProfileServiceError::Repository(error) => RouteError::from(error),
     }
 }

@@ -34,8 +34,6 @@ pub mod account;
 pub mod account_handoff;
 /// Durable Account Authority issuer-ledger types.
 pub use storage::account_status::{AccountStatusAppendOutcome, AccountStatusLedgerRepository};
-/// Durable accountability grants for Agent capability approval.
-pub mod accountability;
 /// Durable agent key authorizations + agent-key-proof replay table (AKP-0008).
 pub mod agent_key;
 /// App session models and repository ports.
@@ -143,10 +141,6 @@ pub use self::account_handoff::{
     NewDevicePairingAdmission, NewDevicePairingPendingRecord, PublishedDidRegisterCommit,
     PublishedDidRegisterReplay,
 };
-pub use self::accountability::{
-    AccountabilityGrant, AccountabilityGrantFanoutState, AccountabilitySubjectKind,
-    AccountabilitySubjectRevocation,
-};
 pub use self::audit::{AccountSecurityEvent, AdminOperation, AdminOperationLog, SecurityEventType};
 pub use self::clock::{Clock, SystemClock};
 pub use self::did_binding::{
@@ -202,12 +196,11 @@ pub use self::upstream_oauth::{
 pub use self::url_builder::UrlBuilder;
 pub use self::user_agent::{DeviceType, UserAgent};
 pub use self::users::{
-    AdminUserPatch, Authentication, AuthenticationMethod, BrowserSession,
-    NewUserPrimaryHandlePreference, Password, PrincipalDidBinding, PrincipalUser, User, UserEmail,
-    UserEmailAuthentication, UserEmailAuthenticationCode, UserEmailPatch, UserPatch, UserPhone,
-    UserPhoneAuthentication, UserPhoneAuthenticationCode, UserPrimaryHandlePreference, UserProfile,
-    UserProfilePatch, UserRecoverySession, UserRecoveryTicket, UserRegistration,
-    UserRegistrationPassword, UserRegistrationToken, VerifiedUserHandleClaim,
+    AdminUserPatch, Authentication, AuthenticationMethod, BrowserSession, Password,
+    PrincipalDidBinding, PrincipalUser, User, UserEmail, UserEmailAuthentication,
+    UserEmailAuthenticationCode, UserEmailPatch, UserPatch, UserPhone, UserPhoneAuthentication,
+    UserPhoneAuthenticationCode, UserProfile, UserProfilePatch, UserRecoverySession,
+    UserRecoveryTicket, UserRegistration, UserRegistrationPassword, UserRegistrationToken,
     parse_locale_preference_patch,
 };
 pub use self::utils::{BoxClock, BoxRng};

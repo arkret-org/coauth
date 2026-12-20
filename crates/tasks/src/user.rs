@@ -166,12 +166,11 @@ async fn revoke_browser_bound_session_grants_for(
 impl RunnableJob for DeactivateUserJob {
     #[tracing::instrument(
         name = "job.deactivate_user",
-        fields(user.id = %self.user_id(), erase = %self.principal_erase()),
+        fields(user.id = %self.user_id()),
         skip_all,
     )]
     async fn run(&self, state: &State, _ctx: JobContext) -> Result<JobCompletion, JobError> {
         let wall_clock = state.clock();
-        let principal = state.principal_connection();
         let mut repo = state.repository().await.map_err(JobError::retry)?;
 
         // Fetch the target user record.
@@ -207,20 +206,7 @@ impl RunnableJob for DeactivateUserJob {
             .map_err(JobError::retry)?;
         info!(removed = email_count, "email addresses purged");
 
-        // Commit before talking to the principal -- if the downstream call fails
-        // the job will retry, but the local state is already consistent.
         repo.save().await.map_err(JobError::retry)?;
-
-        // Hard erasure is driven exclusively by the signed erasure_pending
-        // AccountStatusRecord and its publication job. Never issue a second
-        // connector command for the same physical operation.
-        if !self.principal_erase() {
-            info!(handle = %target.localpart, "requesting principal deactivation");
-            principal
-                .delete_user(&target.localpart, false)
-                .await
-                .map_err(JobError::retry)?;
-        }
 
         Ok(JobCompletion::Completed)
     }

@@ -1,18 +1,13 @@
 //! `authorization_code` grant-type exchange.
 
-use std::sync::Arc;
-
 use coauth_config::ArkretConfig;
 use coauth_data::{
     AuthorizationGrant, AuthorizationGrantStage, BoxRepository, BrowserSession, Client, Clock,
     Session, SiteConfig, UrlBuilder,
 };
-use coauth_i18n::Locale;
 use coauth_keyring::Keyring;
 use coauth_oauth_types::requests::{AccessTokenResponse, AuthorizationCodeGrant, GrantType};
 use coauth_oauth_types::scope;
-use coauth_principal::ConnectorAdmin;
-use coauth_templates::{DeviceNameContext, TemplateContext as _, Templates};
 use jiff::SignedDuration;
 use tracing::{debug, error, warn};
 use ulid::Ulid;
@@ -312,8 +307,6 @@ pub async fn exchange_authorization_code(
     arkret_config: &ArkretConfig,
     site_config: &SiteConfig,
     mut repo: BoxRepository,
-    station: &Arc<dyn ConnectorAdmin>,
-    templates: &Templates,
     user_agent: Option<String>,
 ) -> Result<(AccessTokenResponse, BoxRepository), AuthorizationCodeExchangeError> {
     debug!(
@@ -358,11 +351,6 @@ pub async fn exchange_authorization_code(
         device_ids = ?requested_device_ids,
         "Loaded OAuth session for authorization_code exchange"
     );
-
-    // Generate a device name
-    let lang: Locale = authz_grant.locale.as_deref().unwrap_or("en").parse()?;
-    let ctx = DeviceNameContext::new(client.clone(), user_agent.clone()).with_language(lang);
-    let device_name = templates.render_device_name(&ctx)?;
 
     if let Some(user_agent) = user_agent {
         session = repo
@@ -437,45 +425,6 @@ pub async fn exchange_authorization_code(
 
     if let Some(id_token) = id_token {
         parameters = parameters.with_id_token(id_token);
-    }
-
-    // Lock the user sync to make sure we don't get into a race condition
-    repo.user()
-        .acquire_lock_for_sync(&browser_session.user)
-        .await?;
-
-    // Look for device to provision
-    if !requested_device_ids.is_empty() {
-        debug!(
-            oauth_client.id = %client.id,
-            authorization_grant.id = %authz_grant.id,
-            oauth_session.id = %session.id,
-            browser_session.id = %browser_session.id,
-            device_ids = ?requested_device_ids,
-            "Provisioning client devices during authorization_code exchange"
-        );
-    }
-    for device_id in &requested_device_ids {
-        station
-            .upsert_device(
-                &browser_session.user.localpart,
-                device_id,
-                Some(&device_name),
-            )
-            .await
-            .map_err(|err| {
-                error!(
-                    oauth_client.id = %client.id,
-                    authorization_grant.id = %authz_grant.id,
-                    oauth_session.id = %session.id,
-                    browser_session.id = %browser_session.id,
-                    principal_device.id = %device_id,
-                    error = %err,
-                    error_debug = ?err,
-                    "Failed to provision principal device during authorization_code exchange"
-                );
-                AuthorizationCodeExchangeError::ProvisionDeviceFailed(err)
-            })?;
     }
 
     repo.oauth_authorization_grant()

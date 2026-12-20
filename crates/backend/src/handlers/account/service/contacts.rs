@@ -6,7 +6,6 @@
 //! by the REST handlers in [`crate::handlers::account::emails`].
 
 use anyhow::Error as AnyhowError;
-use coauth_data::queue::{ProvisionUserJob, QueueJobRepositoryExt as _};
 use coauth_data::user::{UserEmailRepository, UserRepository};
 use coauth_data::{
     BoxRepository, BrowserSession, Clock, RepositoryAccess, RepositoryError,
@@ -325,8 +324,6 @@ pub enum RemoveUserEmailError {
 /// Remove an email address from a user's account.
 pub async fn remove_user_email(
     mut repo: BoxRepository,
-    rng: &mut (dyn RngCore + Send),
-    clock: &dyn Clock,
     password_manager: &PasswordManager,
     requester_user_id: Option<Ulid>,
     requester_is_admin: bool,
@@ -367,10 +364,6 @@ pub async fn remove_user_email(
     }
 
     repo.user_email().remove(email).await?;
-
-    repo.queue_job()
-        .schedule_job(rng, clock, ProvisionUserJob::new(&user))
-        .await?;
 
     repo.save().await?;
 

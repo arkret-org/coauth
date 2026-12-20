@@ -183,15 +183,12 @@ pub(crate) async fn acquire_current_replay_authority(
             if let Some(expiry) = key_expiry {
                 valid_until = valid_until.min(expiry);
             }
-            let mut repo = depot.read_repo().await?;
-            let retained = crate::handlers::account::agents::resolve_retained_agent_pairing(
-                &mut repo,
+            let retained = crate::handlers::account::agents::current_agent_authorization(
                 &view,
                 agent_key_authorization_ref.as_str(),
                 agent_id.as_str(),
                 verification_method.as_str(),
             )
-            .await
             .map_err(|error| {
                 ArkretRouteError::coded(error.http_status(), error.code(), error.code())
             })?;
@@ -206,7 +203,6 @@ pub(crate) async fn acquire_current_replay_authority(
             .map_err(|error| {
                 ArkretRouteError::coded(error.http_status(), error.code(), error.code())
             })?;
-            repo.cancel().await?;
             // §6.2 replays the stored outcome for its still-authorized holder.
             // Fresh issue and refresh qualify the content ceiling at their own cut.
         }

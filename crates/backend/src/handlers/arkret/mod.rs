@@ -772,20 +772,6 @@ pub(crate) fn user_handle(url_builder: &UrlBuilder, user: &User) -> String {
     )
 }
 
-/// Reject any inbound `handle` that is not in the canonical
-/// `<localpart>:<domain>` shape (spec 7157ee8 §3.1). Returns a
-/// [`ArkretRouteError::Coded`] wrapping the standard error envelope
-/// `code = "param_invalid"`.
-pub(crate) fn require_canonical_handle(input: &str) -> Result<&str, ArkretRouteError> {
-    coauth_data::user::validate_canonical_handle(input).map_err(|(_code, message)| {
-        ArkretRouteError::coded(
-            StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::PARAM_INVALID,
-            format!("reason_code=handle_not_canonical; {message}"),
-        )
-    })
-}
-
 pub(crate) fn trust_domain_for(url_builder: &UrlBuilder, arkret_config: &ArkretConfig) -> String {
     arkret_config.trust_domain.clone().unwrap_or_else(|| {
         let scope = derived_trust_domain_scope(url_builder.public_hostname());

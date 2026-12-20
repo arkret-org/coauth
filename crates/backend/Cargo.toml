@@ -12,6 +12,7 @@ publish.workspace = true
 [features]
 default = []
 openapi = [
+    "dep:serde-saphyr",
     "arkret-models-kernel/openapi",
     "salvo/oapi",
     "arkret-models-collaboration/openapi",
@@ -126,7 +127,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = { workspace = true }
 serde_with = { workspace = true }
-serde-saphyr = { workspace = true }
+serde-saphyr = { workspace = true, optional = true }
 sha1 = { workspace = true, features = ["oid"] }
 sha2 = { workspace = true }
 signature = { workspace = true }
@@ -156,6 +157,7 @@ anyhow = { workspace = true }
 vergen-gitcl = { workspace = true }
 
 [dev-dependencies]
+serde-saphyr = { workspace = true }
 arkret-test-kit = { path = "../../../arkret-rust-sdk/crates/test-kit" }
 arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto", features = ["identity-root"] }
 syn = { workspace = true, features = ["full", "visit"] }

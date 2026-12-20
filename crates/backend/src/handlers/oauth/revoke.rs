@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-use coauth_data::{BoxClock, BoxRepository, BoxRepositoryFactory, BoxRng, SystemClock};
+use coauth_data::{BoxClock, BoxRepository, BoxRepositoryFactory, SystemClock};
 use coauth_keyring::Encrypter;
 use coauth_oauth_types::errors::{ClientError, ClientErrorCode};
 use coauth_oauth_types::requests::RevocationRequest;
 use coauth_principal::ConnectorAdmin;
-use rand_chacha::ChaChaRng;
-use rand_core::SeedableRng;
 use salvo::Extractible;
 use salvo::prelude::*;
 use thiserror::Error;
@@ -146,8 +144,6 @@ async fn handle_post(req: &mut Request, depot: &mut Depot) -> Result<(), RouteEr
 
     #[allow(clippy::box_default)] // Box::default() doesn't apply to dyn Clock+Send
     let clock: BoxClock = Box::new(SystemClock::default());
-    let mut rng: BoxRng =
-        Box::new(ChaChaRng::from_rng(rand_core::OsRng).expect("Failed to seed rng"));
 
     let mut repo: BoxRepository = repo_factory.create().await?;
 
@@ -216,7 +212,6 @@ async fn handle_post(req: &mut Request, depot: &mut Depot) -> Result<(), RouteEr
     // to the service layer.
     revocation_service::revoke_token(
         &mut repo,
-        &mut rng,
         &*clock,
         &activity_tracker,
         &form.token,

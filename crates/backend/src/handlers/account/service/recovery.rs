@@ -375,7 +375,7 @@ pub async fn complete_account_recovery(
     // established before the recovery (potentially by an attacker) is
     // terminated.
     crate::handlers::account::service::sessions::revoke_user_sessions(
-        &mut repo, rng, clock, &user, None, None,
+        &mut repo, clock, &user, None, None,
     )
     .await?;
 

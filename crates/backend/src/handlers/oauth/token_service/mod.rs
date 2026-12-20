@@ -110,9 +110,6 @@ pub enum AuthorizationCodeExchangeError {
     #[error("failed to load oauth session {0}")]
     NoSuchOAuthSession(Ulid),
 
-    #[error("failed to provision device")]
-    ProvisionDeviceFailed(#[source] anyhow::Error),
-
     #[error(transparent)]
     Repository(#[from] RepositoryError),
 
@@ -217,9 +214,6 @@ pub enum DeviceCodeExchangeError {
 
     #[error("failed to load browser session {0}")]
     NoSuchBrowserSession(Ulid),
-
-    #[error("failed to provision device")]
-    ProvisionDeviceFailed(#[source] anyhow::Error),
 
     #[error(transparent)]
     Repository(#[from] RepositoryError),

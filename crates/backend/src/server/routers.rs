@@ -298,16 +298,6 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .post(arkret::introspect_session_grant),
         )
         .push(
-            // `account/identity/primary-handle` is a coauth product-private
-            // path (not a spec operation). It deliberately avoids the protocol
-            // trust-surface classifier `root/identity/` (reserved for the
-            // canonical `/_arkret/root/identity/{describe,resolve,document}`
-            // Station identity-root operations), mirroring how
-            // `account/session-grants` below avoids the `gate/` classifier.
-            Router::with_path("account/identity/primary-handle")
-                .patch(crate::handlers::account::primary_handle::patch_primary_handle_preference),
-        )
-        .push(
             // Product-private account-management UI surface: `list` and
             // `{id}/revoke`. Deployment-private introspection/logout adapters
             // live under `/_coauth/internal`; DPoP-bound public refresh/revoke

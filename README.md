@@ -2,19 +2,9 @@
 
 > **Normative protocol source**: [arkret v1](../arkret/spec/v1/)
 
-## Pre-commit hook setup
+## Formatting
 
-After cloning, enable the project's pre-commit hooks:
-
-```sh
-git config core.hooksPath .githooks
-```
-
-The hook runs `cargo fmt --all -- --check` and `cargo clippy --no-deps -- -D
-warnings` on staged Rust changes. If `.githooks/pre-commit` is missing on a
-branch, copy it from
-[`arkret-rust-sdk`](https://github.com/arkret-org/arkret-rust-sdk) and
-adapt the package list to coauth's workspace.
+Run `cargo +nightly fmt --all -- --check` before committing Rust changes.
 
 > **DO NOT commit secrets.** Files like `config.local.*`, KeyStore master-key
 > files, `*.log`, and unencrypted private keys are gitignored and must stay
@@ -62,8 +52,7 @@ arkret:
 The value MUST match `ak:trust_domain:<scope>` where `<scope>` is
 `[a-z0-9._:-]{1,128}` and starts with `[a-z0-9]`. coauth validates it
 on load via `ArkretConfig::validate_trust_domain` (mirrors the SDK's
-`TrustDomainId` acceptance rules) and injects it into the Realm
-policy + `/_arkret/describe` document via coland's config API.
+`TrustDomainId` acceptance rules) before using it for peer authorization. Configure Coland independently.
 
 The `trust_domain` value binds peer and recovery authorization
 transcripts to this deployment. Rotate it only with coordinated expiry
@@ -105,7 +94,6 @@ The Station may dispatch these account and identity operations to coauth:
 - `/.well-known/openid-configuration`
 - `/_arkret/gate/account/authentication-handoffs`
 - `/_arkret/gate/account/session-grants`
-- `/_arkret/find/directory/resolve-handle`
 
 The Station itself publishes `/_arkret/describe`; coauth does not expose
 an independent role-local Describe. Its `/_coauth/account/integration/describe`
@@ -172,8 +160,11 @@ database:
   uri: postgresql://coauth:password@localhost/coauth
 
 arkret:
+  owning_station: coland
   stations:
     - name: coland
+      trust_domain: ak:trust_domain:coland.example.com
+      internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
       endpoint: https://coland.example.com/
       embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
   identity_registry:
@@ -231,8 +222,6 @@ just build-all
 | `/.well-known/openid-configuration` | OIDC discovery |
 | `/_arkret/gate/account/authentication-handoffs` | Station Account Authority authentication handoff |
 | `/_coauth/account/integration/describe` | Deployment-private integration metadata, not a public Arkret role |
-| `/_arkret/find/directory/resolve-handle` | Handle -> DID resolution |
-| `/_arkret/gate/account/session-grants/introspect` | Station session grant validation |
 | `/_coauth/admin/*` | Admin API for `codmin` and service automation |
 | `/_coauth/admin/openapi.yaml` | Optional Coauth admin API documentation (build with `--features openapi`) |
 | `/.well-known/arkret/openapi.yaml` | Optional documentation for mounted `/_arkret/*` routes only |

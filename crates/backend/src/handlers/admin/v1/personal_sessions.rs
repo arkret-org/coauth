@@ -4,14 +4,11 @@
 
 use std::str::FromStr as _;
 
-use anyhow::Context;
 use arkret_canonical::{Timestamp, format_timestamp_canonical};
 use coauth_data::TokenType;
 use coauth_data::personal::PersonalSessionFilter;
 use coauth_data::personal::session::PersonalSessionOwner;
-use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
 use coauth_oauth_types::scope::{Scope, ScopeToken};
-use coauth_principal::ConnectorAdmin;
 use jiff::SignedDuration;
 use salvo::prelude::*;
 use serde::Deserialize;
@@ -24,7 +21,6 @@ use crate::handlers::admin::parameters::{IncludeCount, extract_pagination, extra
 use crate::handlers::admin::response::{
     PaginatedOutcome, SingleOutcome, paginated_response_for_count_only, paginated_response_for_page,
 };
-use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
@@ -58,7 +54,6 @@ pub async fn add_session(
         ..
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
-    let station = depot.station()?;
     let body: coauth_admin_types::CreatePersonalSessionRequest = req
         .parse_json()
         .await
@@ -119,22 +114,6 @@ pub async fn add_session(
                 .map(|secs| SignedDuration::from_secs(i64::from(secs))),
         )
         .await?;
-
-    // Provision any Arkret devices declared through scope entries.
-    if new_session.has_device() {
-        repo.user().acquire_lock_for_sync(&target_user).await?;
-
-        for scope_token in &*new_session.scope {
-            let raw = scope_token.as_str();
-            if let Some(device_id) = raw.strip_prefix("urn:arkret:client:device:") {
-                station
-                    .upsert_device(&target_user.localpart, device_id, None)
-                    .await
-                    .context("Device provisioning failed")
-                    .map_err(|e| AppError::internal(std::io::Error::other(e.to_string())))?;
-            }
-        }
-    }
 
     repo.save().await?;
 
@@ -532,17 +511,6 @@ pub async fn revoke_session(
     }
 
     let revoked = repo.personal_session().revoke(&clock, entry).await?;
-
-    // Schedule a device-sync job when the session carried device scopes
-    if revoked.has_device() {
-        repo.queue_job()
-            .schedule_job(
-                &mut rng,
-                &clock,
-                SyncDevicesJob::new_for_id(revoked.actor_user_id),
-            )
-            .await?;
-    }
 
     crate::handlers::admin::audit_helper::record_admin_operation(
         &mut repo,

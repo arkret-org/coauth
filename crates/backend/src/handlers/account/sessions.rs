@@ -2,9 +2,7 @@ use coauth_data::Pagination;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{
-    DepotExt, NodeType, RouteError, UserAgentInfo, make_clock, make_rng, parse_user_agent,
-};
+use super::{DepotExt, NodeType, RouteError, UserAgentInfo, make_clock, parse_user_agent};
 use crate::handlers::account::service::sessions::{
     AccountSessionError, OAuthSessionDetailData,
     end_browser_session as end_browser_session_service,
@@ -274,11 +272,10 @@ pub async fn end_oauth_session(
     let ulid = NodeType::OAuthSession.extract_ulid(&id)?;
 
     let clock = make_clock();
-    let mut rng = make_rng();
 
     let (requester, repo) = session_requester(req, depot, &clock).await?;
 
-    end_oauth_session_service(repo, &requester, &mut rng, &clock, ulid)
+    end_oauth_session_service(repo, &requester, &clock, ulid)
         .await
         .map_err(map_account_session_error)?;
 
@@ -314,21 +311,13 @@ pub async fn set_oauth_session_name(
         .await
         .map_err(|_| RouteError::BadRequest("invalid json body".into()))?;
 
-    let station = depot.station()?;
     let clock = make_clock();
 
     let (requester, repo) = session_requester(req, depot, &clock).await?;
 
-    set_oauth_session_human_name(
-        repo,
-        &requester,
-        &clock,
-        station.as_ref(),
-        ulid,
-        input.human_name,
-    )
-    .await
-    .map_err(map_account_session_error)?;
+    set_oauth_session_human_name(repo, &requester, &clock, ulid, input.human_name)
+        .await
+        .map_err(map_account_session_error)?;
 
     Ok(Json(SetSessionNameOutcome { status: "UPDATED" }))
 }

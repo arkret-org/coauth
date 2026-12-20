@@ -1,23 +1,18 @@
-use std::collections::HashSet;
-
 use arkret_canonical::Timestamp;
 use async_trait::async_trait;
 use coauth_data::oauth::OAuthSessionFilter;
 use coauth_data::queue::{
     ExpireInactiveOAuthSessionsJob, ExpireInactiveSessionsJob, ExpireInactiveUserSessionsJob,
-    InsertableJob, QueueJobRepositoryExt, SyncDevicesJob,
+    InsertableJob, QueueJobRepositoryExt,
 };
 use coauth_data::user::BrowserSessionFilter;
 use coauth_data::{BoxRepository, Clock};
-use jiff::SignedDuration;
 use rand_chacha::ChaChaRng;
 
 use crate::State;
 use crate::new_queue::{JobCompletion, JobContext, JobError, RunnableJob};
 
 const SESSION_BATCH_SIZE: usize = 100;
-const INITIAL_DEVICE_SYNC_DELAY: SignedDuration = SignedDuration::from_mins(1);
-const DEVICE_SYNC_SPACING: SignedDuration = SignedDuration::from_secs(10);
 
 async fn schedule_job_now<J: InsertableJob>(
     repo: &mut BoxRepository,
@@ -47,19 +42,6 @@ async fn schedule_job_if_present<J: InsertableJob>(
     }
 
     Ok(())
-}
-
-async fn schedule_job_later<J: InsertableJob>(
-    repo: &mut BoxRepository,
-    rng: &mut ChaChaRng,
-    clock: &dyn Clock,
-    when: Timestamp,
-    job: J,
-) -> Result<(), JobError> {
-    repo.queue_job()
-        .schedule_job_later(rng, clock, job, when)
-        .await
-        .map_err(JobError::retry)
 }
 
 async fn enqueue_expiration_children(
@@ -159,25 +141,7 @@ impl RunnableJob for ExpireInactiveOAuthSessionsJob {
         )
         .await?;
 
-        let mut seen_users = HashSet::new();
-        let mut next_sync_at = clock.now() + INITIAL_DEVICE_SYNC_DELAY;
-
         for edge in page.edges {
-            if let Some(user_id) = edge.node.user_id
-                && seen_users.insert(user_id)
-            {
-                tracing::info!(user.id = %user_id, "Scheduling device sync after session expiry");
-                schedule_job_later(
-                    &mut repo,
-                    &mut rng,
-                    clock,
-                    next_sync_at,
-                    SyncDevicesJob::new_for_id(user_id),
-                )
-                .await?;
-                next_sync_at += DEVICE_SYNC_SPACING;
-            }
-
             repo.oauth_session()
                 .finish(clock, edge.node)
                 .await

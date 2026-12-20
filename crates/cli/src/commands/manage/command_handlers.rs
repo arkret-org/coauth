@@ -12,7 +12,6 @@ use anyhow::Context;
 use coauth_backend::util::{diesel_pool_from_config, password_manager_from_config};
 use coauth_config::{ConfigurationSectionExt, DatabaseConfig, PasswordsConfig};
 use coauth_data::oauth::OAuthSessionFilter;
-use coauth_data::queue::{ProvisionUserJob, QueueJobRepositoryExt as _, SyncDevicesJob};
 use coauth_data::user::{
     BrowserSessionFilter, UserEmailRepository, UserFilter, UserPasswordRepository, UserRepository,
 };
@@ -21,7 +20,7 @@ use coauth_storage_postgres::PgRepository;
 use figment::Figment;
 use jiff::SignedDuration;
 use rand_core::{RngCore, SeedableRng};
-use tracing::{error, info, info_span, warn};
+use tracing::{error, info, info_span};
 use zeroize::Zeroizing;
 
 pub(super) async fn handle_set_password(
@@ -245,44 +244,12 @@ pub(super) async fn handle_issue_registration_token(
     Ok(ExitCode::SUCCESS)
 }
 
-pub(super) async fn handle_provision_all_users(figment: &Figment) -> anyhow::Result<ExitCode> {
-    let clock = SystemClock::default();
-    let mut rng = rand_chacha::ChaChaRng::from_entropy();
-
-    let _span = info_span!("cli.manage.provision_all_users").entered();
-    let database_config =
-        DatabaseConfig::extract_or_default(figment).map_err(anyhow::Error::from_boxed)?;
-    let pool = diesel_pool_from_config(&database_config).await?;
-    let mut repo = PgRepository::from_pool(pool.clone());
-
-    // List all users via the repository
-    let mut cursor = Pagination::first(1000);
-    let filter = UserFilter::new();
-    loop {
-        let page = repo.user().list(filter, cursor).await?;
-        for edge in page.edges {
-            let user = edge.node;
-            info!(user.id = %user.id, "Scheduling provisioning job");
-            let job = ProvisionUserJob::new(&user);
-            repo.queue_job().schedule_job(&mut rng, &clock, job).await?;
-            cursor = cursor.after(edge.cursor);
-        }
-
-        if !page.has_next_page {
-            break;
-        }
-    }
-
-    Ok(ExitCode::SUCCESS)
-}
-
 pub(super) async fn handle_kill_sessions(
     figment: &Figment,
     handle: String,
     dry_run: bool,
 ) -> anyhow::Result<ExitCode> {
     let clock = SystemClock::default();
-    let mut rng = rand_chacha::ChaChaRng::from_entropy();
 
     let _span = info_span!("cli.manage.kill_sessions", user.handle = handle).entered();
     let database_config =
@@ -321,12 +288,6 @@ pub(super) async fn handle_kill_sessions(
         1 => info!("Ended 1 active browser session"),
         _ => info!("Ended {affected} active browser sessions"),
     }
-
-    // Schedule a job to sync the devices of the user with the Station
-    warn!("Scheduling job to sync devices for the user");
-    repo.queue_job()
-        .schedule_job(&mut rng, &clock, SyncDevicesJob::new(&user))
-        .await?;
 
     if dry_run {
         info!("Dry run mode - changes were already auto-committed per statement");

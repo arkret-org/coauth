@@ -1,12 +1,9 @@
 use coauth_data::oauth::{OAuthClientRepository, OAuthSessionFilter, OAuthSessionRepository};
-use coauth_data::queue::{QueueJobRepositoryExt as _, SyncDevicesJob};
-use coauth_data::user::{BrowserSessionFilter, BrowserSessionRepository, UserRepository};
+use coauth_data::user::{BrowserSessionFilter, BrowserSessionRepository};
 use coauth_data::{
     Authentication, BoxRepository, BrowserSession, Client, Clock, Edge, Page, Pagination,
     RepositoryError, Session, User,
 };
-use coauth_principal::ConnectorAdmin;
-use rand_chacha::rand_core::CryptoRngCore;
 use thiserror::Error;
 use ulid::Ulid;
 
@@ -249,7 +246,6 @@ pub async fn end_browser_session(
 pub async fn end_oauth_session(
     mut repo: BoxRepository,
     requester: &Requester,
-    rng: &mut (dyn CryptoRngCore + Send),
     clock: &dyn Clock,
     session_id: Ulid,
 ) -> Result<(), AccountSessionError> {
@@ -266,18 +262,6 @@ pub async fn end_oauth_session(
         return Err(AccountSessionError::Unauthorized);
     }
 
-    let sync_user = if let Some(user_id) = session.user_id {
-        repo.user().lookup(user_id).await?
-    } else {
-        None
-    };
-
-    if let Some(user) = sync_user.as_ref() {
-        repo.queue_job()
-            .schedule_job(rng, clock, SyncDevicesJob::new(user))
-            .await?;
-    }
-
     repo.oauth_session().finish(clock, session).await?;
     repo.save().await?;
 
@@ -292,11 +276,9 @@ pub async fn end_oauth_session(
 /// terminated. For password recovery there is no trusted current session, so
 /// callers pass `None` for both `keep_*` arguments to revoke everything.
 ///
-/// A [`SyncDevicesJob`] is scheduled so downstream device state is reconciled.
 /// The caller is responsible for `repo.save()`.
 pub async fn revoke_user_sessions(
     repo: &mut BoxRepository,
-    rng: &mut (dyn CryptoRngCore + Send),
     clock: &dyn Clock,
     user: &User,
     keep_browser_session_id: Option<Ulid>,
@@ -350,10 +332,6 @@ pub async fn revoke_user_sessions(
         }
     }
 
-    repo.queue_job()
-        .schedule_job(rng, clock, SyncDevicesJob::new(user))
-        .await?;
-
     Ok(())
 }
 
@@ -361,7 +339,6 @@ pub async fn set_oauth_session_human_name(
     mut repo: BoxRepository,
     requester: &Requester,
     _clock: &dyn Clock,
-    station: &dyn ConnectorAdmin,
     session_id: Ulid,
     human_name: Option<String>,
 ) -> Result<(), AccountSessionError> {
@@ -378,26 +355,9 @@ pub async fn set_oauth_session_human_name(
         return Err(AccountSessionError::Unauthorized);
     }
 
-    let session_user = if let Some(user_id) = session.user_id {
-        repo.user().lookup(user_id).await?
-    } else {
-        None
-    };
-
-    let session = repo
-        .oauth_session()
-        .set_human_name(session, human_name.clone())
+    repo.oauth_session()
+        .set_human_name(session, human_name)
         .await?;
-
-    if let (Some(name), Some(user)) = (&human_name, session_user.as_ref()) {
-        for token in session.scope.iter() {
-            if let Some(device_id) = token.strip_prefix("urn:arkret:client:device:") {
-                let _ = station
-                    .update_device_display_name(&user.localpart, device_id, name)
-                    .await;
-            }
-        }
-    }
 
     repo.save().await?;
 

@@ -50,79 +50,10 @@ pub struct User {
     pub handle_aliases: Vec<String>,
 }
 
-/// A versioned holder preference for DID `metadata.primary_handle`.
-///
-/// `handle = None` is a deliberate clear operation and must still be persisted
-/// so historical as-of queries can distinguish "not set yet" from "explicitly
-/// cleared at this time".
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UserPrimaryHandlePreference {
-    pub id: Ulid,
-    pub user_id: Ulid,
-    pub handle: Option<String>,
-    pub effective_at: Timestamp,
-    pub replaced_at: Option<Timestamp>,
-    pub source_claim_id: Option<Ulid>,
-    pub actor_user_id: Option<Ulid>,
-    pub source: String,
-    pub created_at: Timestamp,
-}
-
-/// Verified handle-claim evidence that can back a primary-handle preference.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VerifiedUserHandleClaim {
-    pub id: Ulid,
-    pub user_id: Ulid,
-    pub handle: String,
-    pub issued_at: Timestamp,
-}
-
-/// Insert parameters for a new primary-handle preference version.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NewUserPrimaryHandlePreference {
-    pub user_id: Ulid,
-    pub handle: Option<String>,
-    pub source_claim_id: Option<Ulid>,
-    pub actor_user_id: Option<Ulid>,
-    pub source: String,
-}
-
-impl NewUserPrimaryHandlePreference {
-    #[must_use]
-    pub fn self_service(
-        user_id: Ulid,
-        handle: Option<String>,
-        claim: Option<&VerifiedUserHandleClaim>,
-        actor_user_id: Ulid,
-    ) -> Self {
-        Self {
-            user_id,
-            handle,
-            source_claim_id: claim.map(|claim| claim.id),
-            actor_user_id: Some(actor_user_id),
-            source: "self_service".to_owned(),
-        }
-    }
-}
-
 impl Node<Ulid> for User {
     fn cursor(&self) -> Ulid {
         self.id
     }
-}
-
-/// Validate that an input string is already the SDK-canonical Arkret handle.
-pub fn validate_canonical_handle(value: &str) -> Result<&str, (&'static str, String)> {
-    let trimmed = value.trim();
-    let handle = Handle::parse(trimmed)
-        .map_err(|error| (arkret_wire::ErrorCode::PARAM_INVALID, error.to_string()))?;
-    if handle.canonical() != trimmed {
-        return Err((
-            arkret_wire::ErrorCode::PARAM_INVALID,
-            format!("handle must be canonical form {}", handle.canonical()),
-        ));
-    }
-    Ok(trimmed)
 }
 
 impl User {

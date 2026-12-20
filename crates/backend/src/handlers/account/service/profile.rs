@@ -115,7 +115,7 @@ pub async fn deactivate_current_account(
     let user = repo.user().deactivate(clock, original_user).await?;
 
     repo.queue_job()
-        .schedule_job(rng, clock, DeactivateUserJob::new(&user, principal_erase))
+        .schedule_job(rng, clock, DeactivateUserJob::new(&user))
         .await?;
     if principal_erase {
         repo.queue_job()

@@ -1,9 +1,8 @@
 use async_trait::async_trait;
 use coauth_data::account::AccountRepository;
 use coauth_data::account_handoff::AccountHandoffRepository;
-use coauth_data::accountability::AccountabilityGrantRepository;
-use coauth_data::agent_key::AgentKeyAuthorizationRepository;
-use coauth_data::audit::{AuditRepository, HandleAuditRepository};
+use coauth_data::agent_key::AgentSessionProofReplayRepository;
+use coauth_data::audit::AuditRepository;
 use coauth_data::did_binding::VerifiedDidBindingRepository;
 use coauth_data::dpop_replay::DpopReplayRepository;
 use coauth_data::erasure_request::UserErasureRequestRepository;
@@ -23,9 +22,8 @@ use coauth_data::upstream_oauth::{
 };
 use coauth_data::user::{
     BrowserSessionRepository, PrincipalDidRepository, UserEmailRepository, UserPasswordRepository,
-    UserPhoneRepository, UserPrimaryHandlePreferenceRepository, UserRecoveryRepository,
-    UserRegistrationRepository, UserRegistrationTokenRepository, UserRepository,
-    UserTermsRepository,
+    UserPhoneRepository, UserRecoveryRepository, UserRegistrationRepository,
+    UserRegistrationTokenRepository, UserRepository, UserTermsRepository,
 };
 use coauth_data::{
     AccountStatusLedgerRepository, BoxRepository, BoxRepositoryFactory, MapErr, Repository,
@@ -42,13 +40,11 @@ use crate::DatabaseError;
 use crate::account::PgAccountRepository;
 use crate::account_handoff::PgAccountHandoffRepository;
 use crate::account_status::PgAccountStatusLedgerRepository;
-use crate::accountability::PgAccountabilityGrantRepository;
-use crate::agent_key::PgAgentKeyAuthorizationRepository;
+use crate::agent_key::PgAgentSessionProofReplayRepository;
 use crate::audit::PgAuditRepository;
 use crate::did_binding::PgVerifiedDidBindingRepository;
 use crate::dpop_replay::PgDpopReplayRepository;
 use crate::erasure_request::PgUserErasureRequestRepository;
-use crate::handle_audit::PgHandleAuditRepository;
 use crate::notification::PgNotificationRepository;
 use crate::notification_template::PgNotificationTemplateRepository;
 use crate::oauth::{
@@ -71,9 +67,9 @@ use crate::upstream_oauth::{
 };
 use crate::user::{
     PgBrowserSessionRepository, PgPrincipalDidRepository, PgUserEmailRepository,
-    PgUserPasswordRepository, PgUserPhoneRepository, PgUserPrimaryHandlePreferenceRepository,
-    PgUserRecoveryRepository, PgUserRegistrationRepository, PgUserRegistrationTokenRepository,
-    PgUserRepository, PgUserTermsRepository,
+    PgUserPasswordRepository, PgUserPhoneRepository, PgUserRecoveryRepository,
+    PgUserRegistrationRepository, PgUserRegistrationTokenRepository, PgUserRepository,
+    PgUserTermsRepository,
 };
 
 /// An implementation of the [`RepositoryFactory`] trait backed by a
@@ -269,8 +265,7 @@ pg_repository_access! {
     account: AccountRepository => PgAccountRepository,
     account_handoff: AccountHandoffRepository => PgAccountHandoffRepository,
     account_status_ledger: AccountStatusLedgerRepository => PgAccountStatusLedgerRepository,
-    accountability_grant: AccountabilityGrantRepository => PgAccountabilityGrantRepository,
-    agent_key_authorization: AgentKeyAuthorizationRepository => PgAgentKeyAuthorizationRepository,
+    agent_session_proof_replay: AgentSessionProofReplayRepository => PgAgentSessionProofReplayRepository,
     organization_control: OrganizationControlRepository => PgOrganizationControlRepository,
     verified_did_binding: VerifiedDidBindingRepository => PgVerifiedDidBindingRepository,
     dpop_replay: DpopReplayRepository => PgDpopReplayRepository,
@@ -285,13 +280,11 @@ pg_repository_access! {
     user_password: UserPasswordRepository => PgUserPasswordRepository,
     user_recovery: UserRecoveryRepository => PgUserRecoveryRepository,
     user_terms: UserTermsRepository => PgUserTermsRepository,
-    user_primary_handle_preference: UserPrimaryHandlePreferenceRepository => PgUserPrimaryHandlePreferenceRepository,
     principal_did: PrincipalDidRepository => PgPrincipalDidRepository,
     user_registration: UserRegistrationRepository => PgUserRegistrationRepository,
     user_registration_token: UserRegistrationTokenRepository => PgUserRegistrationTokenRepository,
     browser_session: BrowserSessionRepository => PgBrowserSessionRepository,
     audit: AuditRepository => PgAuditRepository,
-    handle_audit: HandleAuditRepository => PgHandleAuditRepository,
     notification: NotificationRepository => PgNotificationRepository,
     oauth_client: OAuthClientRepository => PgOAuthClientRepository,
     oauth_authorization_grant: OAuthAuthorizationGrantRepository => PgOAuthAuthorizationGrantRepository,
