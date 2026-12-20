@@ -54,7 +54,8 @@ pub async fn issue_recovery_completion_grant_endpoint(
     let canonical_request = arkret_canonical::canonical_json_bytes(&request)?;
     let config = depot.arkret_config()?;
     let issuer = owning_station_id_for(&config);
-    let request_account_id = &request.accepted_device_possession_proof.account_id;
+    let possession = &request.accepted_device_possession_proof;
+    let request_account_id = &possession.account_id;
     let operation_identity = request.operation_identity(&issuer)?;
     let request_identity = arkret_canonical::sha256_digest(&operation_identity);
     let (handoff_token, replay_dpop) = verify_account_handoff_holder_without_lookup(req, depot)?;
@@ -71,9 +72,12 @@ pub async fn issue_recovery_completion_grant_endpoint(
         &handoff,
         AccountHandoffAllowedOperation::IssueRecoveryCompletionGrant,
     )?;
+    let subject = super::account_handoff::account_subject(&issuer, handoff.local_account_id)?;
     if replay_dpop.jkt != handoff.cnf_jkt
-        || request.accepted_device_possession_proof.holder_jkt != handoff.cnf_jkt
+        || possession.holder_jkt != handoff.cnf_jkt
         || handoff.audience_id != request_account_id.station_id.as_str()
+        || request.initial_session.audience_id != request_account_id.station_id
+        || possession.account_subject != subject
     {
         return Err(signature_invalid(
             "fresh AccountHandoff, DPoP, new holder and full Account disagree",
@@ -168,7 +172,14 @@ pub async fn issue_recovery_completion_grant_endpoint(
     )
     .await?;
     require_completion_body_binding(&request, &dpop)?;
-    if active_handoff.id != handoff.id || dpop.jkt != handoff.cnf_jkt {
+    // Only first issuance binds the inner proof to the presented token. An
+    // accepted request can be replayed under another handoff for the same holder.
+    let handoff_digest =
+        arkret_identifiers::Hash::new(arkret_canonical::sha256_digest(handoff_token.as_bytes()))?;
+    if active_handoff.id != handoff.id
+        || dpop.jkt != handoff.cnf_jkt
+        || possession.account_handoff_grant_digest != handoff_digest
+    {
         return Err(signature_invalid(
             "AccountHandoff changed during first issuance",
         ));
@@ -216,9 +227,6 @@ pub async fn issue_recovery_completion_grant_endpoint(
         &candidate_key,
     )
     .map_err(|error| signature_invalid(error.to_string()))?;
-    let subject = super::account_handoff::account_subject(&issuer, handoff.local_account_id)?;
-    let handoff_digest =
-        arkret_identifiers::Hash::new(arkret_canonical::sha256_digest(handoff_token.as_bytes()))?;
     let expected_device = arkret_models_identity::SessionGrantDeviceBinding {
         device_id: receipt.new_device_id.clone(),
         authorization_event_id: completion.device_authorization_event_ref.event_id.clone(),

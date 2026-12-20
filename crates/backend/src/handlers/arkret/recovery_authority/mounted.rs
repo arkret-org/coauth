@@ -112,6 +112,52 @@ fn issue_as(
         .json(request)
 }
 
+fn sign_candidate(request: &mut RecoveryCompletionGrantRequestBody) {
+    let proof = &mut request.accepted_device_possession_proof;
+    let signature = kat_key(1).sign(&proof.canonical_signing_bytes().unwrap());
+    proof.signature =
+        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes()))
+            .unwrap();
+    request.validate_structural().unwrap();
+}
+
+// All three requests have a valid candidate signature and matching HTTP DPoP.
+// A self-consistent body cannot select another subject, audience or handoff.
+async fn assert_rejected_before_origin(
+    state: &TestState,
+    server: &MockServer,
+    request: &RecoveryCompletionGrantRequestBody,
+    token: &str,
+) {
+    let mut subject = request.clone();
+    subject.accepted_device_possession_proof.account_subject = request.receipt_digest.clone();
+    let mut handoff = request.clone();
+    handoff
+        .accepted_device_possession_proof
+        .account_handoff_grant_digest = request.receipt_digest.clone();
+    let mut audience = request.clone();
+    let other = arkret_identifiers::DidCoreId::new("ak:did_core:web:another.example").unwrap();
+    audience.initial_session.audience_id = other.clone();
+    audience.accepted_device_possession_proof.audience_id = other;
+    let intent = RecoveryCompletionGrantRequestBody::session_intent_digest(
+        &audience.transaction_id,
+        &audience.receipt_digest,
+        &audience.initial_session,
+    )
+    .unwrap();
+    audience
+        .accepted_device_possession_proof
+        .session_intent_digest = intent;
+    for mut invalid in [subject, handoff, audience] {
+        sign_candidate(&mut invalid);
+        state
+            .request(issue(&invalid, token))
+            .await
+            .assert_status(StatusCode::UNAUTHORIZED);
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
 async fn origin(
     server: &MockServer,
     tx: &arkret_identifiers::TransactionId,
@@ -225,11 +271,8 @@ async fn frozen_receipt_digest_survives_missing_completion_then_exact_replay_che
         arkret_wire::Hash::new(arkret_canonical::sha256_digest(token.as_bytes())).unwrap();
     proof.issued_at = arkret_canonical::normalize_timestamp_canonical(clock.now());
     proof.expires_at = proof.issued_at + SignedDuration::from_mins(5);
-    let signature = kat_key(1).sign(&proof.canonical_signing_bytes().unwrap());
-    proof.signature =
-        arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes()))
-            .unwrap();
-    request.validate_structural().unwrap();
+    sign_candidate(&mut request);
+    assert_rejected_before_origin(&state, &server, &request, &token).await;
     assert_eq!(
         request.receipt_digest,
         fixture_receipt().receipt_digest().unwrap()
