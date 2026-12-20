@@ -1,9 +1,5 @@
-use coauth_data::RepositoryAccess;
 use coauth_data::queue::InsertableJob;
-use coauth_storage_postgres::advisory_lock::{AdvisoryLockResult, advisory_lock_key};
-use coauth_storage_postgres::{DatabaseError, PgRepository};
-use diesel::sql_query;
-use horme::RunQueryDsl;
+use coauth_data::{BoxRepository, RepositoryAccess};
 use jiff::SignedDuration;
 use jiff_cron::Schedule;
 
@@ -52,7 +48,7 @@ fn missing_schedule_names(
 }
 
 async fn recover_abandoned_jobs(
-    repo: &mut PgRepository,
+    repo: &mut BoxRepository,
     rng: &mut rand_chacha::ChaChaRng,
     clock: &dyn coauth_data::Clock,
 ) -> Result<(), QueueRunnerError> {
@@ -135,22 +131,10 @@ pub(super) async fn run_leader_duties(
     let clock = state.clock();
     let mut rng = state.rng();
 
-    let conn = coauth_storage_postgres::pool::get_connection(state.pool()).await?;
-    let mut repo = PgRepository::transaction(conn).await?;
-
-    let lock_key = advisory_lock_key("leader-duties");
-    let lock_result: AdvisoryLockResult = sql_query(format!(
-        "SELECT pg_try_advisory_xact_lock({lock_key}) AS acquired"
-    ))
-    .get_result(repo.connection())
-    .await
-    .map_err(DatabaseError::from)?;
-
-    if !lock_result.acquired {
-        tracing::error!("Another worker has the leader lock, aborting");
-        repo.boxed().cancel().await?;
+    let Some(mut repo) = state.repo_factory.try_queue_leader().await? else {
+        tracing::debug!("Another worker holds the queue scheduler lease");
         return Ok(());
-    }
+    };
 
     recover_abandoned_jobs(&mut repo, &mut rng, clock).await?;
 
@@ -232,7 +216,7 @@ pub(super) async fn run_leader_duties(
 
     // Do not expose an abandoned row as failed before its replacement
     // is scheduled. The leader lock expires with the same transaction.
-    repo.boxed().save().await?;
+    repo.save().await?;
 
     Ok(())
 }

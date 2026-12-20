@@ -1,136 +1,17 @@
-// Copyright 2026 Taidge Ltd.
-//
-// SPDX-License-Identifier: AGPL-3.0-only
-
-//! Persistence for the initiating deployment's administrator invite review queue.
-//!
-//! `batch_invite` saves registration-token mint parameters here when its local
-//! gate needs administrator review. These rows belong to the issuing Coauth
-//! deployment, and administrators resolve them through the admin API.
-//!
-//! Holder-private invite admission and `ak.account.holder_quarantine` are owned
-//! by the holder Station; this administrative outbox does not implement them
-//! or change a holder's Consent state.
-//!
-//! Design notes:
-//!
-//! - We use raw SQL via diesel's `sql_query` to stay consistent with the `account_claims` service
-//!   style. The queue table is small and write- through; no need for the full `Repository`
-//!   abstraction.
-//! - `payload` carries an opaque JSON envelope so callers can stash the deferred token bundle (or
-//!   the original invite request body) without coupling the queue schema to one caller's shape.
-//! - Status transitions are intentionally narrow: `pending` → `approved` or `pending` → `rejected`.
-//!   Re-opening a resolved row is a future concern (out of scope this round).
-
+//! PostgreSQL persistence for administrator invite review.
 use std::sync::Arc;
 
 use arkret_canonical::Timestamp;
 use arkret_wire::DidCoreId;
 use async_trait::async_trait;
+use coauth_data::admin_invite_review::*;
 use diesel::QueryableByName;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
 use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
 use horme::RunQueryDsl as _;
 use serde_json::Value;
-use thiserror::Error;
 use uuid::Uuid;
-
-pub type AdminInviteReviewServiceHandle = Arc<dyn AdminInviteReviewService>;
-
-/// Lifecycle state of a queued invite.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AdminInviteReviewStatus {
-    Pending,
-    Approved,
-    Rejected,
-}
-
-impl AdminInviteReviewStatus {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Approved => "approved",
-            Self::Rejected => "rejected",
-        }
-    }
-
-    #[must_use]
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "pending" => Some(Self::Pending),
-            "approved" => Some(Self::Approved),
-            "rejected" => Some(Self::Rejected),
-            _ => None,
-        }
-    }
-}
-
-/// Outbound DTO for a queued row.
-#[derive(Clone, Debug)]
-pub struct AdminInviteReviewRecord {
-    pub id: Uuid,
-    pub created_at: Timestamp,
-    pub peer_principal_id: DidCoreId,
-    pub target_holder_principal_id: DidCoreId,
-    pub request_reference: String,
-    pub scope: String,
-    pub requesting_admin_localpart: Option<String>,
-    /// Original invite review document. Its shape is independent of the
-    /// review lifecycle `status` and is never dispatched by that status.
-    pub payload: Value,
-    pub status: AdminInviteReviewStatus,
-    pub resolved_at: Option<Timestamp>,
-    pub resolution_note: Option<String>,
-}
-
-/// Inbound DTO for `enqueue`. `payload` may be `Value::Null` when the
-/// caller only needs to record the gate decision (the typical case for
-/// `batch_invite`, which has not minted any tokens yet at the gate point).
-#[derive(Clone, Debug)]
-pub struct EnqueueAdminInviteReview {
-    pub peer_principal_id: DidCoreId,
-    pub target_holder_principal_id: DidCoreId,
-    pub request_reference: String,
-    pub scope: String,
-    pub requesting_admin_localpart: Option<String>,
-    pub payload: Value,
-}
-
-#[derive(Debug, Error)]
-pub enum AdminInviteReviewError {
-    #[error("admin invite review storage failed: {0}")]
-    Storage(#[from] anyhow::Error),
-}
-
-#[async_trait]
-pub trait AdminInviteReviewService: Send + Sync {
-    async fn enqueue(
-        &self,
-        input: EnqueueAdminInviteReview,
-    ) -> Result<AdminInviteReviewRecord, AdminInviteReviewError>;
-
-    async fn list_pending(
-        &self,
-        limit: i64,
-    ) -> Result<Vec<AdminInviteReviewRecord>, AdminInviteReviewError>;
-
-    async fn get(
-        &self,
-        id: Uuid,
-    ) -> Result<Option<AdminInviteReviewRecord>, AdminInviteReviewError>;
-
-    /// Mark a row as resolved (`approved` or `rejected`). Returns `Ok(None)`
-    /// when the row does not exist or is already resolved.
-    async fn mark_resolved(
-        &self,
-        id: Uuid,
-        new_status: AdminInviteReviewStatus,
-        note: Option<String>,
-        resolved_at: Timestamp,
-    ) -> Result<Option<AdminInviteReviewRecord>, AdminInviteReviewError>;
-}
 
 #[derive(Debug, QueryableByName)]
 struct AdminInviteReviewRow {
@@ -179,7 +60,7 @@ impl AdminInviteReviewRow {
     }
 }
 
-pub struct PgAdminInviteReviewService {
+struct PgAdminInviteReviewService {
     pool: DieselPool<AsyncPgConnection>,
 }
 
@@ -193,7 +74,7 @@ impl PgAdminInviteReviewService {
         input: EnqueueAdminInviteReview,
     ) -> anyhow::Result<AdminInviteReviewRecord> {
         let id = Uuid::now_v7();
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             INSERT INTO admin_invite_review_queue (
@@ -240,7 +121,7 @@ impl PgAdminInviteReviewService {
 
     async fn list_pending_inner(&self, limit: i64) -> anyhow::Result<Vec<AdminInviteReviewRecord>> {
         let limit = limit.clamp(1, 1000);
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             SELECT
@@ -271,7 +152,7 @@ impl PgAdminInviteReviewService {
     }
 
     async fn get_inner(&self, id: Uuid) -> anyhow::Result<Option<AdminInviteReviewRecord>> {
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             SELECT
@@ -307,7 +188,7 @@ impl PgAdminInviteReviewService {
         note: Option<String>,
         resolved_at: Timestamp,
     ) -> anyhow::Result<Option<AdminInviteReviewRecord>> {
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         // Only transition `pending` rows. Already-resolved rows are
         // returned as `None` so the caller can render the existing not-found outcome.
         let rows = diesel::sql_query(
@@ -354,7 +235,7 @@ impl AdminInviteReviewService for PgAdminInviteReviewService {
     ) -> Result<AdminInviteReviewRecord, AdminInviteReviewError> {
         self.enqueue_inner(input)
             .await
-            .map_err(AdminInviteReviewError::from)
+            .map_err(|e| AdminInviteReviewError::Storage(e.into()))
     }
 
     async fn list_pending(
@@ -363,7 +244,7 @@ impl AdminInviteReviewService for PgAdminInviteReviewService {
     ) -> Result<Vec<AdminInviteReviewRecord>, AdminInviteReviewError> {
         self.list_pending_inner(limit)
             .await
-            .map_err(AdminInviteReviewError::from)
+            .map_err(|e| AdminInviteReviewError::Storage(e.into()))
     }
 
     async fn get(
@@ -372,7 +253,7 @@ impl AdminInviteReviewService for PgAdminInviteReviewService {
     ) -> Result<Option<AdminInviteReviewRecord>, AdminInviteReviewError> {
         self.get_inner(id)
             .await
-            .map_err(AdminInviteReviewError::from)
+            .map_err(|e| AdminInviteReviewError::Storage(e.into()))
     }
 
     async fn mark_resolved(
@@ -384,10 +265,11 @@ impl AdminInviteReviewService for PgAdminInviteReviewService {
     ) -> Result<Option<AdminInviteReviewRecord>, AdminInviteReviewError> {
         self.mark_resolved_inner(id, new_status, note, resolved_at)
             .await
-            .map_err(AdminInviteReviewError::from)
+            .map_err(|e| AdminInviteReviewError::Storage(e.into()))
     }
 }
 
+/// Build the PostgreSQL-backed administrator invite review service.
 #[must_use]
 pub fn admin_invite_review_service(
     pool: DieselPool<AsyncPgConnection>,

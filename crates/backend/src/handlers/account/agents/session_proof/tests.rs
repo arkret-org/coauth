@@ -1,0 +1,1033 @@
+use coauth_keyring::{ACCOUNT_AUTHORITY_KEY_ID, JsonWebKey, JsonWebKeySet, PrivateKey};
+use rand_chacha::rand_core::SeedableRng as _;
+use wiremock::matchers::{header, header_exists, method};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+
+#[test]
+fn authenticated_content_source_keeps_empty_grant_refs_and_exact_intent_binding() {
+    use arkret_deployment_contracts::agent_session_authority::{
+        AgentSessionAuthorityRequest, AgentSessionAuthorityView,
+    };
+    let request: AgentSessionAuthorityRequest = serde_json::from_value(serde_json::json!({
+            "agent_account_id":{"principal_id":"ak:did_core:web:agent.example","station_id":"ak:did_core:web:station.example"},
+            "controller_account_id":{"principal_id":"ak:did_core:web:controller.example","station_id":"ak:did_core:web:station.example"},
+            "agent_key_authorization_ref":"ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "verification_method":"did:web:agent.example#runtime-1",
+            "intent_digest":format!("sha256:{}", "a".repeat(64)),
+            "requested_scope":["ak.event.read"],
+            "approval_evidence_refs":[],
+            "resource_scope":{"realm_ids":["ak:realm:ATH75ame6bMfYpXtcoLOVb7FKmgpWVniZZqVBz1dUdQa"],"strand_ids":[],"track_names":[]}
+        })).unwrap();
+    let outcome = AgentSessionAuthorityView {
+        approval_required: false,
+        binding: request.clone(),
+        granted_scope: request.requested_scope.clone(),
+        realm_ids: request.resource_scope.realm_ids.clone(),
+        strand_ids: Vec::new(),
+        allowed_tracks: Vec::new(),
+        allowed_data_labels: Vec::new(),
+        allowed_endpoints: Vec::new(),
+        capability_grant_refs: Vec::new(),
+        policy_refs: Vec::new(),
+    };
+    let scope = qualify_station_content_scope(outcome.clone(), &request).unwrap();
+    assert_eq!(scope.granted_scope, request.requested_scope);
+    assert_eq!(scope.capability_grant_refs.len(), 0);
+    assert_eq!(scope.policy_refs.len(), 0);
+    let mut wrong = outcome.clone();
+    wrong.binding.intent_digest =
+        arkret_identifiers::Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap();
+    assert!(qualify_station_content_scope(wrong, &request).is_err());
+    let mut wrong = outcome.clone();
+    wrong.granted_scope.push("ak.message.create".to_owned());
+    assert!(qualify_station_content_scope(wrong, &request).is_err());
+    let mut wrong = outcome.clone();
+    wrong.allowed_tracks.push("discussion".to_owned());
+    assert!(qualify_station_content_scope(wrong, &request).is_err());
+    let mut wrong = outcome.clone();
+    wrong.realm_ids.clear();
+    assert!(qualify_station_content_scope(wrong, &request).is_err());
+    let mut wrong = outcome;
+    wrong.granted_scope.push("ak.event.read".to_owned());
+    assert!(qualify_station_content_scope(wrong, &request).is_err());
+}
+
+#[test]
+fn issued_agent_scope_details_are_consumed_without_losing_ceilings() {
+    use arkret_models_kernel::session_grants::SessionGrantValidationMetadata;
+    let authorization_ref = "ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    let scope = EffectiveAgentSessionScope {
+        granted_scope: vec!["ak.self.committed_event.read.scan.v1".to_owned()],
+        realm_ids: vec!["ak:realm:ATH75ame6bMfYpXtcoLOVb7FKmgpWVniZZqVBz1dUdQa".to_owned()],
+        strand_ids: Vec::new(),
+        allowed_tracks: vec!["discussion".to_owned()],
+        allowed_data_labels: vec!["private".to_owned()],
+        allowed_endpoints: vec!["https://service.example/_arkret".to_owned()],
+        capability_grant_refs: vec!["capability-grant".to_owned()],
+        policy_refs: vec!["policy".to_owned()],
+    };
+    let details = materialize_agent_scope_details(
+        "ak:did_core:web:controller.example",
+        authorization_ref,
+        &scope,
+        &[],
+    )
+    .unwrap();
+    let grant = serde_json::json!({
+        "id": "ak:session_grant:0190c6aa-1234-7000-8000-000000000001",
+        "issuer_id": "ak:did_core:web:account-authority.example",
+        "account_id": {"principal_id":"ak:did_core:web:agent.example", "station_id":"ak:did_core:web:service.example"},
+        "audience_id":"ak:did_core:web:service.example",
+        "scopes":scope.granted_scope,
+        "not_before":"2026-10-12T12:00:00.000Z",
+        "expires_at":"2026-10-12T12:04:00.000Z",
+        "session_id":"native-agent-scope-test",
+        "revocation_ref":"org.arkret.coauth.session_grant:1",
+        "session_public_key":r#"{"crv":"Ed25519","kty":"OKP","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#,
+        "cnf_jkt":arkret_models_identity::CanonicalSessionPublicJwk::new(r#"{"crv":"Ed25519","kty":"OKP","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#).unwrap().thumbprint_sha256().unwrap(),
+        "credential_class":"standard",
+        "holder_binding":{"kind":"agent_runtime","agent_id":"ak:did_core:web:agent.example", "agent_key_authorization_event_id":authorization_ref,"verification_method":"did:web:agent.example#runtime"},
+        "scope_details":details,
+    });
+    let consumed: SessionGrantValidationMetadata = serde_json::from_value(grant.clone()).unwrap();
+    assert_eq!(serde_json::to_value(consumed).unwrap(), grant);
+    assert_eq!(
+        grant["scope_details"]["resources"]["realm_ids"],
+        serde_json::json!(scope.realm_ids)
+    );
+    assert_eq!(
+        grant["scope_details"]["constraints"]["allowed_data_labels"],
+        serde_json::json!(scope.allowed_data_labels)
+    );
+}
+
+fn test_account_authority_keyring() -> coauth_keyring::Keyring {
+    let mut rng = rand_chacha::ChaChaRng::seed_from_u64(71);
+    let key =
+        JsonWebKey::new(PrivateKey::generate_ed25519(&mut rng)).with_kid(ACCOUNT_AUTHORITY_KEY_ID);
+    coauth_keyring::Keyring::new(JsonWebKeySet::new(vec![key]))
+}
+
+async fn lifecycle_config(status: &str, _pairing_request_id: &str) -> (MockServer, ArkretConfig) {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(header("source-service-id", "ak:did_core:web:coland.test"))
+        .and(header(
+            "destination-service-id",
+            "ak:did_core:web:coland.test",
+        ))
+        .and(header_exists("signature-input"))
+        .and(header_exists("signature"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(test_issuer_view(status)))
+        .mount(&server)
+        .await;
+    let mut config = ArkretConfig {
+        runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
+            "did:web:coland.test",
+        ),
+        trust_domain: Some("ak:trust_domain:authority.test".to_owned()),
+        ..Default::default()
+    };
+    config.stations.push(coauth_config::StationConfig {
+        name: "coland-test".to_owned(),
+        endpoint: server.uri().parse().unwrap(),
+        internal_authority_shared_secret: None,
+        embedded_webvh_registration_bearer: None,
+        trust_domain: Some("ak:trust_domain:coland.test".to_owned()),
+    });
+    (server, config)
+}
+
+#[tokio::test]
+async fn authoritative_lifecycle_and_pairing_fail_closed() {
+    let client = reqwest::Client::new();
+    let keyring = test_account_authority_keyring();
+    let (_active_server, active) = lifecycle_config("active", "pair-current").await;
+    enforce_authoritative_agent_lifecycle(
+        &client,
+        &active,
+        &keyring,
+        "ak:did_core:web:agent.example",
+    )
+    .await
+    .expect("active agent accepts");
+
+    let (_paused_server, paused) = lifecycle_config("paused", "pair-paused").await;
+    assert_eq!(
+        enforce_authoritative_agent_lifecycle(
+            &client,
+            &paused,
+            &keyring,
+            "ak:did_core:web:agent.example",
+        )
+        .await
+        .expect_err("paused agent rejects"),
+        AgentAuthRejection::AgentPaused
+    );
+    assert_eq!(
+        enforce_authoritative_agent_lifecycle(
+            &client,
+            &ArkretConfig::default(),
+            &keyring,
+            "ak:did_core:web:agent.example",
+        )
+        .await
+        .expect_err("missing lifecycle authority rejects"),
+        AgentAuthRejection::PolicyUnavailable
+    );
+}
+
+fn set(values: &[&str]) -> BTreeSet<String> {
+    values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn canonical_agent_key_scope() -> String {
+    let actions = [
+        "ak.event.read",
+        "ak.message.create",
+        "ak.reaction.add",
+        "ak.self.device_messages.command.ack.v1",
+        "ak.self.device_messages.read.list.v1",
+        "ak.self.events.command.submit.v1",
+        "ak.self.committed_event.read.scan.v1",
+        "ak.self.committed_event.resource.get.v1",
+        "ak.self.committed_event.stream.subscribe.v1",
+        "ak.self.keys.keypackage_claim.read.resolve.v1",
+        "ak.self.keys.keypackage_disposal.read.resolve.v1",
+        "ak.self.keys.keypackages.command.consume.v1",
+        "ak.self.keys.keypackages.command.upload.v1",
+        "ak.self.signal.command.send.v1",
+    ]
+    .into_iter()
+    .collect::<BTreeSet<_>>();
+    serde_json::json!({"actions": actions, "resources": []}).to_string()
+}
+
+fn capability_scope(actions: &[&str]) -> AgentSessionCapabilityScope {
+    AgentSessionCapabilityScope {
+        actions: set(actions),
+        grant_refs: set(&["ak:grant:capability"]),
+        ..AgentSessionCapabilityScope::default()
+    }
+}
+
+fn policy_scope(actions: Option<&[&str]>) -> AgentSessionRealmPolicy {
+    AgentSessionRealmPolicy {
+        actions: actions.map(set),
+        policy_refs: set(&["policy:2026-06-19"]),
+        ..AgentSessionRealmPolicy::default()
+    }
+}
+
+#[test]
+fn canonical_data_labels_materialize_only_the_capability_policy_intersection() {
+    let mut capability = capability_scope(&["ak.message.create"]);
+    capability.realm_ids = Some(set(&["realm-a"]));
+    capability.allowed_data_labels = Some(set(&["public", "confidential"]));
+    let data = serde_json::json!({
+        "allowed_actions":["ak.message.create"],
+        "allowed_realm_ids":["realm-a"],
+        "constraints":{"allowed_data_labels":["public", "restricted"]}
+    });
+    let policy =
+        AgentSessionRealmPolicy::from_policy_data(&data).expect("canonical policy label ceiling");
+    let request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let effective = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.create".to_owned()],
+        &request,
+        &capability,
+        Some(&policy),
+        Some(&data),
+        "did:example:agent",
+    )
+    .expect("only the common data label is issuable");
+    assert_eq!(effective.allowed_data_labels, vec!["public"]);
+    let constraints = materialize_agent_session_constraints(&effective).unwrap();
+    assert_eq!(
+        constraints["allowed_data_labels"],
+        serde_json::json!(["public"])
+    );
+    assert!(constraints.get("allowed_data_classes").is_none());
+    assert!(constraints.get("allowed_strand_ids").is_none());
+}
+
+#[test]
+fn canonical_data_labels_reject_disjoint_or_missing_authority_ceilings() {
+    assert_eq!(
+        materialize_optional_constraint(Some(&set(&["public"])), Some(&set(&["restricted"])))
+            .unwrap_err(),
+        AgentAuthRejection::PolicyViolation
+    );
+    assert_eq!(
+        materialize_optional_constraint(Some(&set(&["public"])), None).unwrap_err(),
+        AgentAuthRejection::PolicyUnavailable
+    );
+    assert_eq!(
+        materialize_optional_constraint(None, Some(&set(&["public"]))).unwrap_err(),
+        AgentAuthRejection::CapabilityDenied
+    );
+}
+
+#[test]
+fn canonical_data_labels_keep_the_exact_strand_constraint_in_the_issuer_materializer() {
+    let scope = EffectiveAgentSessionScope {
+        granted_scope: vec![],
+        realm_ids: vec!["realm-a".to_owned()],
+        strand_ids: vec!["strand-a".to_owned()],
+        allowed_tracks: vec!["messages".to_owned()],
+        allowed_data_labels: vec!["public".to_owned()],
+        allowed_endpoints: vec!["ak.self.events.command.submit.v1".to_owned()],
+        capability_grant_refs: vec![],
+        policy_refs: vec![],
+    };
+    assert_eq!(
+        materialize_agent_session_constraints(&scope).unwrap(),
+        serde_json::json!({
+            "allowed_tracks":["messages"], "allowed_data_labels":["public"],
+            "allowed_endpoints":["ak.self.events.command.submit.v1"],
+            "allowed_strand_ids":["strand-a"]
+        })
+    );
+}
+
+fn agent_key_authorization(now: arkret_canonical::Timestamp) -> CurrentAgentAuthorization {
+    CurrentAgentAuthorization {
+        authorized_event_id: "ak:event:AQoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK".to_owned(),
+        agent_id: "ak:did_core:web:agent.example".to_owned(),
+        key_id: "runtime-key-1".to_owned(),
+        verification_method: "did:web:agent.example#runtime-key-1".to_owned(),
+        public_key: serde_json::json!({
+            "id": "did:web:agent.example#runtime-key-1",
+            "type": "Multikey",
+            "controller": "did:web:agent.example",
+            "publicKeyMultibase": "z6MksG8zH7ZkUVGqdnqQWUV7s6jVMrptHToH6aQahJ2HWaW1",
+        }),
+        accountable_principal_id: arkret_identifiers::DidCoreId::new(
+            "ak:did_core:web:controller.example",
+        )
+        .unwrap(),
+        audience: vec!["https://arkret.example/_arkret".to_owned()],
+        expires_at: Some(now + jiff::SignedDuration::from_mins(15)),
+    }
+}
+
+#[test]
+fn authorization_binding_accepts_active_matching_key() {
+    let now = arkret_canonical::Timestamp::now();
+    let authorization = agent_key_authorization(now);
+
+    validate_agent_key_authorization_binding(
+        &authorization,
+        now,
+        "ak:did_core:web:agent.example",
+        "did:web:agent.example#runtime-key-1",
+        "https://arkret.example/_arkret",
+    )
+    .expect("active matching authorization should pass");
+}
+
+#[test]
+fn authorization_binding_rejects_expired_authorization() {
+    let now = arkret_canonical::Timestamp::now();
+    let mut authorization = agent_key_authorization(now);
+    authorization.expires_at = Some(now);
+
+    let err = validate_agent_key_authorization_binding(
+        &authorization,
+        now,
+        "ak:did_core:web:agent.example",
+        "did:web:agent.example#runtime-key-1",
+        "https://arkret.example/_arkret",
+    )
+    .expect_err("expired agent key authorization must fail closed");
+
+    assert_eq!(err, AgentAuthRejection::AgentKeyAuthorizationExpired);
+}
+
+#[test]
+fn authorization_binding_accepts_non_expiring_authorization() {
+    let now = arkret_canonical::Timestamp::now();
+    let mut authorization =
+        agent_key_authorization(now - jiff::SignedDuration::from_hours((365) * 24));
+    authorization.expires_at = None;
+
+    validate_agent_key_authorization_binding(
+        &authorization,
+        now,
+        "ak:did_core:web:agent.example",
+        "did:web:agent.example#runtime-key-1",
+        "https://arkret.example/_arkret",
+    )
+    .expect("absent expires_at means the authorization never expires by time");
+}
+
+#[test]
+fn authorization_binding_rejects_wrong_audience() {
+    let now = arkret_canonical::Timestamp::now();
+    let authorization = agent_key_authorization(now);
+
+    let err = validate_agent_key_authorization_binding(
+        &authorization,
+        now,
+        "ak:did_core:web:agent.example",
+        "did:web:agent.example#runtime-key-1",
+        "https://evil.example/_arkret",
+    )
+    .expect_err("authorization audience must bind the target service");
+
+    assert_eq!(err, AgentAuthRejection::ProofInvalid);
+}
+
+#[test]
+fn authorization_binding_rejects_mismatched_verification_method() {
+    let now = arkret_canonical::Timestamp::now();
+    let authorization = agent_key_authorization(now);
+
+    let err = validate_agent_key_authorization_binding(
+        &authorization,
+        now,
+        "ak:did_core:web:agent.example",
+        "did:web:agent.example#other-key",
+        "https://arkret.example/_arkret",
+    )
+    .expect_err("authorization must bind the exact runtime verification method");
+
+    assert_eq!(err, AgentAuthRejection::VerificationMethodPrincipalMismatch);
+}
+
+#[test]
+fn canonical_agent_key_scope_dedupes_and_allows_runtime_scope() {
+    let scope = intersect_requested_scope_with_agent_key_scope(
+        &canonical_agent_key_scope(),
+        &[
+            " ak.self.events.command.submit.v1 ".to_owned(),
+            "ak.message.create".to_owned(),
+            "ak.self.events.command.submit.v1".to_owned(),
+            "ak.self.signal.command.send.v1".to_owned(),
+            "ak.reaction.add".to_owned(),
+            "ak.self.keys.keypackages.command.upload.v1".to_owned(),
+            "ak.self.keys.keypackages.command.consume.v1".to_owned(),
+            "ak.self.keys.keypackage_claim.read.resolve.v1".to_owned(),
+            "ak.self.keys.keypackage_disposal.read.resolve.v1".to_owned(),
+            "ak.self.device_messages.read.list.v1".to_owned(),
+            "ak.self.device_messages.command.ack.v1".to_owned(),
+        ],
+    )
+    .expect("canonical runtime scope should be accepted");
+
+    assert_eq!(
+        scope,
+        vec![
+            "ak.message.create".to_owned(),
+            "ak.reaction.add".to_owned(),
+            "ak.self.device_messages.command.ack.v1".to_owned(),
+            "ak.self.device_messages.read.list.v1".to_owned(),
+            "ak.self.events.command.submit.v1".to_owned(),
+            "ak.self.keys.keypackage_claim.read.resolve.v1".to_owned(),
+            "ak.self.keys.keypackage_disposal.read.resolve.v1".to_owned(),
+            "ak.self.keys.keypackages.command.consume.v1".to_owned(),
+            "ak.self.keys.keypackages.command.upload.v1".to_owned(),
+            "ak.self.signal.command.send.v1".to_owned(),
+        ]
+    );
+}
+
+#[test]
+fn secure_messaging_service_scope_needs_no_realm_content_grant() {
+    let requested_scope = [
+        "ak.self.device_messages.command.ack.v1",
+        "ak.self.device_messages.read.list.v1",
+        "ak.self.keys.keypackage_claim.read.resolve.v1",
+        "ak.self.keys.keypackage_disposal.read.resolve.v1",
+        "ak.self.keys.keypackages.command.consume.v1",
+        "ak.self.keys.keypackages.command.upload.v1",
+    ]
+    .map(str::to_owned);
+
+    let effective_scope = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &requested_scope,
+        &AgentScopeRequestInput::default(),
+        &AgentSessionCapabilityScope::default(),
+        None,
+        None,
+        "did:example:agent",
+    )
+    .expect("MLS and to-device operations are service-surface scope");
+
+    assert_eq!(effective_scope.granted_scope, requested_scope);
+    assert_eq!(effective_scope.capability_grant_refs.len(), 0);
+}
+
+#[test]
+fn spec_agent_key_scope_object_limits_requested_actions() {
+    let agent_key_scope = serde_json::json!({
+        "actions": [
+            "ak.self.committed_event.stream.subscribe.v1",
+            "ak.event.read"
+        ],
+        "resources": []
+    })
+    .to_string();
+
+    let scope = intersect_requested_scope_with_agent_key_scope(
+        &agent_key_scope,
+        &[
+            "ak.self.committed_event.stream.subscribe.v1".to_owned(),
+            "ak.event.read".to_owned(),
+        ],
+    )
+    .expect("spec agent_key_scope object should act as the runtime ceiling");
+    assert_eq!(
+        scope,
+        vec![
+            "ak.event.read".to_owned(),
+            "ak.self.committed_event.stream.subscribe.v1".to_owned(),
+        ]
+    );
+
+    let err = intersect_requested_scope_with_agent_key_scope(
+        &agent_key_scope,
+        &["ak.self.events.command.submit.v1".to_owned()],
+    )
+    .expect_err("actions outside the signed agent_key_scope must reject");
+    assert_eq!(err, AgentAuthRejection::CapabilityDenied);
+}
+
+#[test]
+fn canonical_agent_key_scope_rejects_unlisted_admin_surface() {
+    let err = intersect_requested_scope_with_agent_key_scope(
+        &canonical_agent_key_scope(),
+        &["ak.self.agent.deactivate".to_owned()],
+    )
+    .expect_err("key scope must not mint an unlisted control-plane action");
+
+    assert_eq!(err, AgentAuthRejection::CapabilityDenied);
+}
+
+#[test]
+fn canonical_agent_key_scope_rejects_unlisted_account_surface() {
+    let err = intersect_requested_scope_with_agent_key_scope(
+        &canonical_agent_key_scope(),
+        &["ak.self.account.read.viewer.v1".to_owned()],
+    )
+    .expect_err("key scope must not mint an unlisted account-surface action");
+
+    assert_eq!(err, AgentAuthRejection::CapabilityDenied);
+}
+
+#[test]
+fn canonical_agent_key_scope_rejects_unknown_content_action() {
+    let err = intersect_requested_scope_with_agent_key_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.not_registered".to_owned()],
+    )
+    .expect_err("unknown content actions must fail closed");
+
+    assert_eq!(err, AgentAuthRejection::ProofInvalid);
+}
+
+#[test]
+fn unregistered_events_subscribe_scope_rejects_fail_closed() {
+    // The registered stream action is `ak.self.committed_event.stream.subscribe.v1`
+    // (capabilities.md §5.5). `ak.self.events.subscribe` is not in the
+    // closed set, and §5.0 requires verbatim `actions[]` matching with no
+    // subsumption, so the canonical key scope must fail closed on it.
+    let unregistered_scope = format!("ak.self.events.{}", "subscribe");
+    let err = intersect_requested_scope_with_agent_key_scope(
+        &canonical_agent_key_scope(),
+        std::slice::from_ref(&unregistered_scope),
+    )
+    .expect_err("an unregistered service token must fail closed");
+
+    assert_eq!(err, AgentAuthRejection::ProofInvalid);
+}
+
+#[test]
+fn schema_external_agent_key_scope_rejects_fail_closed() {
+    let err = intersect_requested_scope_with_agent_key_scope(
+        "delegated-root",
+        &["ak.self.committed_event.read.scan.v1".to_owned()],
+    )
+    .expect_err("schema-external key scope must fail closed");
+
+    assert_eq!(err, AgentAuthRejection::ProofInvalid);
+}
+
+#[test]
+fn empty_requested_scope_rejects_after_normalization() {
+    let err = intersect_requested_scope_with_agent_key_scope(
+        &canonical_agent_key_scope(),
+        &[" ".to_owned(), String::new()],
+    )
+    .expect_err("empty scope must fail closed");
+
+    assert_eq!(err, AgentAuthRejection::ProofInvalid);
+}
+
+#[test]
+fn session_scope_is_requested_key_grant_policy_intersection() {
+    let mut capability_scope = capability_scope(&["ak.message.create", "ak.reaction.add"]);
+    capability_scope.realm_ids = Some(set(&["realm-a", "realm-b"]));
+    capability_scope.allowed_tracks = Some(set(&["main", "ops"]));
+
+    let mut policy_scope = policy_scope(Some(&["ak.message.create"]));
+    policy_scope.realm_ids = Some(set(&["realm-b", "realm-c"]));
+    policy_scope.allowed_tracks = Some(set(&["main"]));
+
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned(), "realm-b".to_owned()],
+        track_names: vec!["main".to_owned(), "ops".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let policy_data = serde_json::json!({});
+
+    let effective_scope = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.create".to_owned(), "ak.reaction.add".to_owned()],
+        &scope_request,
+        &capability_scope,
+        Some(&policy_scope),
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect("session scope should be narrowed to the four-way intersection");
+
+    assert_eq!(effective_scope.granted_scope, vec!["ak.message.create"]);
+    assert_eq!(effective_scope.realm_ids, vec!["realm-b"]);
+    assert_eq!(effective_scope.allowed_tracks, vec!["main"]);
+    assert_eq!(
+        effective_scope.capability_grant_refs,
+        vec!["ak:grant:capability"]
+    );
+    assert_eq!(effective_scope.policy_refs, vec!["policy:2026-06-19"]);
+}
+
+#[test]
+fn stream_service_scope_is_not_filtered_by_content_grants() {
+    let mut capability_scope = capability_scope(&["ak.event.read"]);
+    capability_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let mut policy_scope = policy_scope(None);
+    policy_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let policy_data = serde_json::json!({});
+
+    let effective_scope = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &[
+            "ak.self.committed_event.stream.subscribe.v1".to_owned(),
+            "ak.event.read".to_owned(),
+        ],
+        &scope_request,
+        &capability_scope,
+        Some(&policy_scope),
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect("stream service scope and read content grant should both survive");
+
+    assert_eq!(
+        effective_scope.granted_scope,
+        vec![
+            "ak.event.read".to_owned(),
+            "ak.self.committed_event.stream.subscribe.v1".to_owned()
+        ]
+    );
+}
+
+#[test]
+fn stream_service_scope_survives_without_read_content_grant() {
+    let mut capability_scope = capability_scope(&["ak.reaction.add"]);
+    capability_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let mut policy_scope = policy_scope(None);
+    policy_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let policy_data = serde_json::json!({});
+
+    let effective_scope = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &[
+            "ak.self.committed_event.stream.subscribe.v1".to_owned(),
+            "ak.event.read".to_owned(),
+        ],
+        &scope_request,
+        &capability_scope,
+        Some(&policy_scope),
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect("service-surface access must not depend on content read grants");
+
+    assert_eq!(
+        effective_scope.granted_scope,
+        vec!["ak.self.committed_event.stream.subscribe.v1"]
+    );
+}
+
+#[test]
+fn submit_service_scope_survives_without_message_create_content_grant() {
+    let mut capability_scope = capability_scope(&["ak.event.read"]);
+    capability_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let mut policy_scope = policy_scope(None);
+    policy_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let policy_data = serde_json::json!({});
+
+    let effective_scope = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &[
+            "ak.self.events.command.submit.v1".to_owned(),
+            "ak.message.create".to_owned(),
+        ],
+        &scope_request,
+        &capability_scope,
+        Some(&policy_scope),
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect("submit service scope should survive without message.create content grant");
+
+    assert_eq!(
+        effective_scope.granted_scope,
+        vec!["ak.self.events.command.submit.v1"]
+    );
+}
+
+#[test]
+fn agent_membership_discovery_requires_its_own_key_scope_without_content_grants() {
+    let operation = arkret_wire::ServiceOperationId::SELF_ACCOUNT_STREAM_SUBSCRIBE_V1;
+    let requested = vec![operation.to_owned()];
+    let key = serde_json::json!({"actions": requested,"resources":[{"kind":"operation","operation":operation}]}).to_string();
+    let issue = |key: &str| {
+        intersect_agent_session_scope(
+            key,
+            &requested,
+            &AgentScopeRequestInput::default(),
+            &AgentSessionCapabilityScope::default(),
+            None,
+            None,
+            "did:example:agent",
+        )
+    };
+    let grant = issue(&key).unwrap();
+    assert_eq!(grant.granted_scope, requested);
+    assert!(grant.realm_ids.is_empty() && grant.strand_ids.is_empty());
+    assert!(issue(&canonical_agent_key_scope()).is_err());
+}
+
+#[test]
+fn account_global_service_scope_does_not_require_realm_policy() {
+    let effective_scope = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &[
+            "ak.self.committed_event.stream.subscribe.v1".to_owned(),
+            "ak.event.read".to_owned(),
+        ],
+        &AgentScopeRequestInput::default(),
+        &AgentSessionCapabilityScope::default(),
+        None,
+        None,
+        "did:example:agent",
+    )
+    .expect("account-global service access must precede Realm content grants");
+
+    assert_eq!(
+        effective_scope.granted_scope,
+        vec!["ak.self.committed_event.stream.subscribe.v1"]
+    );
+    assert_eq!(effective_scope.realm_ids.len(), 0);
+    assert_eq!(effective_scope.policy_refs.len(), 0);
+}
+
+#[test]
+fn content_only_scope_without_capability_grant_rejects_fail_closed() {
+    let capability_scope = capability_scope(&["ak.event.read"]);
+    let scope_request = AgentScopeRequestInput::default();
+    let policy_data = serde_json::json!({});
+
+    let err = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.create".to_owned()],
+        &scope_request,
+        &capability_scope,
+        None,
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect_err("content action without matching capability grant must fail closed");
+
+    assert_eq!(err, AgentAuthRejection::CapabilityDenied);
+}
+
+#[test]
+fn resource_scope_without_capability_selector_rejects_fail_closed() {
+    let capability_scope = capability_scope(&["ak.message.create"]);
+    let mut policy_scope = policy_scope(Some(&["ak.message.create"]));
+    policy_scope.realm_ids = Some(set(&["realm-a"]));
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let policy_data = serde_json::json!({});
+
+    let err = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.create".to_owned()],
+        &scope_request,
+        &capability_scope,
+        Some(&policy_scope),
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect_err("resource-level grant selectors must be enforced in coauth");
+
+    assert_eq!(err, AgentAuthRejection::CapabilityDenied);
+}
+
+#[test]
+fn resource_scope_without_realm_policy_rejects_fail_closed() {
+    let mut capability_scope = capability_scope(&["ak.message.create"]);
+    capability_scope.realm_ids = Some(set(&["realm-a"]));
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+
+    let err = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.create".to_owned()],
+        &scope_request,
+        &capability_scope,
+        None,
+        None,
+        "did:example:agent",
+    )
+    .expect_err("Realm policy must be present for resource-scoped sessions");
+
+    assert_eq!(err, AgentAuthRejection::PolicyUnavailable);
+}
+
+#[test]
+fn realm_policy_deny_action_rejects_effective_scope() {
+    let mut capability_scope = capability_scope(&["ak.message.create"]);
+    capability_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let mut policy_scope = policy_scope(Some(&["ak.message.create"]));
+    policy_scope.realm_ids = Some(set(&["realm-a"]));
+
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let policy_data = serde_json::json!({
+        "realms": {
+            "realm-a": {
+                "deny_actions": ["ak.message.create"]
+            }
+        }
+    });
+
+    let err = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.create".to_owned()],
+        &scope_request,
+        &capability_scope,
+        Some(&policy_scope),
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect_err("Realm policy denial must remove the action fail-closed");
+
+    assert_eq!(err, AgentAuthRejection::PolicyViolation);
+}
+
+#[test]
+fn requested_track_without_policy_coverage_rejects_fail_closed() {
+    let mut capability_scope = capability_scope(&["ak.message.create"]);
+    capability_scope.realm_ids = Some(set(&["realm-a"]));
+    capability_scope.allowed_tracks = Some(set(&["main"]));
+
+    let mut policy_scope = policy_scope(Some(&["ak.message.create"]));
+    policy_scope.realm_ids = Some(set(&["realm-a"]));
+    policy_scope.allowed_tracks = Some(set(&["ops"]));
+
+    let scope_request = AgentScopeRequestInput {
+        realm_ids: vec!["realm-a".to_owned()],
+        track_names: vec!["main".to_owned()],
+        ..AgentScopeRequestInput::default()
+    };
+    let policy_data = serde_json::json!({});
+
+    let err = intersect_agent_session_scope(
+        &canonical_agent_key_scope(),
+        &["ak.message.create".to_owned()],
+        &scope_request,
+        &capability_scope,
+        Some(&policy_scope),
+        Some(&policy_data),
+        "did:example:agent",
+    )
+    .expect_err("requested track must survive grant and policy intersection");
+
+    assert_eq!(err, AgentAuthRejection::PolicyViolation);
+}
+
+#[test]
+fn session_request_digest_ignores_signature_but_binds_scope() {
+    let mut body = arkret_models_kernel::session_grants::AgentSessionGrantRequestBody {
+        principal_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
+        requested_scope: vec!["ak.message.create".to_owned()],
+        approval_evidence_refs: None,
+        agent_key_authorization_ref: arkret_identifiers::EventId::new(
+            "ak:event:AQoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK",
+        )
+        .unwrap(),
+        agent_scope_request:
+            arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope {
+                realm_ids: vec![
+                    arkret_identifiers::RealmId::new(
+                        "ak:realm:AR5_BcY29XYrMbX0Y8Qiz4KDnt-NvwrXmij2C3-4UD2c",
+                    )
+                    .unwrap(),
+                ],
+                strand_ids: Vec::new(),
+                track_names: Vec::new(),
+            },
+        proof: arkret_models_kernel::session_grants::AgentSessionGrantProof {
+            holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
+            issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+            operation_id:
+                arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
+            http_method: "POST".into(),
+            canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
+                .into(),
+            proof_kind:
+                arkret_models_kernel::session_grants::AgentSessionGrantProofKind::AgentKeyProof,
+            challenge: "AAECAwQFBgcICQoLDA0ODw".to_owned(),
+            request_canonical_digest: arkret_identifiers::Hash::new(format!(
+                "sha256:{}",
+                "0".repeat(64)
+            ))
+            .unwrap(),
+            audience_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:coland.example")
+                .unwrap(),
+            issued_at: "2026-09-09T00:00:00.000Z".parse().unwrap(),
+            expires_at: "2026-09-09T00:05:00.000Z".parse().unwrap(),
+            signature: "signature-a".to_owned(),
+            verification_method: arkret_wire::DidUrl::new("did:web:agent.example#runtime-key-1")
+                .unwrap(),
+        },
+    };
+    let digest = canonical_session_grant_request_digest_without_signature(&body)
+        .expect("request digest should compute");
+    body.proof.request_canonical_digest = arkret_identifiers::Hash::new(digest.clone()).unwrap();
+
+    let mut signature_changed = body.clone();
+    signature_changed.proof.signature = "signature-b".to_owned();
+    assert_eq!(
+        canonical_session_grant_request_digest_without_signature(&signature_changed).unwrap(),
+        digest
+    );
+
+    let mut scope_changed = body.clone();
+    scope_changed
+        .requested_scope
+        .push("ak.reaction.add".to_owned());
+    assert_ne!(
+        canonical_session_grant_request_digest_without_signature(&scope_changed).unwrap(),
+        digest
+    );
+}
+
+#[test]
+fn agent_refresh_digest_binds_prior_grant_authorization_audience_and_runtime_key() {
+    fn digest(
+        prior_session_grant: &arkret_identifiers::SessionGrantSecret,
+        principal_id: &str,
+        authorization_byte: u8,
+        audience: &str,
+        verification_method: &str,
+    ) -> arkret_identifiers::Hash {
+        agent_session_refresh_request_digest(
+            prior_session_grant,
+            &DidCoreId::new(principal_id.to_owned()).unwrap(),
+            &arkret_identifiers::EventId::from_digest(
+                arkret_canonical::DigestSuite::Sha256,
+                [authorization_byte; 32],
+            ),
+            &DidCoreId::new(audience.to_owned()).unwrap(),
+            &arkret_wire::DidUrl::new(verification_method.to_owned()).unwrap(),
+        )
+        .unwrap()
+    }
+
+    let base = digest(
+        &arkret_identifiers::SessionGrantSecret::from_bytes([11; 32]),
+        "ak:did_core:web:agent.example",
+        1,
+        "ak:did_core:web:service.example",
+        "did:web:agent.example#runtime-key-1",
+    );
+    assert!(base.as_str().starts_with("sha256:"));
+
+    for changed in [
+        digest(
+            &arkret_identifiers::SessionGrantSecret::from_bytes([12; 32]),
+            "ak:did_core:web:agent.example",
+            1,
+            "ak:did_core:web:service.example",
+            "did:web:agent.example#runtime-key-1",
+        ),
+        digest(
+            &arkret_identifiers::SessionGrantSecret::from_bytes([11; 32]),
+            "ak:did_core:web:other-agent.example",
+            1,
+            "ak:did_core:web:service.example",
+            "did:web:agent.example#runtime-key-1",
+        ),
+        digest(
+            &arkret_identifiers::SessionGrantSecret::from_bytes([11; 32]),
+            "ak:did_core:web:agent.example",
+            2,
+            "ak:did_core:web:service.example",
+            "did:web:agent.example#runtime-key-1",
+        ),
+        digest(
+            &arkret_identifiers::SessionGrantSecret::from_bytes([11; 32]),
+            "ak:did_core:web:agent.example",
+            1,
+            "ak:did_core:web:other-service.example",
+            "did:web:agent.example#runtime-key-1",
+        ),
+        digest(
+            &arkret_identifiers::SessionGrantSecret::from_bytes([11; 32]),
+            "ak:did_core:web:agent.example",
+            1,
+            "ak:did_core:web:service.example",
+            "did:web:agent.example#runtime-key-2",
+        ),
+    ] {
+        assert_ne!(changed, base);
+    }
+}

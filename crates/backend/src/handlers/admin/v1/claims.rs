@@ -2,6 +2,10 @@
 
 use arkret_canonical::Timestamp;
 use coauth_data::RepositoryAccess;
+use coauth_data::account_claims::{
+    AccountClaimFilter, AccountClaimRecord as StoredClaimRecord, AccountClaimStatus,
+    AccountClaimsError, IssueAccountClaim,
+};
 use coauth_data::audit::AdminOperation;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -13,10 +17,6 @@ use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
-use crate::services::account_claims::{
-    AccountClaimFilter, AccountClaimRecord as StoredClaimRecord, AccountClaimStatus,
-    AccountClaimsError, IssueAccountClaim,
-};
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]

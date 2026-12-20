@@ -7,7 +7,7 @@ use serde::de::{self, DeserializeOwned, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use serde_with::{DurationSeconds, serde_as, skip_serializing_none};
+use serde_with::{serde_as, skip_serializing_none};
 use url::Url;
 
 use super::{ClientMetadata, Localized, VerifiedClientMetadata};

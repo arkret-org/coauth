@@ -8,7 +8,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::*;
-use crate::handlers::journey::{JourneyExecutor, default_recovery_journey};
+use crate::services::journey::{JourneyExecutor, default_recovery_journey};
 
 fn fixture(status: JourneySessionStatus, expires_at: Timestamp) -> (JourneyPlan, JourneySession) {
     let mut rng = rand_chacha::ChaChaRng::seed_from_u64(906);

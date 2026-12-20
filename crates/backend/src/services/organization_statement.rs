@@ -36,6 +36,7 @@ use arkret_policy::{
 };
 use arkret_wire::{DidCoreId, DidUrl, NonEmptyString, ObjectRef, RealmId};
 use coauth_data::organization_control::OrganizationDelegation;
+#[cfg(test)]
 use coauth_keyring::Keyring;
 use thiserror::Error;
 
@@ -48,7 +49,7 @@ pub enum OrganizationStatementError {
     #[error("canonical-JSON encoding of the organization statement failed: {0}")]
     Canonical(String),
     #[error("SDK organization statement signing failed: {0}")]
-    Sign(String),
+    Sign(super::authority_signer::AuthoritySigningError),
     #[error("delegated issuer_role requires a delegation_ref")]
     MissingDelegationRef,
     #[error("non-delegated issuer_role must not carry a delegation_ref")]
@@ -98,8 +99,8 @@ pub(crate) fn statement_id_or_generate(statement_id: Option<String>) -> String {
 /// valid per the SDK verifier; the cryptographic signature in
 /// `authorization.proof` is a detached base64url signature over the canonical
 /// transcript.
-pub fn issue_organization_statement<R>(
-    keyring: &Keyring,
+pub async fn issue_organization_statement<R>(
+    signer: &dyn super::authority_signer::AccountAuthoritySigner,
     service_did: &str,
     request: OrganizationStatementRequest,
     now: arkret_canonical::Timestamp,
@@ -125,25 +126,29 @@ where
     // Account Authority under one fragment holding the designated key. The
     // verifier resolves the method from that document, so an algorithm-chosen
     // key named by its keyring `kid` is unverifiable by construction.
-    let signing_seed = keyring
-        .account_authority_seed()
-        .map_err(|error| match error {
-            coauth_keyring::AccountAuthorityKeyError::WrongKeyType => {
-                OrganizationStatementError::KeyAlgMismatch
-            }
-            _ => OrganizationStatementError::NoSigningKey,
-        })?;
     let verification_method = DidUrl::new(format!(
         "{service_did}#{}",
         crate::services::peer_protocol_client::ACCOUNT_AUTHORITY_VERIFICATION_METHOD_FRAGMENT
     ))
     .map_err(|error| OrganizationStatementError::Canonical(error.to_owned()))?;
 
+    let public_bytes =
+        signer
+            .ed25519_public_key(&verification_method)
+            .map_err(|error| match error {
+                super::authority_signer::AuthoritySigningError::Key(
+                    coauth_keyring::AccountAuthorityKeyError::WrongKeyType,
+                ) => OrganizationStatementError::KeyAlgMismatch,
+                super::authority_signer::AuthoritySigningError::Key(_) => {
+                    OrganizationStatementError::NoSigningKey
+                }
+                other => OrganizationStatementError::Sign(other),
+            })?;
     // Build the statement with a placeholder proof. The canonical signing bytes
     // are produced by the SDK (shared with coland's verifier) and exclude
     // authorization.proof and authorization.signed_at, so signing over them and
     // writing the real proof back yields a verifiable statement.
-    let payload = RealmOrganizationPayload {
+    let mut payload = RealmOrganizationPayload {
         statement_id: request.statement_id,
         organization_id: request.organization_id,
         relationship: request.relationship,
@@ -170,13 +175,10 @@ where
         },
     };
 
-    let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&signing_seed);
-    let payload = arkret_signatures::realm_organization_statement_sign(
-        &request.realm_id,
-        &payload,
-        &signing_key,
-    )
-    .map_err(|error| OrganizationStatementError::Sign(error.to_string()))?;
+    payload.authorization.proof = signer
+        .organization_proof(&request.realm_id, &payload)
+        .await
+        .map_err(OrganizationStatementError::Sign)?;
 
     // This is a real cryptographic self-check, not only the policy verifier
     // below: that verifier intentionally validates statement semantics while
@@ -189,7 +191,7 @@ where
         ));
     };
     let public_key = arkret_signatures::PublicKeyMaterial::Ed25519Raw {
-        bytes: signing_key.verifying_key().to_bytes().to_vec(),
+        bytes: public_bytes.to_vec(),
     };
     if !arkret_signatures::verify_detached_ed25519_signature(
         &public_key,
@@ -342,8 +344,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn direct_organization_statement_self_verifies() {
+    #[tokio::test]
+    async fn direct_organization_statement_self_verifies() {
         let keyring = keyring();
         let payload = issue_organization_statement(
             &keyring,
@@ -352,6 +354,7 @@ mod tests {
             now(),
             &offline_resolver(),
         )
+        .await
         .unwrap();
         assert!(matches!(
             payload.authorization.proof,
@@ -390,8 +393,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn generated_and_supplied_statement_handles_reach_the_real_signer_unchanged() {
+    #[tokio::test]
+    async fn generated_and_supplied_statement_handles_reach_the_real_signer_unchanged() {
         let generated = statement_id_or_generate(None);
         let uuid = generated.strip_prefix("org-stmt-").unwrap();
         assert_eq!(uuid::Uuid::parse_str(uuid).unwrap().get_version_num(), 7);
@@ -410,6 +413,7 @@ mod tests {
                 now(),
                 &offline_resolver(),
             )
+            .await
             .unwrap();
             assert_eq!(payload.statement_id, literal);
             let transcript: serde_json::Value = serde_json::from_slice(
@@ -430,13 +434,14 @@ mod tests {
                     now(),
                     &offline_resolver(),
                 )
+                .await
                 .is_err()
             );
         }
     }
 
-    #[test]
-    fn delegated_statement_without_ref_is_rejected() {
+    #[tokio::test]
+    async fn delegated_statement_without_ref_is_rejected() {
         let mut request = base_request();
         request.issuer_role = RealmOrganizationIssuerRole::GovernanceService;
         let err = issue_organization_statement(
@@ -446,6 +451,7 @@ mod tests {
             now(),
             &offline_resolver(),
         )
+        .await
         .unwrap_err();
         assert!(matches!(
             err,
@@ -453,8 +459,8 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn delegated_statement_with_live_delegation_self_verifies() {
+    #[tokio::test]
+    async fn delegated_statement_with_live_delegation_self_verifies() {
         let reference = "ak:grant:AbrgMKK4KXMpRsGsFrsEQEsjo207metUd4zt8yjzB-UH";
         let mut request = base_request();
         request.issuer_role = RealmOrganizationIssuerRole::GovernanceService;
@@ -467,6 +473,7 @@ mod tests {
             now(),
             &resolver,
         )
+        .await
         .unwrap();
         assert_eq!(
             payload.authorization.issuer_role,
@@ -474,8 +481,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn delegated_statement_with_expired_delegation_fails_self_verify() {
+    #[tokio::test]
+    async fn delegated_statement_with_expired_delegation_fails_self_verify() {
         let reference = "ak:grant:Ae5vV8Lwlft2Dp8x2y6Dv4NysvsHJwrADG-6PXdUz1Sl";
         let mut request = base_request();
         request.issuer_role = RealmOrganizationIssuerRole::AccountAuthority;
@@ -491,12 +498,13 @@ mod tests {
             now(),
             &resolver,
         )
+        .await
         .unwrap_err();
         assert!(matches!(err, OrganizationStatementError::SelfVerify(_)));
     }
 
-    #[test]
-    fn delegated_statement_with_wrong_org_fails_self_verify() {
+    #[tokio::test]
+    async fn delegated_statement_with_wrong_org_fails_self_verify() {
         let reference = "ak:grant:ASJkvorx6tEzdxoAC5naL70uFcivCk9bMINhB1IWdS80";
         let mut request = base_request();
         request.issuer_role = RealmOrganizationIssuerRole::GovernanceService;
@@ -512,6 +520,7 @@ mod tests {
             now(),
             &resolver,
         )
+        .await
         .unwrap_err();
         assert!(matches!(err, OrganizationStatementError::SelfVerify(_)));
     }

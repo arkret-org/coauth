@@ -66,8 +66,13 @@ macro_rules! paginate_by_id {
 
 pub(crate) use paginate_by_id;
 
-/// PostgreSQL account aggregate repositories.
 pub mod account;
+pub mod account_claims;
+pub mod admin_invite_review;
+pub mod risk_action_proposals;
+/// PostgreSQL account aggregate repositories.
+pub mod webauthn;
+
 pub mod account_handoff;
 /// PostgreSQL Account Authority issuer ledger.
 pub mod account_status;

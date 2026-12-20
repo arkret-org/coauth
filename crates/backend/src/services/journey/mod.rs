@@ -14,4 +14,6 @@ pub use self::defaults::{
     default_authentication_journey, default_authorization_journey, default_enrollment_journey,
     default_password_change_journey, default_recovery_journey, default_registration_journey,
 };
-pub use self::executor::{CaptchaVerifyContext, JourneyExecutor, JourneyPlan, JourneyPlannerError};
+pub use self::executor::{
+    CaptchaVerifier, CaptchaVerifyContext, JourneyExecutor, JourneyPlan, JourneyPlannerError,
+};

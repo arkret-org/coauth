@@ -7,6 +7,19 @@ use diesel_async::{AsyncPgConnection, SimpleAsyncConnection};
 
 use crate::DatabaseError;
 
+/// PostgreSQL connection pool exposed at composition boundaries.
+pub type PgPool = Pool<AsyncPgConnection>;
+
+/// Probe checkout and query execution on the same connection.
+pub async fn check_ready(pool: &PgPool) -> Result<(), DatabaseError> {
+    use diesel_async::RunQueryDsl as _;
+    let mut connection = get_connection(pool).await?;
+    diesel::sql_query("SELECT 1")
+        .execute(&mut *connection)
+        .await?;
+    Ok(())
+}
+
 /// A query source that either borrows an explicit transaction or leases per query.
 pub enum PgConnection {
     /// Ordinary operations return their checkout before yielding a result.

@@ -153,7 +153,7 @@ impl PreparedAccountStatusIssuerSource {
         source: AuthorityDocument,
         authority_id: &DidCoreId,
         method: &DidUrl,
-        keyring: &coauth_keyring::Keyring,
+        signer: &dyn crate::services::authority_signer::AccountAuthoritySigner,
         now: Timestamp,
     ) -> Result<Self, String> {
         let accepted = source.accepted;
@@ -168,12 +168,10 @@ impl PreparedAccountStatusIssuerSource {
             return Err("account_status_issuer_source_unavailable".into());
         }
         let material = source_key(&accepted, method)?;
-        let seed = keyring
-            .account_authority_seed()
-            .map_err(|e| e.to_string())?;
-        let signing = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&seed);
         if material.ed25519_bytes().map_err(|e| e.to_string())?
-            != *signing.verifying_key().as_bytes()
+            != signer
+                .ed25519_public_key(method)
+                .map_err(|e| e.to_string())?
         {
             return Err("account_status_issuer_key_mismatch".into());
         }

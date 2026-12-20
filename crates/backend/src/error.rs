@@ -235,6 +235,15 @@ impl EndpointOutRegister for AppError {
 
 impl From<coauth_data::RepositoryError> for AppError {
     fn from(error: coauth_data::RepositoryError) -> Self {
+        if error.is_transient() {
+            return Self::with_source(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Storage temporarily unavailable",
+                Box::new(error),
+                false,
+            )
+            .with_protocol_code(arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE);
+        }
         Self::internal(error)
     }
 }
@@ -277,7 +286,7 @@ impl From<CallContextRejection> for AppError {
                 source,
                 true,
             ),
-            CallContextRejection::Repository(source) => Self::internal(source),
+            CallContextRejection::Repository(source) => Self::from(source),
             CallContextRejection::LoadSession(_) | CallContextRejection::LoadUser(_) => {
                 Self::internal(error)
             }

@@ -8,4 +8,4 @@ mod transport;
 pub use self::aliyun::AliyunSmsTransport;
 pub use self::sender::SmsSender;
 pub use self::tencent::TencentSmsTransport;
-pub use self::transport::{SmsTransport, SmsTransportError};
+pub use self::transport::{SmsProvider, SmsTransport, SmsTransportError};

@@ -582,7 +582,12 @@ mod pool_wait_tests {
 
         tokio::time::timeout(
             Duration::from_secs(2),
-            super::super::repository::drain_jobs(pool, &mut rng, &clock, &mut tracker),
+            super::super::repository::drain_jobs(
+                &coauth_storage_postgres::PgRepositoryFactory::new(pool.clone()),
+                &mut rng,
+                &clock,
+                &mut tracker,
+            ),
         )
         .await
         .unwrap()

@@ -32,27 +32,12 @@ impl SmsSender {
         language: &str,
     ) -> Result<(), SmsTransportError> {
         tracing::debug!(
-            sms.to = %to,
+
             sms.language = %language,
             sms.transport = self.transport.binding_key(),
             "Sending SMS verification code"
         );
 
-        if self.transport.is_aliyun() {
-            // Aliyun: pass code as JSON template parameters
-            let parameters = serde_json::json!({"code": code});
-            let body = serde_json::to_string(&parameters).unwrap_or_default();
-            return self.transport.send(to, &body).await;
-        }
-
-        if self.transport.is_tencent_cloud() {
-            // Tencent Cloud: pass code as JSON array of template parameters
-            let parameters = serde_json::json!([code]);
-            let body = serde_json::to_string(&parameters).unwrap_or_default();
-            return self.transport.send(to, &body).await;
-        }
-
-        // Text-based transports (Twilio, HttpWebhook, Blackhole)
         let body = match language {
             "zh" | "zh-Hans" | "zh-CN" => {
                 format!("\u{60A8}\u{7684}\u{9A8C}\u{8BC1}\u{7801}\u{662F}\u{FF1A}{code}")
@@ -60,7 +45,7 @@ impl SmsSender {
             _ => format!("Your verification code is: {code}"),
         };
 
-        self.transport.send(to, &body).await
+        self.transport.deliver(to, code, &body).await
     }
 
     /// Return the stable provider binding key for the configured transport.

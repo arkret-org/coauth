@@ -189,7 +189,7 @@ impl From<RouteError> for ArkretRouteError {
 
 impl From<coauth_data::RepositoryError> for ArkretRouteError {
     fn from(value: coauth_data::RepositoryError) -> Self {
-        Self::Internal(Box::new(value))
+        crate::AppError::from(value).into()
     }
 }
 

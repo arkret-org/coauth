@@ -134,7 +134,7 @@ The whole project is highly modular and APIs are coherent between crates.
 User self-service endpoints, consumed by the Glory/Sapid frontend.
 
 ### Journey API (/_coauth/self/journey/*)
-Journey engine endpoints, supporting multi-step interactive journeys (registration, recovery, MFA, etc.).
+Journeys collect stage responses. Completing a journey neither authenticates a user nor writes an account or issues a credential. Password, passkey and upstream authentication remain with their owning services.
 
 ### Admin Operations API (/_coauth/admin/*)
 Administrative operation endpoints, consumed by the Padmin management interface.

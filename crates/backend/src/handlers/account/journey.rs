@@ -21,10 +21,10 @@ use ulid::Ulid;
 
 use super::{RouteError, make_rng};
 use crate::app_state::DepotExt as _;
-use crate::handlers::journey::{
-    CaptchaVerifyContext, JourneyExecutor, JourneyPlan, JourneyState, SESSIONS,
-};
 use crate::salvo_utils::endpoint;
+use crate::services::journey::{
+    CaptchaVerifier, CaptchaVerifyContext, JourneyExecutor, JourneyPlan, JourneyState, SESSIONS,
+};
 
 // ---------------------------------------------------------------------------
 // Request / response types
@@ -300,22 +300,22 @@ fn resolve_journey_by_slug(
 )> {
     match slug {
         "default-registration" => {
-            Some(crate::handlers::journey::defaults::default_registration_journey(rng))
+            Some(crate::services::journey::defaults::default_registration_journey(rng))
         }
         "default-recovery" => {
-            Some(crate::handlers::journey::defaults::default_recovery_journey(rng))
+            Some(crate::services::journey::defaults::default_recovery_journey(rng))
         }
         "default-password-change" => {
-            Some(crate::handlers::journey::defaults::default_password_change_journey(rng))
+            Some(crate::services::journey::defaults::default_password_change_journey(rng))
         }
         "default-authentication" => {
-            Some(crate::handlers::journey::defaults::default_authentication_journey(rng))
+            Some(crate::services::journey::defaults::default_authentication_journey(rng))
         }
         "default-authorization" => {
-            Some(crate::handlers::journey::defaults::default_authorization_journey(rng))
+            Some(crate::services::journey::defaults::default_authorization_journey(rng))
         }
         "default-enrollment" => {
-            Some(crate::handlers::journey::defaults::default_enrollment_journey(rng))
+            Some(crate::services::journey::defaults::default_enrollment_journey(rng))
         }
         _ => None,
     }
@@ -485,7 +485,7 @@ pub async fn respond_journey(
         plan,
         session,
         input.response.into(),
-        captcha_verify.as_ref(),
+        captcha_verify.as_ref().map(|v| v as &dyn CaptchaVerifier),
     )
     .await
     .map_err(|e| RouteError::Internal(Box::new(e)))?;

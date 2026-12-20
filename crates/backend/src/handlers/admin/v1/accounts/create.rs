@@ -6,6 +6,7 @@
 
 use arkret_wire::{ConsentScope, DidCoreId};
 use coauth_config::ArkretConfig;
+use coauth_data::admin_invite_review::EnqueueAdminInviteReview;
 use coauth_data::audit::{AdminOperation, NewAdminOperationLog};
 use coauth_data::{BoxClock, BoxRepository};
 use rand::distributions::{Alphanumeric, DistString};
@@ -20,7 +21,6 @@ use crate::handlers::admin::model::UserRegistrationToken;
 use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
-use crate::services::admin_invite_review::EnqueueAdminInviteReview;
 use crate::util::handle_valid;
 use crate::{AppError, CreatedJsonResult};
 

@@ -1,174 +1,20 @@
-//! Durable storage for risk-action proposals.
-//!
-//! Persists proposal records to the `risk_action_proposals` table. Approval
-//! proofs (admin id + detached JWS approval proof + recorded-at timestamp)
-//! are stored as a JSON array in the `approval_proofs` column. The HTTP
-//! handler verifies each JWS against the approver DID before calling this
-//! service. High-risk actions require `ArkretConfig::high_risk_threshold`
-//! distinct admin identities to approve before the proposal transitions to
-//! `approved`.
-
+//! PostgreSQL persistence for risk action proposals.
 use std::sync::Arc;
 
 use arkret_canonical::Timestamp;
 use async_trait::async_trait;
+use coauth_data::risk_action_proposals::*;
 use diesel::QueryableByName;
 use diesel::sql_types::{Int4, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
 use diesel_async::pooled_connection::deadpool::{Object as PooledConnection, Pool as DieselPool};
 use diesel_async::{AsyncPgConnection, SimpleAsyncConnection as _};
 use horme::{OptionalExtension as _, RunQueryDsl as _};
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use thiserror::Error;
 use ulid::Ulid;
 use uuid::Uuid;
 
-pub type RiskActionProposalsServiceHandle = Arc<dyn RiskActionProposalsService>;
-
-/// Lifecycle states for a proposal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProposalState {
-    Draft,
-    Approved,
-    Executed,
-    Cancelled,
-    Rejected,
-}
-
-impl ProposalState {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Draft => "draft",
-            Self::Approved => "approved",
-            Self::Executed => "executed",
-            Self::Cancelled => "cancelled",
-            Self::Rejected => "rejected",
-        }
-    }
-
-    fn parse(value: &str) -> Option<Self> {
-        match value {
-            "draft" => Some(Self::Draft),
-            "approved" => Some(Self::Approved),
-            "executed" => Some(Self::Executed),
-            "cancelled" => Some(Self::Cancelled),
-            "rejected" => Some(Self::Rejected),
-            _ => None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-pub struct ApprovalProof {
-    /// Stable admin identity that signed the approval.
-    pub admin_id: arkret_identifiers::DidCoreId,
-    /// Detached approval JWS. The admin handler validates it before storage.
-    pub signature: String,
-    /// Free-form approval note for audit.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-    /// When the approval was recorded.
-    pub recorded_at: Timestamp,
-}
-
-#[derive(Clone, Debug)]
-pub struct RiskActionProposalRecord {
-    pub id: Ulid,
-    pub account_id: Ulid,
-    pub action: String,
-    pub proposer_id: arkret_identifiers::DidCoreId,
-    pub reason: String,
-    pub ticket: Option<String>,
-    pub state: ProposalState,
-    pub approval_proofs: Vec<ApprovalProof>,
-    pub required_approvals: u32,
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-    pub approved_at: Option<Timestamp>,
-    pub executed_at: Option<Timestamp>,
-    pub cancelled_at: Option<Timestamp>,
-}
-
-#[derive(Clone, Debug)]
-pub struct CreateProposal {
-    pub account_id: Ulid,
-    pub action: String,
-    pub proposer_id: arkret_identifiers::DidCoreId,
-    pub reason: String,
-    pub ticket: Option<String>,
-    pub required_approvals: u32,
-    pub now: Timestamp,
-}
-
-#[derive(Debug, Error)]
-pub enum RiskActionProposalsError {
-    #[error("proposal storage failed: {0}")]
-    Storage(#[from] anyhow::Error),
-
-    #[error("proposal not found")]
-    NotFound,
-
-    #[error("proposal is not in draft state")]
-    NotDraft,
-
-    #[error("admin {0} has already approved this proposal")]
-    DuplicateApproval(String),
-
-    #[error("proposal not yet approved (got {got}, need {need})")]
-    NotApproved { got: u32, need: u32 },
-
-    #[error("proposal already executed")]
-    AlreadyExecuted,
-
-    #[error("proposal already cancelled")]
-    AlreadyCancelled,
-}
-
-#[async_trait]
-pub trait RiskActionProposalsService: Send + Sync {
-    async fn create(
-        &self,
-        input: CreateProposal,
-    ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
-
-    async fn get(
-        &self,
-        id: Ulid,
-    ) -> Result<Option<RiskActionProposalRecord>, RiskActionProposalsError>;
-
-    async fn list_for_account(
-        &self,
-        account_id: Ulid,
-    ) -> Result<Vec<RiskActionProposalRecord>, RiskActionProposalsError>;
-
-    /// Append an approval. When the resulting count reaches
-    /// `required_approvals`, transitions the proposal from `draft` →
-    /// `approved` and stamps `approved_at`.
-    async fn approve(
-        &self,
-        id: Ulid,
-        proof: ApprovalProof,
-    ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
-
-    /// Mark an approved proposal as `executed`. Returns
-    /// [`RiskActionProposalsError::NotApproved`] if the proposal has not
-    /// reached `approved` yet.
-    async fn mark_executed(
-        &self,
-        id: Ulid,
-        executed_at: Timestamp,
-    ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
-
-    async fn cancel(
-        &self,
-        id: Ulid,
-        cancelled_at: Timestamp,
-    ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
-}
-
 /// PostgreSQL-backed implementation.
-pub struct PgRiskActionProposalsService {
+struct PgRiskActionProposalsService {
     pool: DieselPool<AsyncPgConnection>,
 }
 
@@ -259,15 +105,15 @@ impl Drop for ProposalTx {
 
 impl ProposalTx {
     async fn begin(pool: &DieselPool<AsyncPgConnection>) -> Result<Self, RiskActionProposalsError> {
-        let conn = coauth_storage_postgres::pool::get_connection(pool)
+        let conn = crate::pool::get_connection(pool)
             .await
-            .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+            .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         let mut tx = Self(Some(conn));
         tx.0.as_mut()
             .expect("new proposal transaction")
             .batch_execute("BEGIN")
             .await
-            .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+            .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         Ok(tx)
     }
 
@@ -277,7 +123,7 @@ impl ProposalTx {
             .expect("active proposal transaction")
             .batch_execute("COMMIT")
             .await
-            .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+            .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         // Only a confirmed COMMIT may return the connection to the pool.
         drop(self.0.take());
         Ok(())
@@ -292,7 +138,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
         let id = Uuid::now_v7();
         let required = i32::try_from(input.required_approvals.max(1)).unwrap_or(1);
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let row = diesel::sql_query(
             r"
             INSERT INTO risk_action_proposals (
@@ -317,7 +163,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .bind::<Timestamptz, _>(input.now)
         .get_result::<ProposalRow>(&mut conn)
         .await
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
 
         row.try_into_record()
     }
@@ -326,7 +172,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         &self,
         id: Ulid,
     ) -> Result<Option<RiskActionProposalRecord>, RiskActionProposalsError> {
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let row = diesel::sql_query(
             r"
             SELECT id, account_id, action, proposer_id, reason, ticket,
@@ -339,7 +185,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .bind::<DieselUuid, _>(Uuid::from(id))
         .get_results::<ProposalRow>(&mut conn)
         .await
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         row.into_iter()
             .next()
             .map(ProposalRow::try_into_record)
@@ -350,7 +196,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         &self,
         account_id: Ulid,
     ) -> Result<Vec<RiskActionProposalRecord>, RiskActionProposalsError> {
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             SELECT id, account_id, action, proposer_id, reason, ticket,
@@ -365,7 +211,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .bind::<DieselUuid, _>(Uuid::from(account_id))
         .get_results::<ProposalRow>(&mut conn)
         .await
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         rows.into_iter().map(ProposalRow::try_into_record).collect()
     }
 
@@ -390,7 +236,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .get_result::<ProposalRow>(&mut tx)
         .await
         .optional()
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?
         .ok_or(RiskActionProposalsError::NotFound)?
         .try_into_record()?;
 
@@ -444,7 +290,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .bind::<Timestamptz, _>(proof.recorded_at)
         .get_result::<ProposalRow>(&mut tx)
         .await
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         tx.commit().await?;
         row.try_into_record()
     }
@@ -454,7 +300,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         id: Ulid,
         executed_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
 
         // Atomic compare-and-set: only the `approved` row transitions to
         // `executed`, and PostgreSQL serialises concurrent UPDATEs on the same
@@ -480,7 +326,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .get_result::<ProposalRow>(&mut conn)
         .await
         .optional()
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
 
         if let Some(row) = updated {
             return row.try_into_record();
@@ -530,7 +376,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .get_result::<ProposalRow>(&mut tx)
         .await
         .optional()
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?
         .ok_or(RiskActionProposalsError::NotFound)?
         .try_into_record()?;
 
@@ -561,7 +407,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .bind::<Timestamptz, _>(cancelled_at)
         .get_result::<ProposalRow>(&mut tx)
         .await
-        .map_err(|e| RiskActionProposalsError::Storage(anyhow::anyhow!(e)))?;
+        .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         tx.commit().await?;
         row.try_into_record()
     }
@@ -575,32 +421,13 @@ pub fn risk_action_proposals_service(
     Arc::new(PgRiskActionProposalsService::new(pool))
 }
 
-/// Returns whether `action` is considered "high-risk" — i.e. requires the
-/// configured high-risk threshold of admin approvals.
-#[must_use]
-pub fn is_high_risk_action(action: &str) -> bool {
-    matches!(action, "disable" | "erase" | "reset_recovery")
-}
-
-/// Compute the required-approvals count for an action given the
-/// deployment's high-risk threshold. Low-risk actions need exactly 1
-/// approval (the proposer's own).
-#[must_use]
-pub fn required_approvals_for(action: &str, high_risk_threshold: u32) -> u32 {
-    if is_high_risk_action(action) {
-        high_risk_threshold.max(1)
-    } else {
-        1
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[tokio::test]
     async fn cancelled_commit_evicts_connection_and_success_reuses_it() {
-        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+        let Some(pool) = crate::test_utils::setup_test_pool().await else {
             return;
         };
         let tx = ProposalTx::begin(&pool).await.unwrap();

@@ -23,8 +23,8 @@ use language_tags::LanguageTag;
 use serde::{Deserialize, Serialize};
 use serde_with::formats::SpaceSeparator;
 use serde_with::{
-    DeserializeFromStr, DisplayFromStr, DurationSeconds, SerializeDisplay, StringWithSeparator,
-    TimestampSeconds, serde_as, skip_serializing_none,
+    DeserializeFromStr, DisplayFromStr, SerializeDisplay, StringWithSeparator, serde_as,
+    skip_serializing_none,
 };
 use url::Url;
 

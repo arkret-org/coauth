@@ -8,7 +8,7 @@ use super::*;
 
 async fn insert_session(status: JourneySessionStatus, expired: bool) -> Ulid {
     let mut rng = rand_chacha::ChaChaRng::seed_from_u64(906);
-    let (definition, bindings) = crate::handlers::journey::default_recovery_journey(&mut rng);
+    let (definition, bindings) = crate::services::journey::default_recovery_journey(&mut rng);
     let plan = JourneyExecutor::plan(definition, bindings);
     let id = coauth_data::new_id(
         arkret_canonical::Timestamp::now(),

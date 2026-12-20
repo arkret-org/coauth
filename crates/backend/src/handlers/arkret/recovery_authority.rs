@@ -166,6 +166,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
         AccountHandoffAllowedOperation::IssueRecoveryCompletionGrant,
     )
     .await?;
+    require_completion_body_binding(&request, &dpop)?;
     if active_handoff.id != handoff.id || dpop.jkt != handoff.cnf_jkt {
         return Err(signature_invalid(
             "AccountHandoff changed during first issuance",

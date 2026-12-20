@@ -1,119 +1,19 @@
+//! PostgreSQL persistence for account claims.
 use std::sync::Arc;
 
 use arkret_canonical::Timestamp;
 use async_trait::async_trait;
+use coauth_data::account_claims::*;
 use diesel::QueryableByName;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
 use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
 use horme::RunQueryDsl as _;
 use serde_json::Value;
-use thiserror::Error;
 use ulid::Ulid;
 use uuid::Uuid;
 
-pub type AccountClaimsServiceHandle = Arc<dyn AccountClaimsService>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AccountClaimStatus {
-    Active,
-    Revoked,
-    Expired,
-}
-
-impl AccountClaimStatus {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Active => "active",
-            Self::Revoked => "revoked",
-            Self::Expired => "expired",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct AccountClaimRecord {
-    pub id: Ulid,
-    pub account_id: Option<Ulid>,
-    pub claim_kind: String,
-    pub subject: String,
-    pub issuer: String,
-    pub verifier_did: String,
-    pub represented_organization: String,
-    /// Verifier-owned claim document. `claim_kind` selects the verifier and
-    /// its registered schema; lifecycle `status` does not select this shape.
-    pub payload: Value,
-    pub status: AccountClaimStatus,
-    pub issued_at: Timestamp,
-    pub expires_at: Option<Timestamp>,
-    pub revoked_at: Option<Timestamp>,
-    pub revoked_reason: Option<String>,
-}
-
-#[derive(Clone, Debug)]
-pub struct IssueAccountClaim {
-    pub account_id: Option<Ulid>,
-    pub claim_kind: String,
-    pub subject: String,
-    pub issuer: String,
-    pub verifier_did: String,
-    pub represented_organization: String,
-    /// Claim document already validated by the verifier selected by
-    /// `claim_kind`; it is an open verifier boundary, not lifecycle data.
-    pub payload: Value,
-    pub issued_at: Timestamp,
-    pub expires_at: Option<Timestamp>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct AccountClaimFilter {
-    pub account_id: Option<Ulid>,
-    pub subject: Option<String>,
-    pub claim_kind: Option<String>,
-    pub status: Option<AccountClaimStatus>,
-    pub limit: Option<i64>,
-}
-
-impl AccountClaimFilter {
-    #[must_use]
-    pub fn for_account(account_id: Ulid) -> Self {
-        Self {
-            account_id: Some(account_id),
-            limit: Some(100),
-            ..Self::default()
-        }
-    }
-}
-
-#[derive(Debug, Error)]
-pub enum AccountClaimsError {
-    #[error("account claim storage failed: {0}")]
-    Storage(#[from] anyhow::Error),
-}
-
-#[async_trait]
-pub trait AccountClaimsService: Send + Sync {
-    async fn issue(
-        &self,
-        input: IssueAccountClaim,
-    ) -> Result<AccountClaimRecord, AccountClaimsError>;
-
-    async fn list(
-        &self,
-        filter: AccountClaimFilter,
-        now: Timestamp,
-    ) -> Result<Vec<AccountClaimRecord>, AccountClaimsError>;
-
-    async fn revoke(
-        &self,
-        id: Ulid,
-        reason: String,
-        revoked_at: Timestamp,
-    ) -> Result<Option<AccountClaimRecord>, AccountClaimsError>;
-}
-
-pub struct PgAccountClaimsService {
+struct PgAccountClaimsService {
     pool: DieselPool<AsyncPgConnection>,
 }
 
@@ -181,7 +81,7 @@ impl AccountClaimsService for PgAccountClaimsService {
     ) -> Result<AccountClaimRecord, AccountClaimsError> {
         self.issue_inner(input)
             .await
-            .map_err(AccountClaimsError::from)
+            .map_err(|e| AccountClaimsError::Storage(e.into()))
     }
 
     async fn list(
@@ -191,7 +91,7 @@ impl AccountClaimsService for PgAccountClaimsService {
     ) -> Result<Vec<AccountClaimRecord>, AccountClaimsError> {
         self.list_inner(filter, now)
             .await
-            .map_err(AccountClaimsError::from)
+            .map_err(|e| AccountClaimsError::Storage(e.into()))
     }
 
     async fn revoke(
@@ -202,7 +102,7 @@ impl AccountClaimsService for PgAccountClaimsService {
     ) -> Result<Option<AccountClaimRecord>, AccountClaimsError> {
         self.revoke_inner(id, reason, revoked_at)
             .await
-            .map_err(AccountClaimsError::from)
+            .map_err(|e| AccountClaimsError::Storage(e.into()))
     }
 }
 
@@ -214,7 +114,7 @@ impl PgAccountClaimsService {
     async fn issue_inner(&self, input: IssueAccountClaim) -> anyhow::Result<AccountClaimRecord> {
         let id = Uuid::now_v7();
         let account_id = input.account_id.map(Uuid::from);
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             INSERT INTO account_claims (
@@ -274,7 +174,7 @@ impl PgAccountClaimsService {
         let account_id = filter.account_id.map(Uuid::from);
         let status = filter.status.map(|status| status.as_str().to_owned());
         let limit = filter.limit.unwrap_or(100).clamp(1, 1000);
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             SELECT
@@ -322,7 +222,7 @@ impl PgAccountClaimsService {
         reason: String,
         revoked_at: Timestamp,
     ) -> anyhow::Result<Option<AccountClaimRecord>> {
-        let mut conn = coauth_storage_postgres::pool::queries(&self.pool);
+        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             UPDATE account_claims
@@ -359,6 +259,7 @@ impl PgAccountClaimsService {
     }
 }
 
+/// Build the PostgreSQL-backed account claims service.
 #[must_use]
 pub fn account_claims_service(pool: DieselPool<AsyncPgConnection>) -> AccountClaimsServiceHandle {
     Arc::new(PgAccountClaimsService::new(pool))

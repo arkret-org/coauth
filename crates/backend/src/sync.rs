@@ -9,11 +9,8 @@ use coauth_data::upstream_oauth::{
 use coauth_data::{Clock, Pagination, RepositoryAccess};
 use coauth_keyring::Encrypter;
 use coauth_storage_postgres::PgRepository;
-use coauth_storage_postgres::advisory_lock::advisory_lock_key;
-use diesel::sql_query;
 use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::deadpool::Object as PooledConnection;
-use horme::RunQueryDsl;
 use tracing::{error, info, warn};
 
 fn map_import_action(
@@ -79,19 +76,8 @@ pub async fn config_sync(
     prune: bool,
     dry_run: bool,
 ) -> anyhow::Result<()> {
-    let mut repo = PgRepository::new(conn);
-    // Grab an advisory lock on the connection
-    tracing::info!("Acquiring configuration lock");
-    // Note: this string is hashed into a pg advisory-lock key. Do not rename
-    // without a coordinated upgrade — it would let an old and a new process
-    // hold different locks and step on each other.
-    let lock_key = advisory_lock_key("coauth config sync");
-
-    // pg_advisory_lock blocks until the lock is acquired (returns void), so
-    // there is no boolean to inspect here.
-    sql_query(format!("SELECT pg_advisory_lock({lock_key})"))
-        .execute(repo.connection())
-        .await?;
+    let mut repo = PgRepository::transaction(conn).await?;
+    repo.lock_configuration().await?;
 
     tracing::info!(
         prune,
@@ -431,11 +417,11 @@ pub async fn config_sync(
         }
     }
 
-    // The owned connection releases its session lock on success, error, and cancellation.
-    drop(repo);
-
     if dry_run {
-        info!("Dry run mode - changes were already auto-committed per statement");
+        repo.boxed().cancel().await?;
+        info!("Configuration preview rolled back");
+    } else {
+        repo.boxed().save().await?;
     }
     Ok(())
 }

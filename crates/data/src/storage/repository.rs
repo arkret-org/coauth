@@ -60,13 +60,31 @@ where
 {
 }
 
-/// An opaque, type-erased error
+/// Classification independent of the driver. Only the operation knows whether retry is safe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RepositoryErrorKind {
+    /// A unique constraint rejected the write.
+    UniqueViolation,
+    /// A referenced record is missing or still in use.
+    ForeignKeyViolation,
+    /// Concurrent updates prevented serialization.
+    SerializationFailure,
+    /// A storage connection could not be established or retained.
+    Unavailable,
+    /// Stored data violates a domain invariant.
+    Inconsistent,
+    /// The adapter supplied no more specific classification.
+    Other,
+}
+
+/// A classified failure retaining its private diagnostic source.
 #[derive(Debug, Error)]
 #[error("{source}")]
 pub struct RepositoryError {
     #[source]
     source: Box<dyn std::error::Error + Send + Sync + 'static>,
-    unique_violation: bool,
+    kind: RepositoryErrorKind,
 }
 
 impl RepositoryError {
@@ -77,19 +95,32 @@ impl RepositoryError {
     {
         Self {
             source: Box::new(value),
-            unique_violation: false,
+            kind: RepositoryErrorKind::Other,
         }
     }
 
-    /// Construct a repository error classified as a uniqueness violation.
-    pub fn from_unique_violation<E>(value: E) -> Self
+    /// Retain the diagnostic cause with its driver-independent classification.
+    pub fn classified<E>(kind: RepositoryErrorKind, source: E) -> Self
     where
         E: std::error::Error + Send + Sync + 'static,
     {
         Self {
-            source: Box::new(value),
-            unique_violation: true,
+            kind,
+            source: Box::new(source),
         }
+    }
+
+    /// Return the storage failure category.
+    pub fn kind(&self) -> RepositoryErrorKind {
+        self.kind
+    }
+
+    /// Whether a fresh transaction may succeed after the underlying condition clears.
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self.kind,
+            RepositoryErrorKind::SerializationFailure | RepositoryErrorKind::Unavailable
+        )
     }
 
     /// Whether the underlying error is a uniqueness-constraint violation.
@@ -100,7 +131,7 @@ impl RepositoryError {
     /// when the storage adapter classified the failure as a unique violation.
     #[must_use]
     pub fn is_unique_violation(&self) -> bool {
-        self.unique_violation
+        self.kind == RepositoryErrorKind::UniqueViolation
     }
 }
 

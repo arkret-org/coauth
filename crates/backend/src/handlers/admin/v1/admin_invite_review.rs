@@ -20,6 +20,9 @@
 
 use arkret_canonical::Timestamp;
 use arkret_wire::DidCoreId;
+use coauth_data::admin_invite_review::{
+    AdminInviteReviewError, AdminInviteReviewRecord, AdminInviteReviewStatus,
+};
 use coauth_data::audit::AdminOperation;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -35,9 +38,6 @@ use crate::handlers::admin::v1::accounts::create::{
 };
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
-use crate::services::admin_invite_review::{
-    AdminInviteReviewError, AdminInviteReviewRecord, AdminInviteReviewStatus,
-};
 use crate::{AppError, JsonResult};
 
 // ── Wire types ─────────────────────────────────────────────────
@@ -174,9 +174,7 @@ pub struct AdminInviteReviewResolveOutcome {
 
 fn map_admin_invite_review_error(error: AdminInviteReviewError) -> AppError {
     match error {
-        AdminInviteReviewError::Storage(error) => {
-            AppError::internal(std::io::Error::other(error.to_string()))
-        }
+        AdminInviteReviewError::Storage(error) => AppError::internal_box(error),
     }
 }
 

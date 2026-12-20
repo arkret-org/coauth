@@ -87,6 +87,17 @@ impl PgRepositoryFactory {
         Self { pool }
     }
 
+    /// Keep acquisition, schedule advancement and retries on a single transaction.
+    pub async fn try_queue_leader(&self) -> Result<Option<BoxRepository>, RepositoryError> {
+        let conn = crate::pool::get_connection(&self.pool).await?;
+        let mut repo = PgRepository::transaction(conn).await?;
+        if !repo.try_queue_leadership().await? {
+            repo.boxed().cancel().await?;
+            return Ok(None);
+        }
+        Ok(Some(repo.boxed()))
+    }
+
     /// Box the factory
     #[must_use]
     pub fn boxed(self) -> BoxRepositoryFactory {
@@ -110,7 +121,7 @@ impl RepositoryFactory for PgRepositoryFactory {
         let start = std::time::Instant::now();
         let conn = crate::pool::get_connection(&self.pool)
             .await
-            .map_err(RepositoryError::from_error)?;
+            .map_err(RepositoryError::from)?;
 
         let repo = tokio::time::timeout(
             std::time::Duration::from_secs(5),
@@ -118,11 +129,11 @@ impl RepositoryFactory for PgRepositoryFactory {
         )
         .await
         .map_err(|source| {
-            RepositoryError::from_error(DatabaseError::Pool {
+            RepositoryError::from(DatabaseError::Pool {
                 source: Box::new(source),
             })
         })?
-        .map_err(RepositoryError::from_error)?;
+        .map_err(RepositoryError::from)?;
 
         let repo = repo.boxed();
 
@@ -182,14 +193,40 @@ impl PgRepository {
         Ok(repo)
     }
 
+    /// Serialize provider and OAuth client changes without leaking a session lock.
+    pub async fn lock_configuration(&mut self) -> Result<(), DatabaseError> {
+        use horme::RunQueryDsl as _;
+        if !self.transaction_open {
+            return Err(DatabaseError::invalid_operation());
+        }
+        let key = crate::advisory_lock::advisory_lock_key("coauth config sync");
+        diesel::sql_query(format!("SELECT pg_advisory_xact_lock({key})"))
+            .execute(self.connection())
+            .await?;
+        Ok(())
+    }
+
+    /// Acquire the scheduler lease until the surrounding transaction completes.
+    async fn try_queue_leadership(&mut self) -> Result<bool, DatabaseError> {
+        use horme::RunQueryDsl as _;
+
+        use crate::advisory_lock::{AdvisoryLockResult, advisory_lock_key};
+        if !self.transaction_open {
+            return Err(DatabaseError::invalid_operation());
+        }
+        let key = advisory_lock_key("leader-duties");
+        let lock: AdvisoryLockResult = diesel::sql_query(format!(
+            "SELECT pg_try_advisory_xact_lock({key}) AS acquired"
+        ))
+        .get_result(self.connection())
+        .await?;
+        Ok(lock.acquired)
+    }
+
     /// Transform the repository into a type-erased [`BoxRepository`]
     pub fn boxed(self) -> BoxRepository {
         Box::new(MapErr::new(self, |error: DatabaseError| {
-            if error.is_unique_violation() {
-                RepositoryError::from_unique_violation(error)
-            } else {
-                RepositoryError::from_error(error)
-            }
+            RepositoryError::from(error)
         }))
     }
 

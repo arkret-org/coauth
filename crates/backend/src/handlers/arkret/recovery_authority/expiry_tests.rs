@@ -1210,6 +1210,7 @@ async fn final_handoff_row_wait_requires_a_new_clock_and_rollback_before_pop_ren
 /// The KAT's actual initial-session holder key (tools/generators/lib/recovery_commit_kat.py), not
 /// a fabricated VerifiedDpopProof or a caller-supplied deadline.
 fn near_expiry_outer(
+    request: &RecoveryCompletionGrantRequestBody,
     handoff: &coauth_data::AccountHandoffGrant,
     now: Timestamp,
     jti: &str,
@@ -1227,12 +1228,12 @@ fn near_expiry_outer(
     }))
     .unwrap();
     let claims = VerifiedDpopClaims {
-        canonical_request_digest: Some(fixture().0.canonical_request_digest),
         jti: jti.into(),
         htm: "POST".into(),
         htu: "https://station.example/_arkret/gate/account/recovery-completion-grants/issue".into(),
         iat: now.as_second() - 29,
         ath: Some(dpop_access_token_hash(&handoff.account_handoff_grant)),
+        canonical_request_digest: Some(request.canonical_request_digest.clone()),
         nonce: None,
     };
     let jwt = Jwt::sign(
@@ -1251,6 +1252,7 @@ fn near_expiry_outer(
     )
     .unwrap();
     assert_eq!(proof.jkt, handoff.cnf_jkt);
+    require_completion_body_binding(request, &proof).unwrap();
     assert_eq!(
         crate::services::dpop::verified_proof_valid_through(&proof).unwrap(),
         arkret_canonical::Timestamp::from_parts(now.as_second() + 1, 0).unwrap()
@@ -1279,7 +1281,12 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
         151,
     )
     .await;
-    let outer = near_expiry_outer(&handoff, clock.now(), "completion-first-outer-at-last-lock");
+    let outer = near_expiry_outer(
+        &request,
+        &handoff,
+        clock.now(),
+        "completion-first-outer-at-last-lock",
+    );
     let peer = MockServer::start().await;
     let expected = arkret_models_identity::SessionGrantDeviceBinding {
         device_id: request.accepted_device_possession_proof.device_id.clone(),
@@ -1419,7 +1426,12 @@ async fn outer_expiry_while_waiting_for_jti(accepted_history: bool) {
         repo.save().await.unwrap();
     }
     clock.advance(jiff::SignedDuration::from_mins(6));
-    let outer = near_expiry_outer(&handoff, clock.now(), "completion-final-jti-outer");
+    let outer = near_expiry_outer(
+        &request,
+        &handoff,
+        clock.now(),
+        "completion-final-jti-outer",
+    );
     let replay_row = crate::services::dpop::dpop_replay_record(&outer.claims.jti, clock.now());
     let before = issuer_and_handoff_snapshot(&pool).await;
     let mut holder = coauth_storage_postgres::pool::get_connection(&pool)

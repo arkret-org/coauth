@@ -274,13 +274,13 @@ pub trait DepotExt {
     ) -> Result<crate::services::risk_action_state::RiskActionStateServiceHandle, RouteError>;
     fn risk_action_proposals_service(
         &self,
-    ) -> Result<crate::services::risk_action_proposals::RiskActionProposalsServiceHandle, RouteError>;
+    ) -> Result<coauth_data::risk_action_proposals::RiskActionProposalsServiceHandle, RouteError>;
     fn account_claims_service(
         &self,
-    ) -> Result<crate::services::account_claims::AccountClaimsServiceHandle, RouteError>;
+    ) -> Result<coauth_data::account_claims::AccountClaimsServiceHandle, RouteError>;
     fn admin_invite_review_service(
         &self,
-    ) -> Result<crate::services::admin_invite_review::AdminInviteReviewServiceHandle, RouteError>;
+    ) -> Result<coauth_data::admin_invite_review::AdminInviteReviewServiceHandle, RouteError>;
     fn upstream_oidc_service(
         &self,
     ) -> Result<crate::services::upstream_oidc::UpstreamOidcServiceHandle, RouteError>;
@@ -406,21 +406,20 @@ impl DepotExt for Depot {
 
     fn risk_action_proposals_service(
         &self,
-    ) -> Result<crate::services::risk_action_proposals::RiskActionProposalsServiceHandle, RouteError>
+    ) -> Result<coauth_data::risk_action_proposals::RiskActionProposalsServiceHandle, RouteError>
     {
         depot_get(self, "risk_action_proposals_service")
     }
 
     fn account_claims_service(
         &self,
-    ) -> Result<crate::services::account_claims::AccountClaimsServiceHandle, RouteError> {
+    ) -> Result<coauth_data::account_claims::AccountClaimsServiceHandle, RouteError> {
         depot_get(self, "account_claims_service")
     }
 
     fn admin_invite_review_service(
         &self,
-    ) -> Result<crate::services::admin_invite_review::AdminInviteReviewServiceHandle, RouteError>
-    {
+    ) -> Result<coauth_data::admin_invite_review::AdminInviteReviewServiceHandle, RouteError> {
         depot_get(self, "admin_invite_review_service")
     }
 

@@ -11,6 +11,10 @@ use coauth_admin_types::{
     AccountRiskActionProposalRequestBody, AccountRiskActionTransitionRecord,
 };
 use coauth_data::audit::AdminOperation;
+use coauth_data::risk_action_proposals::{
+    ApprovalProof, CreateProposal, ProposalState, RiskActionProposalRecord,
+    RiskActionProposalsError, required_approvals_for,
+};
 use coauth_data::{AdminUserPatch, RepositoryAccess};
 use salvo::prelude::*;
 use serde::Serialize;
@@ -23,10 +27,6 @@ use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
 use crate::services::did_resolver::DidResolverService;
-use crate::services::risk_action_proposals::{
-    ApprovalProof, CreateProposal, ProposalState, RiskActionProposalRecord,
-    RiskActionProposalsError, required_approvals_for,
-};
 use crate::services::station_trust::owning_station_id_for;
 use crate::{AppError, JsonResult};
 
@@ -203,9 +203,7 @@ fn parse_proposal_id(value: &str) -> Result<Ulid, AppError> {
 
 fn map_risk_action_proposals_error(error: RiskActionProposalsError) -> AppError {
     match error {
-        RiskActionProposalsError::Storage(error) => {
-            AppError::internal(std::io::Error::other(error.to_string()))
-        }
+        RiskActionProposalsError::Storage(error) => AppError::internal_box(error),
         RiskActionProposalsError::NotFound => AppError::not_found("risk action proposal not found"),
         RiskActionProposalsError::NotDraft => {
             AppError::bad_request("risk action proposal is not in draft state")

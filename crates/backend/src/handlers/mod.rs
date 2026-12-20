@@ -47,8 +47,6 @@ pub mod common;
 pub mod email_webhooks;
 /// Health-check endpoint (`/health`).
 pub mod health;
-/// Journey execution engine for multi-step user interaction journeys.
-pub mod journey;
 /// OAuth and OpenID Connect protocol endpoints.
 pub mod oauth;
 /// Password hashing, verification, and complexity checking.
@@ -61,7 +59,6 @@ pub mod spa;
 pub mod upstream_oauth;
 
 mod activity_tracker;
-mod captcha;
 mod notification_dispatch;
 mod notification_language;
 mod preferred_language;

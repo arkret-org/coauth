@@ -15,7 +15,7 @@ use arkret_models_kernel::events_payloads::realm::{
     FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose,
 };
 use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
-use rand_core::RngCore as _;
+use rand_core::{OsRng, RngCore as _};
 use sha2::Digest as _;
 
 use super::*;

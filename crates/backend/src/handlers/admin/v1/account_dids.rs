@@ -562,7 +562,7 @@ async fn enforce_captcha(
     let http_client = depot.http_client().map_err(AppError::internal)?;
     let activity_tracker = crate::handlers::account::extract_bound_activity_tracker(req, depot);
 
-    crate::handlers::captcha::verify_token(
+    crate::services::captcha::verify_token(
         activity_tracker.ip(),
         &http_client,
         url_builder.public_hostname(),

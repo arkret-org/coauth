@@ -82,7 +82,7 @@ impl JourneyExecutor {
         plan: &JourneyPlan,
         session: &JourneySession,
         response: StageSubmission,
-        captcha_ctx: Option<&CaptchaVerifyContext<'_>>,
+        captcha_ctx: Option<&dyn CaptchaVerifier>,
     ) -> Result<(StageOutcome, Value), JourneyPlannerError> {
         if session.status.is_terminal() {
             return Err(JourneyPlannerError::AlreadyCompleted);
@@ -174,12 +174,32 @@ pub struct CaptchaVerifyContext<'a> {
     pub remote_ip: Option<IpAddr>,
 }
 
+/// Challenge validation is independent of the transport and provider configuration.
+#[async_trait::async_trait]
+pub trait CaptchaVerifier: Send + Sync {
+    async fn verify(&self, token: &str) -> Result<(), crate::services::captcha::Error>;
+}
+
+#[async_trait::async_trait]
+impl CaptchaVerifier for CaptchaVerifyContext<'_> {
+    async fn verify(&self, token: &str) -> Result<(), crate::services::captcha::Error> {
+        crate::services::captcha::verify_token(
+            self.remote_ip,
+            self.http_client,
+            self.site_hostname,
+            self.captcha_config,
+            Some(token),
+        )
+        .await
+    }
+}
+
 /// Validate a stage response and produce an outcome.
 async fn validate_response(
     stage: &StageKind,
     response: &StageSubmission,
     context: &mut Value,
-    captcha_ctx: Option<&CaptchaVerifyContext<'_>>,
+    captcha_ctx: Option<&dyn CaptchaVerifier>,
 ) -> StageOutcome {
     match (stage, response) {
         (
@@ -292,21 +312,18 @@ async fn validate_response(
                 };
             };
 
-            match crate::handlers::captcha::verify_token(
-                ctx.remote_ip,
-                ctx.http_client,
-                ctx.site_hostname,
-                ctx.captcha_config,
-                Some(token),
-            )
-            .await
-            {
-                Ok(()) => StageOutcome::Continue,
+            match ctx.verify(token).await {
+                Ok(()) => {
+                    if let Some(fields) = context.as_object_mut() {
+                        fields.insert("captcha_verified".into(), Value::Bool(true));
+                    }
+                    StageOutcome::Continue
+                }
                 Err(
-                    err @ (crate::handlers::captcha::Error::InvalidCaptcha(_)
-                    | crate::handlers::captcha::Error::HostnameMismatch { .. }
-                    | crate::handlers::captcha::Error::NoCaptchaConfigured
-                    | crate::handlers::captcha::Error::MissingCaptchaResponse),
+                    err @ (crate::services::captcha::Error::InvalidCaptcha(_)
+                    | crate::services::captcha::Error::HostnameMismatch { .. }
+                    | crate::services::captcha::Error::NoCaptchaConfigured
+                    | crate::services::captcha::Error::MissingCaptchaResponse),
                 ) => {
                     warn!(error = %err, "CAPTCHA verification rejected");
                     StageOutcome::Retry {

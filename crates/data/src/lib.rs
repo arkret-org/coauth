@@ -30,6 +30,10 @@ use thiserror::Error;
 
 /// Unified contact points and external identity bindings for user accounts.
 pub mod account;
+pub mod account_claims;
+pub mod admin_invite_review;
+pub mod risk_action_proposals;
+
 /// Durable canonical account handoff and identity-creation state.
 pub mod account_handoff;
 /// Durable Account Authority issuer-ledger types.
@@ -86,7 +90,8 @@ pub use ulid::Ulid;
 
 pub use self::storage::{
     BoxRepository, BoxRepositoryFactory, Edge, MapErr, Page, Pagination, Repository,
-    RepositoryAccess, RepositoryError, RepositoryFactory, RepositoryTransaction, pagination,
+    RepositoryAccess, RepositoryError, RepositoryErrorKind, RepositoryFactory,
+    RepositoryTransaction, pagination,
 };
 
 /// Generate a new UUID v7-compatible identifier (RFC 9562).

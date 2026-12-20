@@ -21,8 +21,7 @@ use coauth_data::{
 use coauth_messaging::NotificationCenter;
 use coauth_principal::ConnectorAdmin;
 use coauth_storage_postgres::PgRepositoryFactory;
-use diesel_async::AsyncPgConnection;
-use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
+use coauth_storage_postgres::pool::PgPool;
 use new_queue::QueueRunnerError;
 use opentelemetry::metrics::Meter;
 use rand_core::SeedableRng;
@@ -98,7 +97,7 @@ impl State {
 
     // -- Accessors --------------------------------------------------------
 
-    pub fn pool(&self) -> &DieselPool<AsyncPgConnection> {
+    pub fn pool(&self) -> &PgPool {
         self.repo_factory.pool()
     }
 

@@ -3,7 +3,7 @@
 
 use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_with::{TimestampSeconds, serde_as, skip_serializing_none};
+use serde_with::{serde_as, skip_serializing_none};
 
 /// The issuer response to dynamic client registration.
 #[serde_as]

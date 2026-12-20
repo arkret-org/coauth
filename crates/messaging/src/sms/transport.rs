@@ -48,34 +48,38 @@ const SMS_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// A wrapper around multiple SMS transport backends
 #[derive(Clone)]
 pub struct SmsTransport {
-    inner: Arc<SmsTransportInner>,
+    inner: Arc<dyn SmsProvider>,
 }
 
-enum SmsTransportInner {
-    Blackhole,
-    Twilio {
-        client: Client,
-        account_sid: String,
-        auth_token: String,
-        from_number: String,
-    },
-    HttpWebhook {
-        client: Client,
-        url: Url,
-        api_key: Option<String>,
-        from_number: String,
-    },
-    PaloudInternal {
-        client: Client,
-        url: Url,
-        key_id: String,
-        secret: String,
-        workspace: Option<String>,
-    },
-    AliyunSms(AliyunSmsTransport),
-    TencentCloudSms(TencentSmsTransport),
+/// Delivers a verification challenge without exposing template details to callers.
+#[async_trait::async_trait]
+pub trait SmsProvider: Send + Sync {
+    /// Stable provider identifier for challenge routing.
+    fn binding_key(&self) -> &'static str;
+    /// Deliver a code using the provider template or the rendered text.
+    async fn deliver(&self, to: &str, code: &str, text: &str) -> Result<(), SmsTransportError>;
 }
 
+struct Blackhole;
+struct Twilio {
+    client: Client,
+    account_sid: String,
+    auth_token: String,
+    from_number: String,
+}
+struct HttpWebhook {
+    client: Client,
+    url: Url,
+    api_key: Option<String>,
+    from_number: String,
+}
+struct PaloudInternal {
+    client: Client,
+    url: Url,
+    key_id: String,
+    secret: String,
+    workspace: Option<String>,
+}
 impl Default for SmsTransport {
     fn default() -> Self {
         Self::blackhole()
@@ -83,7 +87,8 @@ impl Default for SmsTransport {
 }
 
 impl SmsTransport {
-    fn new(inner: SmsTransportInner) -> Self {
+    /// Bind an SMS provider to the shared transport.
+    pub fn new(inner: impl SmsProvider + 'static) -> Self {
         let inner = Arc::new(inner);
         Self { inner }
     }
@@ -91,7 +96,7 @@ impl SmsTransport {
     /// Construct a blackhole transport that discards all messages
     #[must_use]
     pub fn blackhole() -> Self {
-        Self::new(SmsTransportInner::Blackhole)
+        Self::new(Blackhole)
     }
 
     /// Construct a Twilio transport
@@ -108,7 +113,7 @@ impl SmsTransport {
         auth_token: String,
         from_number: String,
     ) -> Self {
-        Self::new(SmsTransportInner::Twilio {
+        Self::new(Twilio {
             client,
             account_sid,
             auth_token,
@@ -130,7 +135,7 @@ impl SmsTransport {
         api_key: Option<String>,
         from_number: String,
     ) -> Self {
-        Self::new(SmsTransportInner::HttpWebhook {
+        Self::new(HttpWebhook {
             client,
             url,
             api_key,
@@ -159,7 +164,7 @@ impl SmsTransport {
         secret: String,
         workspace: Option<String>,
     ) -> Self {
-        Self::new(SmsTransportInner::PaloudInternal {
+        Self::new(PaloudInternal {
             client,
             url,
             key_id,
@@ -177,13 +182,13 @@ impl SmsTransport {
         sign_name: String,
         template_code: String,
     ) -> Self {
-        Self::new(SmsTransportInner::AliyunSms(AliyunSmsTransport {
+        Self::new(AliyunSmsTransport {
             client,
             access_key_id,
             access_key_secret,
             sign_name,
             template_code,
-        }))
+        })
     }
 
     /// Construct a Tencent Cloud SMS transport with a caller-supplied HTTP
@@ -197,298 +202,219 @@ impl SmsTransport {
         sign_name: String,
         template_id: String,
     ) -> Self {
-        Self::new(SmsTransportInner::TencentCloudSms(TencentSmsTransport {
+        Self::new(TencentSmsTransport {
             client,
             secret_id,
             secret_key,
             sdk_app_id,
             sign_name,
             template_id,
-        }))
+        })
     }
 
-    /// Returns `true` if this transport is the Aliyun SMS backend
-    #[must_use]
-    pub fn is_aliyun(&self) -> bool {
-        matches!(self.inner.as_ref(), SmsTransportInner::AliyunSms(_))
-    }
-
-    /// Returns `true` if this transport is the Tencent Cloud SMS backend
-    #[must_use]
-    pub fn is_tencent_cloud(&self) -> bool {
-        matches!(self.inner.as_ref(), SmsTransportInner::TencentCloudSms(_))
-    }
-
-    /// Return the stable provider binding key for this transport.
-    #[must_use]
+    /// Return the configured provider identifier.
     pub fn binding_key(&self) -> &'static str {
-        match self.inner.as_ref() {
-            SmsTransportInner::Blackhole => "sms.blackhole",
-            SmsTransportInner::Twilio { .. } => "sms.twilio",
-            SmsTransportInner::HttpWebhook { .. } => "sms.http_webhook",
-            SmsTransportInner::PaloudInternal { .. } => "sms.paloud_internal",
-            SmsTransportInner::AliyunSms(_) => "sms.aliyun",
-            SmsTransportInner::TencentCloudSms(_) => "sms.tencent_cloud",
-        }
+        self.inner.binding_key()
     }
-
-    /// Send an SMS message
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the underlying transport fails to send the message
-    pub async fn send(&self, to: &str, body: &str) -> Result<(), SmsTransportError> {
-        tracing::debug!(
-            sms.to = %to,
-            sms.transport = self.binding_key(),
-            "Sending SMS"
-        );
-
-        match self.inner.as_ref() {
-            SmsTransportInner::Blackhole => {
-                tracing::warn!("An SMS was supposed to be sent but no SMS backend is configured");
-            }
-
-            SmsTransportInner::Twilio {
-                client,
-                account_sid,
-                auth_token,
-                from_number,
-            } => {
-                tracing::debug!(sms.transport = "sms.twilio", "Sending SMS through provider");
-                let url = format!(
-                    "https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json"
-                );
-                let credentials = BASE64.encode(format!("{account_sid}:{auth_token}"));
-
-                let response = client
-                    .post(&url)
-                    .header("Authorization", format!("Basic {credentials}"))
-                    .form(&[("To", to), ("From", from_number.as_str()), ("Body", body)])
-                    .timeout(SMS_REQUEST_TIMEOUT)
-                    .send()
-                    .await?;
-
-                let status = response.status();
-                if !status.is_success() {
-                    let provider_body = response.text().await.unwrap_or_default();
-                    tracing::warn!(
-                        sms.transport = "sms.twilio",
-                        http.status = status.as_u16(),
-                        "SMS provider rejected message"
-                    );
-                    return Err(SmsTransportError::ProviderError {
-                        status: status.as_u16(),
-                        body: provider_body,
-                    });
-                }
-                tracing::debug!(sms.transport = "sms.twilio", "SMS accepted by provider");
-            }
-
-            SmsTransportInner::HttpWebhook {
-                client,
-                url,
-                api_key,
-                from_number,
-            } => {
-                tracing::debug!(
-                    sms.transport = "sms.http_webhook",
-                    "Sending SMS through provider"
-                );
-                let payload = serde_json::json!({
-                    "to": to,
-                    "from": from_number,
-                    "body": body,
-                });
-
-                let mut request = client.post(url.as_str()).json(&payload);
-
-                if let Some(api_key) = api_key {
-                    request = request.header("Authorization", format!("Bearer {api_key}"));
-                }
-
-                let response = request.timeout(SMS_REQUEST_TIMEOUT).send().await?;
-
-                let status = response.status();
-                if !status.is_success() {
-                    let provider_body = response.text().await.unwrap_or_default();
-                    tracing::warn!(
-                        sms.transport = "sms.http_webhook",
-                        http.status = status.as_u16(),
-                        "SMS provider rejected message"
-                    );
-                    return Err(SmsTransportError::ProviderError {
-                        status: status.as_u16(),
-                        body: provider_body,
-                    });
-                }
-                tracing::debug!(
-                    sms.transport = "sms.http_webhook",
-                    "SMS accepted by provider"
-                );
-            }
-
-            SmsTransportInner::PaloudInternal {
-                client,
-                url,
-                key_id,
-                secret,
-                workspace,
-            } => {
-                tracing::debug!(
-                    sms.transport = "sms.paloud_internal",
-                    "Sending SMS through provider"
-                );
-                let payload = serde_json::json!({
-                    "workspace": workspace.as_deref().filter(|value| !value.trim().is_empty()),
-                    "recipient": to,
-                    "body": body,
-                });
-                let body = serde_json::to_vec(&payload)?;
-                let timestamp = arkret_canonical::Timestamp::now().as_second();
-                let nonce = paloud_internal_nonce(timestamp);
-                let signature = sign_paloud_internal_request(
-                    secret,
-                    Method::POST.as_str(),
-                    url.path(),
-                    timestamp,
-                    &nonce,
-                    &body,
-                );
-
-                let response = client
-                    .post(url.clone())
-                    .header("X-Paloud-Key-Id", key_id)
-                    .header("X-Paloud-Timestamp", timestamp.to_string())
-                    .header("X-Paloud-Nonce", nonce)
-                    .header("X-Paloud-Signature", signature)
-                    .header("Content-Type", "application/json")
-                    .body(body)
-                    .timeout(SMS_REQUEST_TIMEOUT)
-                    .send()
-                    .await?;
-
-                let status = response.status();
-                if !status.is_success() {
-                    let provider_body = response.text().await.unwrap_or_default();
-                    tracing::warn!(
-                        sms.transport = "sms.paloud_internal",
-                        http.status = status.as_u16(),
-                        "SMS provider rejected message"
-                    );
-                    return Err(SmsTransportError::ProviderError {
-                        status: status.as_u16(),
-                        body: provider_body,
-                    });
-                }
-                tracing::debug!(
-                    sms.transport = "sms.paloud_internal",
-                    "SMS accepted by provider"
-                );
-            }
-
-            SmsTransportInner::AliyunSms(transport) => {
-                tracing::debug!(sms.transport = "sms.aliyun", "Sending SMS through provider");
-                // Parse body as template parameters: try JSON first, fall back to
-                // {"code": body}
-                let parameters: std::collections::HashMap<String, String> =
-                    serde_json::from_str(body).unwrap_or_else(|_| {
-                        let mut m = std::collections::HashMap::new();
-                        m.insert("code".to_owned(), body.to_owned());
-                        m
-                    });
-                transport.send(to, &parameters).await?;
-                tracing::debug!(sms.transport = "sms.aliyun", "SMS accepted by provider");
-            }
-
-            SmsTransportInner::TencentCloudSms(transport) => {
-                tracing::debug!(
-                    sms.transport = "sms.tencent_cloud",
-                    "Sending SMS through provider"
-                );
-                // Parse body as template parameters: try JSON array first, fall
-                // back to [body]
-                let parameters: Vec<String> =
-                    serde_json::from_str(body).unwrap_or_else(|_| vec![body.to_owned()]);
-                transport.send(to, &parameters).await?;
-                tracing::debug!(
-                    sms.transport = "sms.tencent_cloud",
-                    "SMS accepted by provider"
-                );
-            }
-        }
-
+    pub(super) async fn deliver(
+        &self,
+        to: &str,
+        code: &str,
+        text: &str,
+    ) -> Result<(), SmsTransportError> {
+        self.inner.deliver(to, code, text).await
+    }
+}
+#[async_trait::async_trait]
+impl SmsProvider for Blackhole {
+    fn binding_key(&self) -> &'static str {
+        "sms.blackhole"
+    }
+    async fn deliver(&self, _to: &str, _code: &str, _body: &str) -> Result<(), SmsTransportError> {
+        tracing::warn!("An SMS was supposed to be sent but no SMS backend is configured");
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-    use wiremock::matchers::{body_partial_json, header, header_exists, method, path};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    use super::*;
-
-    fn install_default_crypto_provider_once() {
-        use std::sync::Once;
-        static INIT: Once = Once::new();
-        INIT.call_once(|| {
-            // reqwest pulls in rustls; under workspace test runs no other
-            // binary has installed a `CryptoProvider` so the default lookup
-            // panics. Install aws-lc-rs once per process. Idempotent.
-            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
-        });
+#[async_trait::async_trait]
+impl SmsProvider for Twilio {
+    fn binding_key(&self) -> &'static str {
+        "sms.twilio"
     }
+    async fn deliver(&self, to: &str, _code: &str, body: &str) -> Result<(), SmsTransportError> {
+        let Self {
+            client,
+            account_sid,
+            auth_token,
+            from_number,
+        } = self;
+        tracing::debug!(sms.transport = "sms.twilio", "Sending SMS through provider");
+        let url = format!("https://api.twilio.com/2010-04-01/Accounts/{account_sid}/Messages.json");
+        let credentials = BASE64.encode(format!("{account_sid}:{auth_token}"));
 
-    #[tokio::test]
-    async fn paloud_internal_transport_signs_request() {
-        install_default_crypto_provider_once();
-        let mock_server = MockServer::start().await;
+        let response = client
+            .post(&url)
+            .header("Authorization", format!("Basic {credentials}"))
+            .form(&[("To", to), ("From", from_number.as_str()), ("Body", body)])
+            .timeout(SMS_REQUEST_TIMEOUT)
+            .send()
+            .await?;
 
-        Mock::given(method("POST"))
-            .and(path("/api/v1/internal/notifications/sms/send"))
-            .and(header("x-paloud-key-id", "coauth-control-dev"))
-            .and(header_exists("x-paloud-timestamp"))
-            .and(header_exists("x-paloud-nonce"))
-            .and(header_exists("x-paloud-signature"))
-            .and(body_partial_json(json!({
-                "workspace": "demo",
-                "recipient": "+8613711112222",
-                "body": "123456"
-            })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "status": "accepted",
-                "channel": "sms"
-            })))
-            .expect(1)
-            .mount(&mock_server)
-            .await;
-
-        let transport = SmsTransport::paloud_internal(
-            Url::parse(&mock_server.uri())
-                .unwrap()
-                .join("/api/v1/internal/notifications/sms/send")
-                .unwrap(),
-            "coauth-control-dev".to_owned(),
-            "super-secret".to_owned(),
-            Some("demo".to_owned()),
-        );
-
-        transport.send("+8613711112222", "123456").await.unwrap();
-    }
-
-    #[test]
-    fn provider_error_display_redacts_body() {
-        let error = SmsTransportError::ProviderError {
-            status: 400,
-            body: "Your verification code is 123456".to_owned(),
-        };
-
-        assert_eq!(
-            error.to_string(),
-            "SMS provider returned non-success status 400"
-        );
-        assert!(!error.to_string().contains("123456"));
+        let status = response.status();
+        if !status.is_success() {
+            let provider_body = response.text().await.unwrap_or_default();
+            tracing::warn!(
+                sms.transport = "sms.twilio",
+                http.status = status.as_u16(),
+                "SMS provider rejected message"
+            );
+            return Err(SmsTransportError::ProviderError {
+                status: status.as_u16(),
+                body: provider_body,
+            });
+        }
+        tracing::debug!(sms.transport = "sms.twilio", "SMS accepted by provider");
+        Ok(())
     }
 }
+#[async_trait::async_trait]
+impl SmsProvider for HttpWebhook {
+    fn binding_key(&self) -> &'static str {
+        "sms.http_webhook"
+    }
+    async fn deliver(&self, to: &str, _code: &str, body: &str) -> Result<(), SmsTransportError> {
+        let Self {
+            client,
+            url,
+            api_key,
+            from_number,
+        } = self;
+        tracing::debug!(
+            sms.transport = "sms.http_webhook",
+            "Sending SMS through provider"
+        );
+        let payload = serde_json::json!({
+            "to": to,
+            "from": from_number,
+            "body": body,
+        });
+
+        let mut request = client.post(url.as_str()).json(&payload);
+
+        if let Some(api_key) = api_key {
+            request = request.header("Authorization", format!("Bearer {api_key}"));
+        }
+
+        let response = request.timeout(SMS_REQUEST_TIMEOUT).send().await?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let provider_body = response.text().await.unwrap_or_default();
+            tracing::warn!(
+                sms.transport = "sms.http_webhook",
+                http.status = status.as_u16(),
+                "SMS provider rejected message"
+            );
+            return Err(SmsTransportError::ProviderError {
+                status: status.as_u16(),
+                body: provider_body,
+            });
+        }
+        tracing::debug!(
+            sms.transport = "sms.http_webhook",
+            "SMS accepted by provider"
+        );
+        Ok(())
+    }
+}
+#[async_trait::async_trait]
+impl SmsProvider for PaloudInternal {
+    fn binding_key(&self) -> &'static str {
+        "sms.paloud_internal"
+    }
+    async fn deliver(&self, to: &str, _code: &str, body: &str) -> Result<(), SmsTransportError> {
+        let Self {
+            client,
+            url,
+            key_id,
+            secret,
+            workspace,
+        } = self;
+        tracing::debug!(
+            sms.transport = "sms.paloud_internal",
+            "Sending SMS through provider"
+        );
+        let payload = serde_json::json!({
+            "workspace": workspace.as_deref().filter(|value| !value.trim().is_empty()),
+            "recipient": to,
+            "body": body,
+        });
+        let body = serde_json::to_vec(&payload)?;
+        let timestamp = arkret_canonical::Timestamp::now().as_second();
+        let nonce = paloud_internal_nonce(timestamp);
+        let signature = sign_paloud_internal_request(
+            secret,
+            Method::POST.as_str(),
+            url.path(),
+            timestamp,
+            &nonce,
+            &body,
+        );
+
+        let response = client
+            .post(url.clone())
+            .header("X-Paloud-Key-Id", key_id)
+            .header("X-Paloud-Timestamp", timestamp.to_string())
+            .header("X-Paloud-Nonce", nonce)
+            .header("X-Paloud-Signature", signature)
+            .header("Content-Type", "application/json")
+            .body(body)
+            .timeout(SMS_REQUEST_TIMEOUT)
+            .send()
+            .await?;
+
+        let status = response.status();
+        if !status.is_success() {
+            let provider_body = response.text().await.unwrap_or_default();
+            tracing::warn!(
+                sms.transport = "sms.paloud_internal",
+                http.status = status.as_u16(),
+                "SMS provider rejected message"
+            );
+            return Err(SmsTransportError::ProviderError {
+                status: status.as_u16(),
+                body: provider_body,
+            });
+        }
+        tracing::debug!(
+            sms.transport = "sms.paloud_internal",
+            "SMS accepted by provider"
+        );
+        Ok(())
+    }
+}
+#[async_trait::async_trait]
+impl SmsProvider for AliyunSmsTransport {
+    fn binding_key(&self) -> &'static str {
+        "sms.aliyun"
+    }
+    async fn deliver(&self, to: &str, code: &str, _body: &str) -> Result<(), SmsTransportError> {
+        self.send(
+            to,
+            &std::collections::HashMap::from([("code".to_owned(), code.to_owned())]),
+        )
+        .await?;
+        Ok(())
+    }
+}
+#[async_trait::async_trait]
+impl SmsProvider for TencentSmsTransport {
+    fn binding_key(&self) -> &'static str {
+        "sms.tencent_cloud"
+    }
+    async fn deliver(&self, to: &str, code: &str, _body: &str) -> Result<(), SmsTransportError> {
+        self.send(to, &[code.to_owned()]).await?;
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests;

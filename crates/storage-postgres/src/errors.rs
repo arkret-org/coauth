@@ -60,6 +60,28 @@ pub enum DatabaseError {
     UniqueViolation,
 }
 
+impl From<DatabaseError> for coauth_data::RepositoryError {
+    fn from(error: DatabaseError) -> Self {
+        use coauth_data::RepositoryErrorKind as Kind;
+        use diesel::result::{DatabaseErrorKind as DriverKind, Error as DriverError};
+        let kind = match &error {
+            e if e.is_unique_violation() => Kind::UniqueViolation,
+            DatabaseError::Pool { .. } => Kind::Unavailable,
+            DatabaseError::Inconsistency(_) => Kind::Inconsistent,
+            DatabaseError::Diesel {
+                source: DriverError::DatabaseError(driver_kind, _),
+            } => match driver_kind {
+                DriverKind::SerializationFailure => Kind::SerializationFailure,
+                DriverKind::ForeignKeyViolation => Kind::ForeignKeyViolation,
+                DriverKind::ClosedConnection | DriverKind::UnableToSendCommand => Kind::Unavailable,
+                _ => Kind::Other,
+            },
+            _ => Kind::Other,
+        };
+        Self::classified(kind, error)
+    }
+}
+
 impl DatabaseError {
     /// Diesel variant: `.execute()` returns `usize` directly.
     pub(crate) fn ensure_affected_rows_usize(

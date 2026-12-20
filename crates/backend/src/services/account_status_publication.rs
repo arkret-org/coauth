@@ -22,6 +22,8 @@ pub enum AccountStatusPublicationError {
     InvalidBody(String),
     #[error(transparent)]
     Repository(#[from] RepositoryError),
+    #[error(transparent)]
+    Signing(#[from] super::authority_signer::AuthoritySigningError),
 }
 
 pub struct AccountStatusPublicationPlan {
@@ -86,7 +88,7 @@ pub(crate) async fn author_and_enqueue_prepared_transition(
     rng: &mut (dyn RngCore + Send),
     clock: &dyn Clock,
     station: &dyn coauth_principal::ConnectorAdmin,
-    keyring: &coauth_keyring::Keyring,
+    signer: &dyn super::authority_signer::AccountAuthoritySigner,
     service_id: &str,
     user: &User,
     binding: &PrincipalDidBinding,
@@ -177,15 +179,17 @@ pub(crate) async fn author_and_enqueue_prepared_transition(
         issued_at: now,
         expires_at: None,
     };
-    let signing_seed = keyring
-        .account_authority_seed()
+    let method = issuer_source.verification_method();
+    let metadata = unsigned
+        .proof_metadata(method.clone())
         .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
-    let record = arkret_signatures::account_status::sign_account_status_record(
-        unsigned,
-        issuer_source.verification_method().clone(),
-        &crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&signing_seed),
-    )
-    .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
+    let jws = signer.account_status_jws(method, &unsigned).await?;
+    let proof = metadata
+        .finalize(jws)
+        .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
+    let record = unsigned
+        .attach_proof(proof)
+        .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
 
     issuer_context
         .ensure_current_authority(&account_authority_id)

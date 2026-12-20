@@ -7,8 +7,7 @@ use anyhow::Context as _;
 use coauth_admin_types::health::{AuthorityHealth, Readiness};
 use coauth_config::ArkretConfig;
 use coauth_keyring::Keyring;
-use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
-use diesel_async::{AsyncPgConnection, RunQueryDsl};
+use coauth_storage_postgres::pool::{PgPool, check_ready};
 use http::HeaderValue;
 use salvo::prelude::*;
 use tracing::{Instrument, info_span};
@@ -88,20 +87,16 @@ fn pq_hybrid_tls_ready(depot: &Depot) -> bool {
 
 async fn check_postgres(depot: &Depot) -> Result<(), InternalError> {
     let pool = depot
-        .get::<DieselPool<AsyncPgConnection>>("pg_pool")
+        .get::<PgPool>("pg_pool")
         .map_err(|_| InternalError::from_anyhow(anyhow::anyhow!("pg_pool not found in depot")))?;
 
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        let mut conn = coauth_storage_postgres::pool::get_connection(pool).await?;
-        diesel::sql_query("SELECT 1")
-            .execute(&mut *conn)
-            .instrument(info_span!("DB health"))
-            .await?;
-        Ok::<_, anyhow::Error>(())
-    })
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        check_ready(pool).instrument(info_span!("DB health")),
+    )
     .await
     .map_err(|error| InternalError::from_anyhow(error.into()))?
-    .map_err(InternalError::from_anyhow)?;
+    .map_err(|error| InternalError::from_anyhow(error.into()))?;
 
     Ok(())
 }

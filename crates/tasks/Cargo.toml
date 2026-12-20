@@ -11,7 +11,6 @@ publish.workspace = true
 
 [dependencies]
 arkret-models-kernel = { workspace = true }
-horme.workspace = true
 anyhow = { workspace = true }
 arkret-canonical = { workspace = true }
 arkret-retry = { workspace = true }
@@ -27,8 +26,6 @@ coauth-storage-postgres = { workspace = true }
 coauth-templates = { workspace = true }
 jiff-cron = { workspace = true }
 jiff02 = { workspace = true }
-diesel = { workspace = true }
-diesel-async = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 rand_chacha = { workspace = true }
@@ -47,5 +44,8 @@ ulid = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+diesel-async = { workspace = true }
+diesel = { workspace = true }
+horme.workspace = true
 coauth-storage-postgres = { workspace = true, features = ["test-support"] }
 tracing-subscriber = { workspace = true }

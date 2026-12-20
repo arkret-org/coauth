@@ -147,6 +147,6 @@ pub use self::notification_template::NotificationTemplateRepository;
 pub use self::pagination::{Edge, Page, Pagination};
 pub use self::repository::{
     BoxRepository, BoxRepositoryFactory, Repository, RepositoryAccess, RepositoryError,
-    RepositoryFactory, RepositoryTransaction,
+    RepositoryErrorKind, RepositoryFactory, RepositoryTransaction,
 };
 pub use self::utils::MapErr;

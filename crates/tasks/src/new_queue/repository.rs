@@ -1,7 +1,6 @@
 use arkret_canonical::Timestamp;
-use coauth_data::RepositoryAccess;
 use coauth_data::queue::Worker;
-use coauth_storage_postgres::PgRepository;
+use coauth_data::{RepositoryAccess, RepositoryFactory};
 use tokio_util::sync::CancellationToken;
 
 use super::leader::ScheduleDefinition;
@@ -22,7 +21,7 @@ pub(super) async fn register_worker(
     let mut rng = state.rng();
     let clock = state.clock();
 
-    let mut repo = PgRepository::from_pool(state.pool().clone());
+    let mut repo = state.repo_factory.read().await?;
 
     let registration = repo.queue_worker().register(&mut rng, clock).await?;
     Ok((registration, clock.now()))
@@ -37,7 +36,7 @@ pub(super) async fn setup_schedules(
         .map(|schedule| schedule.schedule_name)
         .collect();
 
-    let mut repo = PgRepository::from_pool(state.pool().clone());
+    let mut repo = state.repo_factory.read().await?;
     repo.queue_schedule().setup(&schedule_names).await?;
     Ok(())
 }
@@ -56,8 +55,8 @@ pub(super) async fn shutdown_worker(
     }
 
     let mut rng = state.rng();
-    drain_jobs(state.pool(), &mut rng, clock, tracker).await?;
-    let mut repo = PgRepository::from_pool(state.pool().clone());
+    drain_jobs(&state.repo_factory, &mut rng, clock, tracker).await?;
+    let mut repo = state.repo_factory.read().await?;
     repo.queue_worker().shutdown(clock, registration).await?;
     Ok(())
 }
@@ -74,7 +73,7 @@ pub(super) async fn tick_worker(
     let now = clock.now();
     let heartbeat_age = now - *last_heartbeat;
 
-    let mut repo = PgRepository::from_pool(state.pool().clone());
+    let mut repo = state.repo_factory.read().await?;
 
     if heartbeat_age >= jiff::SignedDuration::from_secs(90) {
         tracing::warn!(
@@ -105,7 +104,7 @@ pub(super) async fn tick_worker(
         .try_get_leader_lease(clock, registration)
         .await?;
 
-    finish_ready_jobs(state.pool(), &mut rng, clock, tracker).await?;
+    finish_ready_jobs(&state.repo_factory, &mut rng, clock, tracker).await?;
 
     let running_jobs = tracker.running_jobs();
     let max_jobs_to_fetch = jobs_to_fetch_capacity(running_jobs);
@@ -143,7 +142,7 @@ pub(super) async fn tick_worker(
 /// Keep failure and retry creation atomic: otherwise another worker can
 /// reserve the successor in between these two statements.
 async fn finish_ready_jobs(
-    pool: &diesel_async::pooled_connection::deadpool::Pool<diesel_async::AsyncPgConnection>,
+    factory: &(dyn RepositoryFactory + Send + Sync),
     rng: &mut (dyn rand_core::RngCore + Send),
     clock: &dyn coauth_data::Clock,
     tracker: &mut JobTracker,
@@ -151,22 +150,21 @@ async fn finish_ready_jobs(
     if !tracker.has_ready_job() {
         return Ok(());
     }
-    let conn = coauth_storage_postgres::pool::get_connection(pool).await?;
-    let mut repo = PgRepository::transaction(conn).await?;
+    let mut repo = factory.create().await?;
     tracker.process_jobs(rng, clock, &mut repo).await?;
-    repo.boxed().save().await?;
+    repo.save().await?;
     Ok(())
 }
 
 pub(super) async fn drain_jobs(
-    pool: &diesel_async::pooled_connection::deadpool::Pool<diesel_async::AsyncPgConnection>,
+    factory: &(dyn RepositoryFactory + Send + Sync),
     rng: &mut (dyn rand_core::RngCore + Send),
     clock: &dyn coauth_data::Clock,
     tracker: &mut JobTracker,
 ) -> Result<(), QueueRunnerError> {
     while tracker.running_jobs() > 0 {
         tracker.collect_next_job().await;
-        finish_ready_jobs(pool, rng, clock, tracker).await?;
+        finish_ready_jobs(factory, rng, clock, tracker).await?;
     }
     Ok(())
 }

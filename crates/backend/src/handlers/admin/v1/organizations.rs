@@ -599,7 +599,7 @@ pub async fn issue_statement_handler(
     // delegation row; direct statements use the offline resolver.
     let payload = if body.delegation_ref.is_some() {
         let resolver = RepositoryDelegationResolver::new(delegation, now);
-        issue_organization_statement(&keyring, service_did.as_str(), request, now, &resolver)
+        issue_organization_statement(&keyring, service_did.as_str(), request, now, &resolver).await
     } else {
         issue_organization_statement(
             &keyring,
@@ -608,6 +608,7 @@ pub async fn issue_statement_handler(
             now,
             &offline_resolver(),
         )
+        .await
     }
     .map_err(|e| AppError::bad_request(format!("organization statement issuance failed: {e}")))?;
 

@@ -65,7 +65,7 @@ pub async fn post_recovery_start(
 
     if site_config.captcha.is_some() {
         let http_client = depot.http_client()?;
-        if let Err(error) = crate::handlers::captcha::verify_token(
+        if let Err(error) = crate::services::captcha::verify_token(
             activity_tracker.ip(),
             &http_client,
             url_builder.public_hostname(),
