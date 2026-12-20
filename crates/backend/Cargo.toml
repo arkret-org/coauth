@@ -48,6 +48,7 @@ arkret-policy = { workspace = true }
 arkret-retry = { workspace = true }
 arkret-schema = { workspace = true }
 arkret-signatures = { workspace = true, features = ["signer", "service-identity"] }
+arkret-server = { workspace = true, features = ["salvo"] }
 arkret-wire = { workspace = true }
 async-trait = { workspace = true }
 base64ct = { workspace = true }

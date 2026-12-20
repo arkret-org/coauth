@@ -444,7 +444,6 @@ dependencies = [
  "arkret-models-crypto",
  "arkret-models-identity",
  "arkret-models-kernel",
- "arkret-schema",
  "arkret-wire",
  "hmac 0.13.0",
  "jiff 1.1.1",
@@ -514,7 +513,6 @@ dependencies = [
  "arkret-identifiers",
  "arkret-models-crypto",
  "arkret-models-identity",
- "arkret-schema",
  "arkret-wire",
  "jiff 1.1.1",
  "regex",
@@ -536,7 +534,6 @@ dependencies = [
  "arkret-event-draft",
  "arkret-identifiers",
  "arkret-models-kernel",
- "arkret-schema",
  "arkret-wire",
  "jiff 1.1.1",
  "serde",
@@ -574,6 +571,19 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tracing",
+ "web-time",
+]
+
+[[package]]
+name = "arkret-server"
+version = "0.3.0"
+dependencies = [
+ "arkret-canonical",
+ "arkret-wire",
+ "getrandom 0.4.3",
+ "salvo_core",
+ "serde",
+ "serde_json",
  "web-time",
 ]
 
@@ -1470,6 +1480,7 @@ dependencies = [
  "arkret-policy",
  "arkret-retry",
  "arkret-schema",
+ "arkret-server",
  "arkret-signatures",
  "arkret-test-kit",
  "arkret-wire",

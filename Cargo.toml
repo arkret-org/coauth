@@ -102,6 +102,7 @@ arkret-policy = { version = "0.3.0", path = "../arkret-rust-sdk/crates/policy", 
 arkret-retry = { version = "0.3.0", path = "../arkret-rust-sdk/crates/retry", default-features = false }
 arkret-schema = { version = "0.3.0", path = "../arkret-rust-sdk/crates/schema", default-features = false }
 arkret-signatures = { version = "0.3.0", path = "../arkret-rust-sdk/crates/signatures", default-features = false, features = ["collaboration", "service-identity", "signer", "webvh"] }
+arkret-server = { version = "0.3.0", path = "../arkret-rust-sdk/crates/server", default-features = false }
 arkret-wire = { version = "0.3.0", path = "../arkret-rust-sdk/crates/wire", default-features = false }
 assert_matches = "1.5.0"
 async-trait = "0.1.92"
