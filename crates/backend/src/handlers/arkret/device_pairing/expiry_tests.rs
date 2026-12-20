@@ -613,6 +613,7 @@ fn verified_outer(
     })).unwrap();
     let secret = arkret_identifiers::SessionGrantSecret::from_bytes([81; 32]);
     let claims = VerifiedDpopClaims {
+        canonical_request_digest: None,
         jti: "pairing-last-authentication-window".into(),
         htm: "POST".into(),
         htu: "https://station.example/_arkret/gate/account/device-pairings/claim-code".into(),

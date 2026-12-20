@@ -1227,6 +1227,7 @@ fn near_expiry_outer(
     }))
     .unwrap();
     let claims = VerifiedDpopClaims {
+        canonical_request_digest: Some(fixture().0.canonical_request_digest),
         jti: jti.into(),
         htm: "POST".into(),
         htu: "https://station.example/_arkret/gate/account/recovery-completion-grants/issue".into(),
@@ -1503,4 +1504,37 @@ async fn accepted_replay_outer_expiry_during_jti_wait_keeps_outcome_and_does_not
 #[tokio::test]
 async fn expired_unaccepted_probe_outer_expiry_during_jti_wait_does_not_consume_jti() {
     outer_expiry_while_waiting_for_jti(false).await;
+}
+
+#[test]
+fn completion_requires_verified_body_binding_even_for_an_expired_inner_proof() {
+    use arkret_signatures::dpop::{DpopProofRequest, build_dpop_proof};
+    let (request, _) = fixture();
+    let now =
+        request.accepted_device_possession_proof.expires_at + jiff::SignedDuration::from_secs(1);
+    let url = "https://station.example/_arkret/gate/account/recovery-completion-grants/issue";
+    let signing = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+    for digest in [
+        None,
+        Some(request.receipt_digest.clone()),
+        Some(request.canonical_request_digest.clone()),
+    ] {
+        let mut proof = DpopProofRequest::new("POST", url)
+            .access_token("handoff")
+            .issued_at(now);
+        proof.canonical_request_digest = digest.clone();
+        let signed = build_dpop_proof(&proof, &signing).unwrap();
+        let verified = crate::services::dpop::DpopVerifier::verify_without_replay(
+            &signed.proof_jwt,
+            "POST",
+            url,
+            now,
+            Some("handoff"),
+        )
+        .unwrap();
+        assert_eq!(
+            require_completion_body_binding(&request, &verified).is_ok(),
+            digest.as_ref() == Some(&request.canonical_request_digest)
+        );
+    }
 }

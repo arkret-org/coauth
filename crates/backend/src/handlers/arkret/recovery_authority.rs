@@ -57,6 +57,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
     let operation_identity = request.operation_identity(&issuer)?;
     let request_identity = arkret_canonical::sha256_digest(&operation_identity);
     let (handoff_token, replay_dpop) = verify_account_handoff_holder_without_lookup(req, depot)?;
+    require_completion_body_binding(&request, &replay_dpop)?;
     let clock = crate::handlers::make_clock();
     let now = arkret_canonical::normalize_timestamp_canonical(clock.now());
     let mut repo = depot.repo().await?;
@@ -899,6 +900,20 @@ async fn fresh_completion_qualification_at_cut(
     let at = fresh_completion_handoff_at_cut(repo, handoff, clock).await?;
     require_completion_outer_dpop_fresh(dpop, clock.now())?;
     Ok(at)
+}
+
+/// Check before reading the issuer ledger, even for expired inner proofs.
+/// A missing binding must never trigger the narrow proof-renewal signal.
+fn require_completion_body_binding(
+    request: &RecoveryCompletionGrantRequestBody,
+    dpop: &arkret_signatures::dpop::VerifiedDpopProof,
+) -> Result<(), ArkretRouteError> {
+    if dpop.claims.canonical_request_digest.as_ref() != Some(&request.canonical_request_digest) {
+        return Err(signature_invalid(
+            "DPoP does not bind this recovery completion request",
+        ));
+    }
+    Ok(())
 }
 
 fn require_completion_outer_dpop_fresh(

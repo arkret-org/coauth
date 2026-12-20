@@ -911,6 +911,7 @@ mod tests {
         .expect("DPoP header");
         let signer = AsymmetricSigningKey::ed25519(signing.clone());
         let claims = arkret_signatures::dpop::VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti,
             htm: "POST".to_owned(),
             htu: format!("https://example.com{HANDOFF_PATH}"),

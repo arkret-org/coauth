@@ -513,6 +513,7 @@ mod tests {
         let issued = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let claims = VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti: "last-admission-window".into(),
             htm: "POST".into(),
             htu: "https://example.test/issue".into(),
@@ -550,6 +551,7 @@ mod tests {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti: "test-jti-1".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
@@ -578,6 +580,7 @@ mod tests {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti: "test-jti-replay".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
@@ -616,6 +619,7 @@ mod tests {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti: "test-jti-htm".to_owned(),
             htm: "GET".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
@@ -648,6 +652,7 @@ mod tests {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti: "test-jti-iat".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
@@ -681,6 +686,7 @@ mod tests {
         let now = arkret_canonical::Timestamp::now();
         let token = "some-access-token";
         let claims = VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti: "test-jti-ath".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),
@@ -708,6 +714,7 @@ mod tests {
         let signing = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
         let now = arkret_canonical::Timestamp::now();
         let claims = VerifiedDpopClaims {
+            canonical_request_digest: None,
             jti: "test-jti-ath-mismatch".to_owned(),
             htm: "POST".to_owned(),
             htu: "https://example.test/_arkret/gate/account/session-grants/refresh".to_owned(),

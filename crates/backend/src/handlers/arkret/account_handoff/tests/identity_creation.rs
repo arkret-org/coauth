@@ -371,6 +371,7 @@ fn authenticated_request(
     }))
     .unwrap();
     let claims = arkret_signatures::dpop::VerifiedDpopClaims {
+        canonical_request_digest: None,
         jti: format!("identity-http-{}", unique_test_nonce()),
         htm: "POST".to_owned(),
         htu: format!("https://example.com{path}"),
