@@ -9,16 +9,20 @@ use rand_core::SeedableRng as _;
 
 use super::*;
 
-fn fixture_receipt() -> arkret_models_crypto::RecoveryReceipt {
+#[path = "mounted.rs"]
+mod mounted;
+
+fn recovery_kat() -> serde_json::Value {
     let value: serde_json::Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
     )))
     .unwrap();
-    serde_json::from_value(
-        value["single_submit_recovery_kat"]["expected_outcome"]["recovery_receipt"].clone(),
-    )
-    .unwrap()
+    value["single_submit_recovery_kat"].clone()
+}
+
+fn fixture_receipt() -> arkret_models_crypto::RecoveryReceipt {
+    serde_json::from_value(recovery_kat()["expected_outcome"]["recovery_receipt"].clone()).unwrap()
 }
 
 fn fixture_issuer() -> arkret_identifiers::DidCoreId {
@@ -29,12 +33,7 @@ fn fixture() -> (
     RecoveryCompletionGrantRequestBody,
     arkret_wire::RecoveryCompletionAttestation,
 ) {
-    let value: serde_json::Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../arkret/spec/v1/artifacts/fixtures/security-transaction-resilience-fixture.json"
-    )))
-    .unwrap();
-    let kat = &value["single_submit_recovery_kat"];
+    let kat = recovery_kat();
     (
         serde_json::from_value(kat["completion_request"].clone()).unwrap(),
         serde_json::from_value(kat["expected_outcome"]["completion_attestation"].clone()).unwrap(),
@@ -399,6 +398,45 @@ async fn accepted_before_the_expiry_probe_replays_original_bytes_after_old_pop_e
         .unwrap();
 }
 
+fn handoff_input(
+    request: &RecoveryCompletionGrantRequestBody,
+    user_id: coauth_data::Ulid,
+    browser_id: coauth_data::Ulid,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+    tag: u64,
+) -> coauth_data::AccountHandoffGrantInput {
+    coauth_data::AccountHandoffGrantInput {
+        id: coauth_data::Ulid::from(uuid::Uuid::from_u128(u128::from(tag))),
+        request_id: arkret_identifiers::RequestId::new(format!(
+            "ak:request:00000000-0000-7000-8000-{tag:012x}"
+        ))
+        .unwrap(),
+        request_digest: arkret_identifiers::Hash::new(arkret_canonical::sha256_digest(format!(
+            "handoff-{tag}"
+        )))
+        .unwrap(),
+        local_account_id: user_id,
+        browser_session_id: Some(browser_id),
+        audience_id: request
+            .accepted_device_possession_proof
+            .account_id
+            .station_id
+            .to_string(),
+        account_subject: request
+            .accepted_device_possession_proof
+            .account_subject
+            .clone(),
+        risk_decision: coauth_data::IdentityCreationLeaseRiskDecision::Allowed,
+        cnf_jkt: request.accepted_device_possession_proof.holder_jkt.clone(),
+        account_handoff_grant: format!("handoff-{tag:036x}"),
+        issued_at,
+        expires_at,
+        lease_id: format!("lease-{tag:018x}"),
+        lease_expires_at: expires_at,
+    }
+}
+
 async fn seed_handoff(
     factory: &coauth_storage_postgres::PgRepositoryFactory,
     request: &RecoveryCompletionGrantRequestBody,
@@ -420,35 +458,14 @@ async fn seed_handoff(
         .unwrap();
     let coauth_data::AccountHandoffCreation::Active { grant, .. } = repo
         .account_handoff()
-        .create_with_lease(coauth_data::AccountHandoffGrantInput {
-            id: coauth_data::Ulid::from(uuid::Uuid::from_u128(u128::from(tag))),
-            request_id: arkret_identifiers::RequestId::new(format!(
-                "ak:request:00000000-0000-7000-8000-{tag:012x}"
-            ))
-            .unwrap(),
-            request_digest: arkret_identifiers::Hash::new(arkret_canonical::sha256_digest(
-                format!("handoff-{tag}"),
-            ))
-            .unwrap(),
-            local_account_id: user.id,
-            browser_session_id: Some(browser.id),
-            audience_id: request
-                .accepted_device_possession_proof
-                .account_id
-                .station_id
-                .to_string(),
-            account_subject: request
-                .accepted_device_possession_proof
-                .account_subject
-                .clone(),
-            risk_decision: coauth_data::IdentityCreationLeaseRiskDecision::Allowed,
-            cnf_jkt: request.accepted_device_possession_proof.holder_jkt.clone(),
-            account_handoff_grant: format!("handoff-{tag:036x}"),
-            issued_at: clock.now(),
+        .create_with_lease(handoff_input(
+            request,
+            user.id,
+            browser.id,
+            clock.now(),
             expires_at,
-            lease_id: format!("lease-{tag:018x}"),
-            lease_expires_at: expires_at,
-        })
+            tag,
+        ))
         .await
         .unwrap()
     else {
