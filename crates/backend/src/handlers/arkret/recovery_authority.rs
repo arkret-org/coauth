@@ -594,7 +594,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
             reanchor_ref: completion.reanchor_event_ref.clone(),
             device_authorization_ref: completion.device_authorization_event_ref.clone(),
             new_device_generation: receipt.new_device_generation,
-            canonical_request_digest: request.canonical_request_digest.clone(),
+            canonical_request_digest: request.canonical_request_digest()?,
             canonical_request: canonical_request.clone(),
             session_grant_operation_id: operation.id,
             canonical_outcome: canonical_outcome.clone(),
@@ -909,7 +909,7 @@ fn require_completion_body_binding(
     request: &RecoveryCompletionGrantRequestBody,
     dpop: &arkret_signatures::dpop::VerifiedDpopProof,
 ) -> Result<(), ArkretRouteError> {
-    if dpop.claims.canonical_request_digest.as_ref() != Some(&request.canonical_request_digest) {
+    if dpop.claims.canonical_request_digest.as_ref() != Some(&request.canonical_request_digest()?) {
         return Err(signature_invalid(
             "DPoP does not bind this recovery completion request",
         ));
@@ -945,7 +945,7 @@ async fn exact_replay(
         .map_err(|error| duplicate_conflict(error.to_string()))?;
     if record.local_account_id != handoff.local_account_id
         || record.canonical_request != canonical_request
-        || record.canonical_request_digest != request.canonical_request_digest
+        || record.canonical_request_digest != request.canonical_request_digest()?
         || record.terminal_receipt_digest != request.receipt_digest
     {
         return Err(duplicate_conflict(
@@ -1002,7 +1002,7 @@ async fn exact_replay(
         depot,
         &grant,
         &dpop.jkt,
-        request.canonical_request_digest.clone(),
+        request.canonical_request_digest()?,
         now,
     )
     .await?;

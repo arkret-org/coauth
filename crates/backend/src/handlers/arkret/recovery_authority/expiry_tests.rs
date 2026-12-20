@@ -252,7 +252,7 @@ async fn seed_first_attempt(
                 reanchor_ref: completion.reanchor_event_ref.clone(),
                 device_authorization_ref: completion.device_authorization_event_ref.clone(),
                 new_device_generation: completion.new_device_generation,
-                canonical_request_digest: request.canonical_request_digest.clone(),
+                canonical_request_digest: request.canonical_request_digest().unwrap(),
                 canonical_request,
                 session_grant_operation_id: operation.id,
                 canonical_outcome: canonical_outcome.clone(),
@@ -1233,7 +1233,7 @@ fn near_expiry_outer(
         htu: "https://station.example/_arkret/gate/account/recovery-completion-grants/issue".into(),
         iat: now.as_second() - 29,
         ath: Some(dpop_access_token_hash(&handoff.account_handoff_grant)),
-        canonical_request_digest: Some(request.canonical_request_digest.clone()),
+        canonical_request_digest: Some(request.canonical_request_digest().unwrap()),
         nonce: None,
     };
     let jwt = Jwt::sign(
@@ -1529,7 +1529,7 @@ fn completion_requires_verified_body_binding_even_for_an_expired_inner_proof() {
     for digest in [
         None,
         Some(request.receipt_digest.clone()),
-        Some(request.canonical_request_digest.clone()),
+        Some(request.canonical_request_digest().unwrap()),
     ] {
         let mut proof = DpopProofRequest::new("POST", url)
             .access_token("handoff")
@@ -1546,7 +1546,7 @@ fn completion_requires_verified_body_binding_even_for_an_expired_inner_proof() {
         .unwrap();
         assert_eq!(
             require_completion_body_binding(&request, &verified).is_ok(),
-            digest.as_ref() == Some(&request.canonical_request_digest)
+            digest.as_ref() == Some(&request.canonical_request_digest().unwrap())
         );
     }
 }

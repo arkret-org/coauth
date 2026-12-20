@@ -146,7 +146,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if input.account_id != request.accepted_device_possession_proof.account_id
             || input.transaction_id != request.transaction_id
             || input.terminal_receipt_digest != request.receipt_digest
-            || input.canonical_request_digest != request.canonical_request_digest
+            || input.canonical_request_digest
+                != request
+                    .canonical_request_digest()
+                    .map_err(|_| DatabaseError::invalid_operation())?
             || arkret_canonical::canonical_json_bytes(&request)? != input.canonical_request
         {
             return Err(DatabaseError::invalid_operation());
