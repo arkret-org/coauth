@@ -127,7 +127,7 @@ mod tests {
         );
         assert_eq!(
             search_policy.profile.as_deref(),
-            Some("ak.profile.search.blind_index.v1")
+            Some("ak.profile.search.client_index.v1")
         );
         assert!(search_policy.requires_approval);
         assert!(search_policy.requires_expires_at);
