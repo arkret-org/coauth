@@ -94,6 +94,7 @@ where
         device_id: Some(DeviceId::new(seed.device_id).unwrap()),
         audience_id: DidCoreId::new(TEST_SESSION_GRANT_AUDIENCE).unwrap(),
         scopes,
+        session_anchor_at: not_before,
         not_before,
         expires_at,
         session_id: "unallocated-test-template".into(),
@@ -296,7 +297,8 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = PgRepositoryFactory::new(pool.clone());
+    let factory = PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let mut rng = ChaChaRng::seed_from_u64(93);
     let clock = MockClock::default();
     let event = |byte| EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [byte; 32]);
@@ -321,6 +323,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
         device_id: None,
         audience_id: account.station_id.clone(),
         scopes: vec!["ak.message.create".into(), "ak.message.read".into()],
+        session_anchor_at: clock.now(),
         not_before: clock.now(),
         expires_at: clock.now() + SignedDuration::from_hours(1),
         session_id: "exact-refresh-ceiling-chain".into(),
@@ -412,7 +415,8 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
     assert!(matches!(committed, SessionGrantCommitOutcome::Committed(_)));
     repo.save().await.unwrap();
 
-    for case in 0..13 {
+    clock.advance(SignedDuration::from_secs(30));
+    for case in 0..14 {
         let identity = format!("exact-refresh-ceiling-{case}");
         let intent =
             arkret_canonical::canonical_json_bytes(&serde_json::json!({"case":case})).unwrap();
@@ -491,6 +495,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
             11 => {
                 scope.policy_refs.pop();
             }
+            12 => next.session_anchor_at = next.not_before,
             _ => {
                 scope.participations = Some(vec![AgentParticipationView {
                     target_scope: ParticipationScope::Realm {
@@ -540,7 +545,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
                 },
             )
             .await;
-        if case < 12 {
+        if case < 13 {
             assert!(
                 result.is_err(),
                 "changed refresh ceiling was accepted: case {case}"
@@ -574,6 +579,11 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
                 coauth_data::SessionGrantLifecycleState::Superseded
             );
             assert_eq!(successor.metadata, next);
+            assert_eq!(
+                successor.metadata.session_anchor_at,
+                predecessor.metadata.session_anchor_at
+            );
+            assert!(successor.metadata.session_anchor_at < successor.metadata.not_before);
             repo.cancel().await.unwrap();
         }
     }
@@ -587,6 +597,7 @@ async fn test_repositories() {
     let mut rng = ChaChaRng::seed_from_u64(42);
     let clock = MockClock::default();
     let mut repo = PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]))
         .create()
         .await
         .unwrap();
@@ -920,6 +931,7 @@ async fn refresh_token_chain_root_and_bulk_revoke() {
     let mut rng = ChaChaRng::seed_from_u64(43);
     let clock = MockClock::default();
     let mut repo = PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]))
         .create()
         .await
         .unwrap();
@@ -1137,6 +1149,7 @@ async fn revoke_if_active_consumes_a_grant_exactly_once() {
     let mut rng = ChaChaRng::seed_from_u64(7);
     let clock = MockClock::default();
     let mut repo = PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]))
         .create()
         .await
         .unwrap();
@@ -1216,6 +1229,7 @@ async fn test_list_sessions() {
     let mut rng = ChaChaRng::seed_from_u64(42);
     let clock = MockClock::default();
     let mut repo = PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]))
         .create()
         .await
         .unwrap();
@@ -1514,6 +1528,7 @@ async fn test_device_code_grant_repository() {
     let mut rng = ChaChaRng::seed_from_u64(42);
     let clock = MockClock::default();
     let mut repo = PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]))
         .create()
         .await
         .unwrap();

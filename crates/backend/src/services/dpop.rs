@@ -80,7 +80,7 @@ const MAX_IN_MEMORY_JTIS: usize = 100_000;
 /// What can go wrong while verifying a DPoP proof. Cryptographic, target
 /// and freshness failures surface verbatim from the SDK verifier; this
 /// type adds the replay-window and `jkt`-binding failures enforced on top.
-#[derive(Debug, Error)]
+#[derive(Error)]
 pub enum DpopError {
     #[error("DPoP header is missing")]
     Missing,
@@ -88,17 +88,23 @@ pub enum DpopError {
     #[error(transparent)]
     Verification(#[from] arkret_signatures::dpop::DpopVerificationError),
 
-    #[error("DPoP `jti` `{0}` was already presented within the replay window")]
+    #[error("DPoP identifier was already presented within the replay window")]
     JtiReplayed(String),
 
-    #[error("DPoP `jkt` `{actual}` does not match the bound token `cnf.jkt` `{expected}`")]
+    #[error("DPoP thumbprint does not match the bound token")]
     JktMismatch { expected: String, actual: String },
 
-    #[error("DPoP replay store failed: {0}")]
+    #[error("DPoP replay store failed")]
     ReplayStore(String),
 
-    #[error("DPoP verifier is unavailable: {0}")]
+    #[error("DPoP verifier is unavailable")]
     VerifierUnavailable(String),
+}
+
+impl std::fmt::Debug for DpopError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
 }
 
 /// Replay-protection store for DPoP `jti` values (RFC 9449 §4.3).
@@ -740,6 +746,16 @@ mod tests {
                 DpopVerificationError::AccessTokenHashMismatch
             ))
         ));
+    }
+
+    #[test]
+    fn replay_failure_diagnostics_do_not_include_raw_identifiers() {
+        for failure in [
+            DpopError::JtiReplayed("opaque-marker".into()),
+            DpopError::ReplayStore("opaque-marker".into()),
+        ] {
+            assert!(!format!("{failure} {failure:?}").contains("opaque-marker"));
+        }
     }
 
     #[test]

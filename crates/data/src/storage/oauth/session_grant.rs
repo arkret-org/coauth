@@ -157,7 +157,6 @@ pub struct NewSessionGrant<'a> {
 }
 
 /// Stable exact-replay identity and canonical intent for one issuer_id operation.
-#[derive(Debug)]
 pub struct NewSessionGrantOperation<'a> {
     /// Stable issuer_id core DID that owns this replay namespace.
     ///
@@ -197,12 +196,27 @@ pub struct SessionGrantProofAuthorization<'a> {
 }
 
 /// Byte-exact canonical response persisted before a successful response is returned.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct SessionGrantExactOutcome<'a> {
     /// Exact canonical HTTP response bytes returned on replay.
     pub canonical_response: &'a [u8],
     /// SHA-256 digest of `canonical_response`.
     pub response_digest: [u8; 32],
+}
+
+impl std::fmt::Debug for NewSessionGrantOperation<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NewSessionGrantOperation")
+            .field("operation", &self.operation.kind())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for SessionGrantExactOutcome<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionGrantExactOutcome")
+            .finish_non_exhaustive()
+    }
 }
 
 /// Atomic refresh inputs that must be committed as one repository operation.
@@ -379,14 +393,6 @@ repository_impl! {
             authorization: SessionGrantProofAuthorization<'_>,
             selector: SessionGrantRevokeSelector<'_>,
         ) -> Result<SessionGrantRevokeOutcome, Self::Error>;
-
-        /// Read the immutable start of the presented grant lineage.
-        async fn original_session_start(&mut self, grant_row: Ulid) -> Result<Option<Timestamp>, Self::Error>;
-
-        /// Read the original start bound to a live session grant.
-        async fn session_budget(&mut self, clock: &dyn Clock, grant: &SessionGrant,
-            operation: &arkret_models_kernel::session_grants::SessionBudgetOperation,
-        ) -> Result<arkret_models_kernel::session_grants::SessionBudgetCheck, Self::Error>;
 
         /// Look up a session grant by id.
         async fn lookup(&mut self, id: Ulid) -> Result<Option<SessionGrant>, Self::Error>;

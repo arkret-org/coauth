@@ -89,6 +89,7 @@ impl Options {
             .await
             .context("could not load runtime keys from the configured KeyStore")?;
         let encrypter = runtime_secrets.encrypter();
+        let grant_factory = PgRepositoryFactory::new(pool.clone()).with_grant_encrypter(&encrypter);
 
         if self.no_sync {
             info!("Skipping configuration sync");
@@ -131,7 +132,7 @@ impl Options {
 
         load_policy_factory_dynamic_data_continuously(
             &policy_factory,
-            PgRepositoryFactory::new(pool.clone()).boxed(),
+            grant_factory.clone().boxed(),
             shutdown.soft_shutdown_token(),
             shutdown.task_tracker(),
         )
@@ -177,7 +178,7 @@ impl Options {
         );
         let (station_admin, connector_registry) = station_connection_from_config(
             &site_config,
-            PgRepositoryFactory::new(pool.clone()).boxed(),
+            grant_factory.clone().boxed(),
             arkret_config.clone(),
             http_client.clone(),
             &keyring,
@@ -194,7 +195,7 @@ impl Options {
             info!("Starting task worker");
             let database_url = database_url_from_config(&config.database)?;
             coauth_tasks::init_and_run_with_tls(
-                PgRepositoryFactory::new(pool.clone()),
+                grant_factory.clone(),
                 database_url,
                 db_tls_overrides.clone(),
                 SystemClock::default(),
@@ -239,7 +240,7 @@ impl Options {
         // Initialize the activity tracker
         // Activity is flushed every minute
         let activity_tracker = ActivityTracker::new(
-            PgRepositoryFactory::new(pool.clone()).boxed(),
+            grant_factory.clone().boxed(),
             Duration::from_mins(1),
             shutdown.task_tracker(),
             shutdown.soft_shutdown_token(),
@@ -289,7 +290,7 @@ impl Options {
 
         let state = {
             let mut s = AppState {
-                repository_factory: PgRepositoryFactory::new(pool.clone()),
+                repository_factory: grant_factory.clone(),
                 templates,
                 arkret_config,
                 keyring,
@@ -328,7 +329,7 @@ impl Options {
             // router keeps every business route fail-closed with 503 until
             // this background verifier installs the owning Station identity.
             coauth_backend::services::station_trust::spawn_preflight_and_revalidation(
-                PgRepositoryFactory::new(pool.clone()),
+                grant_factory.clone(),
                 s.arkret_config.clone(),
                 s.http_client.clone(),
                 shutdown.soft_shutdown_token(),

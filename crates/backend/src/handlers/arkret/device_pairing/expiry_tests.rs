@@ -331,7 +331,8 @@ async fn code_claim_row_wait_cannot_extend_current_device_observation() {
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = Arc::new(MockClock::new(
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     ));
@@ -422,7 +423,8 @@ async fn first_fence_wait(delta: jiff::SignedDuration, ttl: jiff::SignedDuration
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = Arc::new(MockClock::new(
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now()),
     ));
@@ -627,7 +629,8 @@ async fn credentials_cannot_outlive_pending_wait(outer_near_bound: bool, first_f
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
     let clock = Arc::new(MockClock::new(now));
     let (account, binding, commit) = authority_fixture();
@@ -785,7 +788,8 @@ async fn pairing_authentication_jti_wait_rolls_back_when_outer_or_opaque_expire(
         let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
             return;
         };
-        let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+        let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+            .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
         let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
         let clock = Arc::new(MockClock::new(now));
         let (account, binding, _) = authority_fixture();
@@ -859,7 +863,8 @@ async fn claim_receipt_outlives_pending_row_and_never_resolves_a_recycled_code()
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let (account, binding, _) = authority_fixture();
     let (pending, proof, candidate_pop) =
@@ -948,7 +953,8 @@ async fn pairing_three_crash_points_and_concurrent_dual_device_approval_produce_
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let (account, binding, _) = authority_fixture();
     let (pending, proof, candidate_pop) =

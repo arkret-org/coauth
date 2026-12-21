@@ -985,6 +985,10 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     #[derive(diesel::QueryableByName)]
     struct InitialGrantRecord {
         #[diesel(sql_type = diesel::sql_types::Uuid)]
+        operation_id: uuid::Uuid,
+        #[diesel(sql_type = diesel::sql_types::Jsonb)]
+        registration: serde_json::Value,
+        #[diesel(sql_type = diesel::sql_types::Uuid)]
         reserved_grant_id: uuid::Uuid,
         #[diesel(sql_type = diesel::sql_types::Binary)]
         reserved_credential_digest: Vec<u8>,
@@ -1000,7 +1004,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         canonical_metadata: Vec<u8>,
     }
     let initial_record = diesel::sql_query(
-        "SELECT o.reserved_grant_id, o.reserved_credential_digest, \
+        "SELECT o.id as operation_id,(SELECT register_outcome FROM identity_creation_leases) as registration,o.reserved_grant_id, o.reserved_credential_digest, \
          o.reserved_session_grant, o.grant_not_before, o.grant_expires_at, \
          o.canonical_outcome, g.canonical_metadata \
          FROM oauth_session_grant_operations o \
@@ -1020,8 +1024,24 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     assert_eq!(metadata.id, outcome.issued_session.session_grant_id);
     assert_eq!(metadata.issuer_id, outcome.issued_session.issuer_id);
     assert_eq!(metadata.account_id, outcome.issued_session.account_id);
+    assert!(initial_record.reserved_session_grant.starts_with("sg1:"));
+    assert!(initial_record.canonical_outcome.starts_with(b"sg1:"));
     assert!(
-        initial_record.reserved_session_grant == outcome.issued_session.session_grant.as_str(),
+        initial_record.registration["sealed"]
+            .as_str()
+            .is_some_and(|v| v.starts_with("sg1:"))
+    );
+    assert!(initial_record.registration.get("issued_session").is_none());
+    assert_eq!(metadata.session_anchor_at, metadata.not_before);
+    let mut reader = state.repository().await.unwrap();
+    let retained = reader
+        .oauth_session_grant()
+        .lock_operation(Ulid::from(initial_record.operation_id))
+        .await
+        .unwrap();
+    reader.cancel().await.unwrap();
+    assert!(
+        retained.reserved_session_grant.as_ref() == Some(&outcome.issued_session.session_grant),
         "the HTTP outcome must use the allocator's original opaque credential"
     );
     assert!(
@@ -1061,8 +1081,12 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         metadata_json["expires_at"]
     );
     assert!(
-        initial_record.canonical_outcome
-            == arkret_canonical::canonical_json_bytes(&outcome).unwrap(),
+        retained.canonical_outcome.as_deref()
+            == Some(
+                arkret_canonical::canonical_json_bytes(&outcome)
+                    .unwrap()
+                    .as_slice()
+            ),
         "the retained outcome must be the exact canonical returned response"
     );
     let phase = diesel::sql_query("SELECT state FROM identity_creation_leases")

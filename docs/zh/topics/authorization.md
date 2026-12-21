@@ -20,17 +20,14 @@ OAuth 会话在客户端完成授权流程后创建，关联以下信息：
 
 ### Arkret Session Grant
 
-Station 应验证 `ak.session.grant` 来执行下游账号和设备访问。grant payload
-包含 issuer service DID、完整 `AccountId {principal_id, station_id}`、可选 device
-ID、audience、scope、expiry、revocation reference 以及 proof block。
+Station 通过[内部认证通道](../setup/station.md)向
+`POST /_coauth/internal/session-grants/introspect` 提交本次出示的完整不透明凭据和受众。
+按 ID 查询仅用于管理。签名响应返回活跃标记、状态和非敏感元数据，包括账号、持有者、
+权限范围、受众、有效期及 `session_anchor_at`。
 
-session-grant JWT 默认生命周期为 28800 秒（8 小时），可通过配置文件中的
-`arkret.session_grant_ttl` 调整。
-
-`POST /_arkret/gate/account/session-grants/introspect` 接受 grant ID 或 signed grant JWT，并可附带
-audience。响应只返回 `active`、标准状态（`active`、`revoked`、`expired`、`locked`、
-`suspended`、`audience_mismatch`、`not_found`）和非敏感元数据，不返回已存储 JWT、
-refresh token、session private key、handle 或 claim payload。
+首次签发时，签发方将会话起点固定为 `not_before`。标准凭据轮换时继承该值，
+恢复凭据不可轮换。`arkret.session_grant_ttl` 用于设置凭据有效期。即使凭据的到期时间
+推迟，从原始会话起点计算的授权时限也不会随之延长。
 
 ## Grant Types
 

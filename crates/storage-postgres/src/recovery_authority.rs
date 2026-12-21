@@ -8,18 +8,20 @@ use diesel::prelude::*;
 use horme::{OptionalExtension, RunQueryDsl};
 
 use crate::schema::recovery_completion_grant_issuances;
+use crate::session_grant_protection::GrantProtection;
 use crate::{DatabaseError, DatabaseInconsistencyError};
 
 /// PostgreSQL projection of a committed recovery-completion issuer outcome.
 pub struct PgRecoveryAuthorityRepository<'c, P = diesel_async::AsyncPgConnection> {
     conn: &'c mut P,
+    protection: &'c GrantProtection,
 }
 impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Sync>
     PgRecoveryAuthorityRepository<'c, P>
 {
     /// Borrow the caller's existing repository transaction.
-    pub fn new(conn: &'c mut P) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: &'c mut P, protection: &'c GrantProtection) -> Self {
+        Self { conn, protection }
     }
 }
 
@@ -128,7 +130,19 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .first::<RecoveryCompletionGrantIssuanceRow>(self.conn)
             .await
             .optional()?
-            .map(RecoveryCompletionGrantIssuance::try_from)
+            .map(|mut row| {
+                row.canonical_request = self.protection.open(
+                    row.session_grant_operation_id,
+                    "completion_request",
+                    &row.canonical_request,
+                )?;
+                row.canonical_outcome = self.protection.open(
+                    row.session_grant_operation_id,
+                    "completion_outcome",
+                    &row.canonical_outcome,
+                )?;
+                RecoveryCompletionGrantIssuance::try_from(row).map_err(DatabaseError::from)
+            })
             .transpose()
             .map_err(Into::into)
     }
@@ -180,9 +194,22 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             ))
             .first(self.conn)
             .await?;
+        let id = uuid::Uuid::from(input.session_grant_operation_id);
         if operation.0 != input.issuer_id
-            || operation.1.as_deref() != Some(input.canonical_request.as_slice())
-            || operation.2.as_deref() != Some(input.canonical_outcome.as_slice())
+            || operation
+                .1
+                .as_deref()
+                .map(|v| self.protection.open(id, "intent", v))
+                .transpose()?
+                .as_deref()
+                != Some(input.canonical_request.as_slice())
+            || operation
+                .2
+                .as_deref()
+                .map(|v| self.protection.open(id, "outcome", v))
+                .transpose()?
+                .as_deref()
+                != Some(input.canonical_outcome.as_slice())
             || operation.3 != Some(outcome.issued_session.session_grant_id.uuid())
             || operation.4 != "committed"
             || operation.5 != "issue"
@@ -205,9 +232,15 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             device_authorization_ref: serde_json::to_value(input.device_authorization_ref)?,
             new_device_generation: i64::try_from(input.new_device_generation)?,
             canonical_request_digest: input.canonical_request_digest.to_string(),
-            canonical_request: input.canonical_request,
+            canonical_request: self
+                .protection
+                .seal(id, "completion_request", &input.canonical_request)?
+                .into_bytes(),
             session_grant_operation_id: input.session_grant_operation_id.into(),
-            canonical_outcome: input.canonical_outcome,
+            canonical_outcome: self
+                .protection
+                .seal(id, "completion_outcome", &input.canonical_outcome)?
+                .into_bytes(),
             issued_at: input.issued_at,
         };
         Ok(

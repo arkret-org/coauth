@@ -23,6 +23,7 @@ fn metadata() -> SessionGrantMetadata {
         device_id: Some(device_id.clone()),
         audience_id: account.station_id,
         scopes: vec!["ak.message.create".into(), "ak.message.read".into()],
+        session_anchor_at: "2026-11-14T12:00:00.000Z".parse().unwrap(),
         not_before: "2026-11-14T12:00:00.000Z".parse().unwrap(),
         expires_at: "2026-11-14T12:15:00.000Z".parse().unwrap(),
         session_id: "opaque-record-test-chain".into(),

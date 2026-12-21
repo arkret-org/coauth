@@ -114,6 +114,7 @@ pub mod recovery_authority;
 /// Diesel schema definitions generated from the database
 pub mod schema;
 mod session_grant_codec;
+mod session_grant_protection;
 /// PostgreSQL upstream OAuth repositories.
 pub mod upstream_oauth;
 /// PostgreSQL user repositories.

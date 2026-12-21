@@ -74,7 +74,6 @@ Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Author
 | --- | --- | --- |
 | Coland → Coauth | `/_coauth/internal/session-grants/introspect` | 查询会话 grant 状态 |
 | Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | 终止认证侧会话 |
-| Coland → Coauth | `/_coauth/internal/session-budgets/check` | 查询本次 Realm 操作的原会话起点 |
 | Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | 签发控制者账号状态证明 |
 | Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | 解析配对 token |
 | Coland → Coauth | `/_coauth/internal/device-pairing/status-queries` | 查询配对结果 |
@@ -85,7 +84,11 @@ Coland 与 Coauth 在上述 Station 配置的两个方向使用同一个 `Author
 | Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | 按当前授权核定 Agent 会话范围；首次签发使用已持久化的预留起点，刷新使用原会话起点 |
 | Coauth → Coland | `/_coland/gate/account/project` | 原子同步账号与主 localpart |
 
-内部 Bearer 标识调用方所属的 Station。Grant 的 audience、设备持有证明和业务对象签名仍按各自接口校验。introspection 也支持具备相应 scope 的访问令牌。
+内部 Bearer 标识调用方所属的 Station。Grant 的 audience、设备持有证明和业务对象签名仍按各自接口校验。内省还要求 Coauth 使用当前 WebVH 授权的 `#station-signing` 公钥验证 Station 请求签名。Coland 使用委托的 `#account-authority` 公钥验证 HTTP 200 响应，验签成功后才能使用元数据。代理须保留请求方法、路径、认证头、签名头及正文原始字节。两端时钟偏差不得超过 30 秒。每次重试都要重新签名，PostgreSQL 保留请求随机数摘要 90 秒。
+
+准入核验本次出示的完整凭据及受众。按 ID 查询只能用于管理。签名覆盖的元数据携带 `session_anchor_at`，刷新须逐次继承该值，不能靠轮换延长限时授权。
+
+重启时保留 Coauth 原有加密密钥。签发和恢复账本使用该密钥保护凭据、预留、意图及响应原件。密钥缺失或不匹配时无法恢复原件。更新后的初始结构要求使用全新预发布数据库。两端分别保管各自的密钥和数据库。
 
 升级时配套更新两端，使账号投影及主 localpart 写入同时切换到已有内部通道密钥。设备刷新使用 current-device/check。Coland 的设备公钥目录仍可单独查询，Coauth 的当前调用清单见上表。原先列出的 capability fanout 没有对应的生产路由。
 

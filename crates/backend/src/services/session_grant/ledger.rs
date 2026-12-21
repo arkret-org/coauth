@@ -66,6 +66,7 @@ where
     material.expires_at = arkret_canonical::format_timestamp_canonical(seed.expires_at);
     material.metadata.id = seed.grant_id;
     material.metadata.session_id = seed.session_id;
+    material.metadata.session_anchor_at = seed.not_before;
     material.metadata.not_before = seed.not_before;
     material.metadata.expires_at = seed.expires_at;
     material

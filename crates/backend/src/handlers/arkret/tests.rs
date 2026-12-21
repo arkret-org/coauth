@@ -196,6 +196,7 @@ fn metadata_record_fixture(now: arkret_canonical::Timestamp, subject: &str) -> S
         device_id: Some(device.clone()),
         audience_id: audience.clone(),
         scopes: vec!["ak.self.committed_event.stream.subscribe.v1".to_owned()],
+        session_anchor_at: now,
         not_before: now,
         expires_at,
         session_id: "test-session".into(),
@@ -1215,108 +1216,81 @@ async fn session_grant_http_list_and_filter_work() {
 }
 
 #[tokio::test]
-async fn session_budget_returns_original_start_only_for_live_grant() {
-    use arkret_models_kernel::session_grants::SessionBudgetOperation;
+async fn session_grant_introspection_authenticates_the_anchor_and_rejects_delivery_replay() {
+    use arkret_signatures::internal_introspection::{Fields, sign_request, verify_response};
     setup();
     let pool = coauth_storage_postgres::test_utils::setup_test_pool()
         .await
-        .expect("PostgreSQL required");
+        .expect("isolated PostgreSQL required");
     let mut state = TestState::from_pool(pool.clone()).await.unwrap();
     let (_, grant, material, _) = seed_persisted_session_grant(&mut state).await;
-    let operation = serde_json::json!({
-        "grant": grant.metadata.grant_ref(), "audience_id": grant.audience_id, "account_id": grant.metadata.account_id,
-        "event_id": arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256,[42;32]), "event_kind":"ak.message.create"
-    });
-    let send = |path, body| {
-        Request::post(path)
-            .bearer(INTERNAL_AUTHORITY_SHARED_SECRET)
-            .json(body)
-    };
-    state
-        .request(send(
-            "/_coauth/internal/session-budgets/confirm",
-            operation.clone(),
-        ))
-        .await
-        .assert_status(StatusCode::NOT_FOUND);
-    let check = state
-        .request(send(SessionBudgetOperation::CHECK_PATH, operation.clone()))
-        .await;
-    check.assert_status(StatusCode::OK);
-    let before: serde_json::Value = check.json();
-    assert_eq!(before["status"], "current");
-    assert!(before.get("activity_at").is_none());
-    {
-        use arkret_models_kernel::session_grants::SessionBudgetCheck;
-        let started_at: arkret_canonical::Timestamp =
-            serde_json::from_value(before["started_at"].clone()).unwrap();
-        let rolled_back =
-            coauth_data::clock::MockClock::new(started_at - SignedDuration::from_secs(1));
-        struct FixedInstant(arkret_canonical::Timestamp);
-        impl coauth_data::clock::Clock for FixedInstant {
-            fn now(&self) -> arkret_canonical::Timestamp {
-                self.0
-            }
-        }
-        // The general-purpose MockClock stores whole seconds.
-        let deadline = FixedInstant(grant.expires_at);
-        let mut next: SessionBudgetOperation = serde_json::from_value(operation.clone()).unwrap();
-        next.event_id =
-            arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [41; 32]);
-        let mut repo = state.repository().await.unwrap();
-        {
-            assert!(matches!(
-                repo.oauth_session_grant()
-                    .session_budget(&rolled_back, &grant, &next)
-                    .await
-                    .unwrap(),
-                SessionBudgetCheck::Unknown
-            ));
-            assert!(matches!(
-                repo.oauth_session_grant()
-                    .session_budget(&deadline, &grant, &next)
-                    .await
-                    .unwrap(),
-                SessionBudgetCheck::Inactive
-            ));
-        }
-        repo.save().await.unwrap();
+    let path = "/_coauth/internal/session-grants/introspect";
+    let mut request = Request::post(path)
+        .bearer(INTERNAL_AUTHORITY_SHARED_SECRET)
+        .json(serde_json::json!({
+            "session_grant":material.session_grant,"audience_id":grant.audience_id,
+        }));
+    let now = || arkret_canonical::Timestamp::now().as_second();
+    let signed = sign_request(
+        path,
+        request.headers()["authorization"].to_str().unwrap(),
+        request.body().as_bytes(),
+        now(),
+        &crate::services::station_trust::test_station_key(),
+    )
+    .unwrap();
+    for (name, value) in signed.headers() {
+        request.headers_mut().insert(name, value.parse().unwrap());
     }
-    let after_rollback = state
-        .request(send(SessionBudgetOperation::CHECK_PATH, operation.clone()))
-        .await;
-    let after_rollback: serde_json::Value = after_rollback.json();
-    assert_eq!(after_rollback["started_at"], before["started_at"]);
-    let mut wrong = operation.clone();
-    wrong["audience_id"] = "ak:did_core:web:other.example".into();
+    let mut unsigned = request.clone();
+    unsigned.headers_mut().remove("signature-input");
     state
-        .request(send(SessionBudgetOperation::CHECK_PATH, wrong))
-        .await
-        .assert_status(StatusCode::FORBIDDEN);
-    state
-        .request(Request::post(SessionBudgetOperation::CHECK_PATH).json(&operation))
+        .request(unsigned)
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
+    let mut changed = request.clone();
+    changed.body_mut().push(' ');
     state
-        .request(send(
-            "/_coauth/internal/auth-sessions/logout",
-            serde_json::json!({
-                "session_grant": material.session_grant,
-                "reason_code": "account_logout",
-            }),
-        ))
+        .request(changed)
         .await
-        .assert_status(StatusCode::OK);
-    let mut late = operation;
-    late["event_id"] = serde_json::json!(arkret_wire::EventId::from_digest(
-        arkret_canonical::DigestSuite::Sha256,
-        [43; 32],
-    ));
-    let terminal = state
-        .request(send(SessionBudgetOperation::CHECK_PATH, late))
-        .await;
-    terminal.assert_status(StatusCode::OK);
-    assert_eq!(terminal.json::<serde_json::Value>()["status"], "inactive");
+        .assert_status(StatusCode::UNAUTHORIZED);
+    let response = state.request(request.clone()).await;
+    response.assert_status(StatusCode::OK);
+    let header = |name: &'static str| response.headers()[name].to_str().unwrap().to_owned();
+    let fields = Fields {
+        signature: header("signature"),
+        signature_input: header("signature-input"),
+        content_digest: header("content-digest"),
+    };
+    let key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
+        &state.keyring.account_authority_seed().unwrap(),
+    )
+    .verifying_key();
+    verify_response(
+        &fields,
+        &signed.signature,
+        response.body().as_bytes(),
+        now(),
+        &key,
+    )
+    .unwrap();
+    let mut body: serde_json::Value = response.json();
+    body["grant"]["session_anchor_at"] = serde_json::json!("2030-01-01T00:00:00.000Z");
+    assert!(
+        verify_response(
+            &fields,
+            &signed.signature,
+            &serde_json::to_vec(&body).unwrap(),
+            now(),
+            &key
+        )
+        .is_err()
+    );
+    let restarted = TestState::from_pool(pool.clone()).await.unwrap();
+    restarted
+        .request(request)
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -1350,6 +1324,10 @@ async fn session_grant_http_introspection_returns_minimal_metadata() {
     // the same grant still sees it active.
     assert_eq!(body["one_time_use_consumed"], false);
     assert_eq!(body["grant"]["id"], grant.grant_id.to_string());
+    assert_eq!(
+        body["grant"]["session_anchor_at"],
+        serde_json::to_value(grant.metadata.session_anchor_at).unwrap()
+    );
     // `service-operation-dtos.schema.json#/$defs/SessionGrantValidationMetadata`
     // carries the complete `account_id`; it has no bare `subject_id` member.
     assert_eq!(

@@ -334,10 +334,8 @@ impl SessionGrantCaller {
     }
 }
 
-/// Resolve the bearer token on the request and require either an admin
-/// scope or (when `allow_internal_channel` is true) a per-edge internal
-/// Station channel credential. Used by the session-grant admin surface to gate
-/// access without going through the heavier admin call-context extractor.
+/// Require a live scoped administrative token on the management surface.
+/// Station introspection authenticates separately using the signed internal channel.
 ///
 /// In addition to the scope check, this validates the credential's liveness:
 /// expired or revoked access tokens / sessions are rejected with `401`
@@ -346,26 +344,11 @@ impl SessionGrantCaller {
 pub(crate) async fn require_session_grant_caller(
     req: &Request,
     depot: &Depot,
-    allow_internal_channel: bool,
 ) -> Result<SessionGrantCaller, ArkretRouteError> {
     use coauth_data::{RepositoryAccess, TokenType};
 
     let token = request_bearer(req)
         .ok_or_else(|| ArkretRouteError::Unauthorized("invalid bearer authorization".to_owned()))?;
-
-    // Internal-channel fallback: only the private introspection route may
-    // authenticate with `arkret.stations[].internal_authority_shared_secret`.
-    // The product-facing list/revoke routes require a live scoped token.
-    // This grants `Station`
-    // authz only — never `Admin` — so it cannot revoke session grants. The
-    // matching server's audience is the only one this caller may read.
-    let arkret_config = depot.arkret_config()?;
-    let static_bearer_audience = allow_internal_channel
-        .then(|| station_internal_channel_caller(&arkret_config, token))
-        .flatten();
-    if let Some((_, audience)) = static_bearer_audience {
-        return Ok(SessionGrantCaller::station(vec![audience.to_string()]));
-    }
 
     let now = crate::handlers::make_clock().now();
 
@@ -462,11 +445,11 @@ pub(crate) fn station_internal_authority_shared_secret_matches(
 }
 
 fn request_bearer(req: &Request) -> Option<&str> {
-    let header = req
-        .headers()
-        .get(http::header::AUTHORIZATION)?
-        .to_str()
-        .ok()?;
+    let mut headers = req.headers().get_all(http::header::AUTHORIZATION).iter();
+    let header = headers.next()?.to_str().ok()?;
+    if headers.next().is_some() || header.contains(',') {
+        return None;
+    }
     header
         .strip_prefix("Bearer ")
         .or_else(|| header.strip_prefix("bearer "))

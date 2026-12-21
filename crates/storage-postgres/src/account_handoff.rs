@@ -96,6 +96,7 @@ fn classify_existing_did_binding_challenge(
 /// PostgreSQL-backed account-handoff state machine.
 pub struct PgAccountHandoffRepository<'c, P = diesel_async::AsyncPgConnection> {
     conn: &'c mut P,
+    protection: crate::session_grant_protection::GrantProtection,
 }
 
 impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Sync>
@@ -104,7 +105,79 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
     /// Create a repository over the caller's transaction connection.
     #[must_use]
     pub fn new(conn: &'c mut P) -> Self {
-        Self { conn }
+        Self {
+            conn,
+            protection: Default::default(),
+        }
+    }
+
+    pub(crate) fn with_protection(
+        mut self,
+        protection: &crate::session_grant_protection::GrantProtection,
+    ) -> Self {
+        self.protection = protection.clone();
+        self
+    }
+
+    fn seal_registration(
+        &self,
+        id: Uuid,
+        challenge: &str,
+        digest: &str,
+        outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
+    ) -> Result<serde_json::Value, DatabaseError> {
+        let original = arkret_canonical::canonical_json_bytes(outcome)?;
+        let sealed =
+            self.protection
+                .seal(id, &format!("registration/{challenge}/{digest}"), &original)?;
+        Ok(
+            serde_json::json!({"sealed":sealed,"outcome_digest":arkret_canonical::sha256_digest(&original)}),
+        )
+    }
+
+    fn open_registration(
+        &self,
+        id: Uuid,
+        challenge: &str,
+        digest: &str,
+        record: &serde_json::Value,
+    ) -> Result<serde_json::Value, DatabaseError> {
+        let sealed = record
+            .get("sealed")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(DatabaseError::invalid_operation)?;
+        let bytes = self.protection.open(
+            id,
+            &format!("registration/{challenge}/{digest}"),
+            sealed.as_bytes(),
+        )?;
+        if record
+            .get("outcome_digest")
+            .and_then(serde_json::Value::as_str)
+            != Some(arkret_canonical::sha256_digest(&bytes).as_str())
+        {
+            return Err(DatabaseError::invalid_operation());
+        }
+        Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    fn open_challenge(
+        &self,
+        mut row: DidBindingChallengeRow,
+    ) -> Result<DidBindingChallengeRecord, DatabaseError> {
+        if let Some(sealed) = row.register_outcome.take() {
+            row.register_outcome = Some(
+                self.open_registration(
+                    row.issuing_handoff_grant_id,
+                    &row.challenge_id,
+                    row.register_request_digest
+                        .as_deref()
+                        .ok_or_else(DatabaseError::invalid_operation)?,
+                    &sealed,
+                )?,
+            );
+        }
+        did_binding_challenge_from_row(row)
     }
 
     async fn controller_gate_issuance(
@@ -199,7 +272,25 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
             .get_result::<LeaseRow>(self.conn)
             .await
             .optional()?;
-        row.map(lease_from_row).transpose()
+        row.map(|mut row| {
+            if let Some(sealed) = row.register_outcome.take() {
+                row.register_outcome = Some(
+                    self.open_registration(
+                        row.register_handoff_grant_id
+                            .ok_or_else(DatabaseError::invalid_operation)?,
+                        row.register_challenge_id
+                            .as_deref()
+                            .ok_or_else(DatabaseError::invalid_operation)?,
+                        row.register_request_digest
+                            .as_deref()
+                            .ok_or_else(DatabaseError::invalid_operation)?,
+                        &sealed,
+                    )?,
+                );
+            }
+            lease_from_row(row)
+        })
+        .transpose()
     }
 
     async fn bound_principal(
@@ -276,7 +367,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         .get_result::<DidBindingChallengeRow>(self.conn)
         .await
         .optional()?
-        .map(did_binding_challenge_from_row)
+        .map(|row| self.open_challenge(row))
         .transpose()
     }
 
@@ -298,7 +389,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
             .get_result::<DidBindingChallengeRow>(self.conn)
             .await
             .optional()?
-            .map(did_binding_challenge_from_row)
+            .map(|row| self.open_challenge(row))
             .transpose()
     }
 
@@ -2383,7 +2474,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         )
         .bind::<Timestamptz, _>(now)
         .bind::<Text, _>(request_digest.as_str())
-        .bind::<Jsonb, _>(serde_json::to_value(outcome)?)
+        .bind::<Jsonb, _>(self.seal_registration(
+            Uuid::from(grant.id),
+            challenge_id,
+            request_digest.as_str(),
+            outcome,
+        )?)
         .bind::<Text, _>(challenge_id)
         .bind::<SqlUuid, _>(Uuid::from(grant.id))
         .execute(self.conn)
@@ -3285,7 +3381,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             return Ok(IdentityCreationBindingCommit::Stale);
         }
 
-        let outcome = serde_json::to_value(outcome)?;
+        let outcome = self.seal_registration(
+            Uuid::from(context.grant.id),
+            &context.challenge.challenge_id,
+            request_digest.as_str(),
+            outcome,
+        )?;
         let updated = diesel::sql_query(
             "UPDATE identity_creation_leases SET state = 'completed', \
              register_handoff_grant_id = $1, register_challenge_id = $2, \

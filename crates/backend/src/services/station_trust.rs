@@ -112,6 +112,7 @@ pub struct StationTrustResolver {
 
 #[derive(Debug, Clone)]
 struct ResolvedPin {
+    signing_key: Option<ed25519_dalek::VerifyingKey>,
     value: DidCoreId,
     last_verified_at: Instant,
 }
@@ -163,26 +164,80 @@ impl StationTrustResolver {
     /// A target change never rides in here: if the endpoint already holds a
     /// different identity, this refuses the write and leaves the previous pin
     /// in place. Moving an endpoint to a new identity MUST go through the
-    /// explicit rebinding operation ([`replace`], via [`Self::note_rebound`]).
-    pub(crate) fn note_verified(&self, endpoint: &Url, service_id: DidCoreId) {
-        self.write_pin(endpoint, service_id, Instant::now(), PinWrite::Verified);
+    /// explicit rebinding operation ([`replace`], via an explicit replacement).
+    fn note_identity(&self, endpoint: &Url, verified: &VerifiedStationIdentity, write: PinWrite) {
+        // The identity and its signing method must come from the same verified
+        // WebVH head, including after explicit rebinds and key rotations.
+        let document = &verified.current_document;
+        let key = (|| {
+            let method =
+                arkret_wire::DidUrl::new(format!("{}#station-signing", verified.did)).ok()?;
+            arkret_identity::validate_verification_method_relationship(
+                document,
+                &method,
+                &document.id,
+                arkret_identity::DidVerificationRelationship::AssertionMethod,
+            )
+            .ok()?;
+            let material = arkret_identity::resolve_verification_method_key_from_document(
+                document,
+                method.as_str(),
+            )
+            .ok()?;
+            ed25519_dalek::VerifyingKey::from_bytes(&material.public_key.ed25519_bytes().ok()?).ok()
+        })();
+        self.write_verified_pin(
+            endpoint,
+            verified.service_id.clone(),
+            Instant::now(),
+            write,
+            key,
+        );
     }
 
-    /// Record the outcome of an explicit identity replacement.
-    pub(crate) fn note_rebound(&self, endpoint: &Url, service_id: DidCoreId) {
-        self.write_pin(endpoint, service_id, Instant::now(), PinWrite::Rebound);
+    pub(crate) fn signing_key(
+        &self,
+        endpoint: &Url,
+        expected: &DidCoreId,
+    ) -> Option<ed25519_dalek::VerifyingKey> {
+        let pins = self.inner.read().ok()?;
+        let pin = pins.get(&canonical_endpoint_key(endpoint)?)?;
+        if &pin.value != expected || pin.last_verified_at.elapsed() >= self.max_trusted_age {
+            return None;
+        }
+        pin.signing_key
     }
 
+    #[cfg(test)]
     fn write_pin(&self, endpoint: &Url, service_id: DidCoreId, now: Instant, write: PinWrite) {
+        self.write_verified_pin(
+            endpoint,
+            service_id,
+            now,
+            write,
+            Some(test_station_key().verifying_key()),
+        );
+    }
+
+    fn write_verified_pin(
+        &self,
+        endpoint: &Url,
+        service_id: DidCoreId,
+        now: Instant,
+        write: PinWrite,
+        signing_key: Option<ed25519_dalek::VerifyingKey>,
+    ) {
         let Some(key) = canonical_endpoint_key(endpoint) else {
             return;
         };
         if let Ok(mut map) = self.inner.write() {
             if let Some(existing) = map.get_mut(&key) {
                 if existing.value == service_id {
+                    existing.signing_key = signing_key;
                     existing.last_verified_at = now;
                 } else if write == PinWrite::Rebound {
                     *existing = ResolvedPin {
+                        signing_key,
                         value: service_id,
                         last_verified_at: now,
                     };
@@ -198,6 +253,7 @@ impl StationTrustResolver {
                 map.insert(
                     key,
                     ResolvedPin {
+                        signing_key,
                         value: service_id,
                         last_verified_at: now,
                     },
@@ -855,7 +911,7 @@ async fn automatic_enroll(
             });
         };
         repo.cancel().await?;
-        shared().note_verified(&server.endpoint, verified.service_id.clone());
+        shared().note_identity(&server.endpoint, &verified, PinWrite::Verified);
         return Ok(AutomaticEnrollmentOutcome {
             enrollment: existing,
         });
@@ -878,7 +934,7 @@ async fn automatic_enroll(
         )
         .await?;
     repo.save().await?;
-    shared().note_verified(&server.endpoint, verified.service_id.clone());
+    shared().note_identity(&server.endpoint, &verified, PinWrite::Verified);
     Ok(AutomaticEnrollmentOutcome { enrollment })
 }
 
@@ -969,7 +1025,7 @@ pub async fn replace(
         .await?;
     repo.save().await?;
     // The one operation allowed to move this endpoint to a different identity.
-    shared().note_rebound(&server.endpoint, verified.service_id.clone());
+    shared().note_identity(&server.endpoint, &verified, PinWrite::Rebound);
     Ok(ReplaceOutcome {
         enrollment: StationTrustEnrollment {
             name: server.name.clone(),
@@ -1197,7 +1253,6 @@ async fn preflight_server(
                     )
                 })?;
             let enrollment = outcome.enrollment;
-            shared().note_verified(&server.endpoint, enrollment.service_id.clone());
             delegate_owning_station_identity(
                 arkret_config,
                 server,
@@ -1295,7 +1350,7 @@ async fn preflight_server(
             .await?;
     }
     repo.save().await?;
-    shared().note_verified(&server.endpoint, verified.service_id.clone());
+    shared().note_identity(&server.endpoint, &verified, PinWrite::Verified);
     delegate_owning_station_identity(arkret_config, server, verified.service_id, verified.did);
     Ok(())
 }
@@ -1374,7 +1429,7 @@ async fn revalidate_all(
         .await
         {
             Ok(verified) => {
-                resolver.note_verified(&server.endpoint, verified.service_id.clone());
+                resolver.note_identity(&server.endpoint, &verified, PinWrite::Verified);
                 delegate_owning_station_identity(
                     arkret_config,
                     server,
@@ -1567,3 +1622,8 @@ pub(crate) fn required_audience_for(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn test_station_key() -> ed25519_dalek::SigningKey {
+    ed25519_dalek::SigningKey::from_bytes(&[91; 32])
+}

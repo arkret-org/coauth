@@ -535,19 +535,15 @@ pub async fn refresh_session_grant(
             .as_object()
             .cloned()
             .ok_or_else(|| refresh_proof_invalid("Agent scope metadata is invalid"))?;
-        let issuance_budget = repo
-            .oauth_session_grant()
-            .original_session_start(prior_grant.id)
-            .await?
-            .map(|started_at| {
-                arkret_deployment_contracts::agent_session_authority::AgentIssuanceBudget {
-                    grant_id: prior_grant.grant_id.clone(),
-                    audience_id: prior_grant.audience_id.clone(),
-                    started_at,
-                    checked_at: clock.now(),
-                    expires_at: prior_grant.expires_at,
-                }
-            });
+        let issuance_budget = Some(
+            arkret_deployment_contracts::agent_session_authority::AgentIssuanceBudget {
+                grant_id: prior_grant.grant_id.clone(),
+                audience_id: prior_grant.audience_id.clone(),
+                started_at: prior_payload.session_anchor_at,
+                checked_at: clock.now(),
+                expires_at: prior_grant.expires_at,
+            },
+        );
         crate::handlers::account::agents::revalidate_content_session_scope(
             &http_client,
             &arkret_config,
@@ -581,7 +577,7 @@ pub async fn refresh_session_grant(
         })?;
         let session_public_key = serde_json::to_string(&verification.public_jwk)?;
         let issuance_seed = SessionGrantIssuanceSeed::from_operation(&operation)?;
-        let new_material = mint_agent_session_grant(
+        let mut new_material = mint_agent_session_grant(
             &issuance_seed,
             &arkret_config,
             AgentGrantIssuance {
@@ -605,6 +601,7 @@ pub async fn refresh_session_grant(
                 })?,
             },
         )?;
+        new_material.metadata.session_anchor_at = prior_payload.session_anchor_at;
         let audience_id = new_material.audience_id.clone();
         let outcome = SessionGrantResponseBody {
             issuer_id: new_material.issuer_id.clone(),
@@ -876,7 +873,7 @@ pub async fn refresh_session_grant(
         ));
     }
     let device_id = arkret_identifiers::DeviceId::new(device_id.to_owned())?;
-    let new_material = issue_session_grant_for_audience(
+    let mut new_material = issue_session_grant_for_audience(
         &issuance_seed,
         &arkret_config,
         HumanGrantIssuance {
@@ -895,6 +892,7 @@ pub async fn refresh_session_grant(
         },
     )?;
 
+    new_material.metadata.session_anchor_at = prior_payload.session_anchor_at;
     let response_audience = new_material.audience_id.clone();
 
     let outcome = SessionGrantResponseBody {

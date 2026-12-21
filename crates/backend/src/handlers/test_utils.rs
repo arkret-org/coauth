@@ -524,6 +524,7 @@ impl TestState {
         let keyring = Keyring::new(jwks);
 
         let encrypter = Encrypter::new(&[0x42; 32]);
+        let grant_factory = PgRepositoryFactory::new(pool.clone()).with_grant_encrypter(&encrypter);
         let cookie_manager = CookieManager::derive_from(url_builder.http_base(), &[0x42; 32]);
 
         let metadata_cache = MetadataCache::new();
@@ -542,7 +543,7 @@ impl TestState {
 
         let station_admin = Arc::new(DbConnectorAdmin::new(
             site_config.server_name.clone(),
-            PgRepositoryFactory::new(pool.clone()).boxed(),
+            grant_factory.clone().boxed(),
             arkret_config.clone(),
             crate::reqwest_client(),
         ));
@@ -553,7 +554,7 @@ impl TestState {
         let limiter = Limiter::new(&RateLimitingConfig::default()).unwrap();
 
         let activity_tracker = ActivityTracker::new(
-            PgRepositoryFactory::new(pool.clone()).boxed(),
+            grant_factory.clone().boxed(),
             std::time::Duration::from_mins(1),
             &task_tracker,
             shutdown_token.child_token(),
@@ -570,7 +571,7 @@ impl TestState {
             std::env::var("DATABASE_URL").expect("DATABASE_URL must be set for handler tests");
 
         let queue_worker = coauth_tasks::init(
-            PgRepositoryFactory::new(pool.clone()),
+            grant_factory.clone(),
             database_url,
             Arc::clone(&clock),
             &notifications,
@@ -587,7 +588,7 @@ impl TestState {
         let status_issuer_fixture = crate::services::account_status_publication::issuer_source::fixtures::web_issuer_resolver(
             &arkret_config, &keyring);
         Ok(Self {
-            repository_factory: PgRepositoryFactory::new(pool),
+            repository_factory: grant_factory,
             templates,
             arkret_config,
             keyring,
@@ -652,7 +653,23 @@ impl TestState {
         let router = self.build_test_router();
         let service = salvo::Service::new(router);
 
-        let (parts, body) = request.into_parts();
+        let (mut parts, body) = request.into_parts();
+        if parts.uri.path() == "/_coauth/internal/session-grants/introspect"
+            && !parts.headers.contains_key("signature")
+            && let Some(auth) = parts.headers.get("authorization")
+        {
+            let signed = arkret_signatures::internal_introspection::sign_request(
+                parts.uri.path(),
+                auth.to_str().unwrap(),
+                body.as_bytes(),
+                arkret_canonical::Timestamp::now().as_second(),
+                &crate::services::station_trust::test_station_key(),
+            )
+            .unwrap();
+            for (name, value) in signed.headers() {
+                parts.headers.insert(name, value.parse().unwrap());
+            }
+        }
         let uri = parts.uri;
         let url = format!(
             "https://example.com{}",

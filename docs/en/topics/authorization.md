@@ -22,20 +22,16 @@ bind together:
 
 ### Arkret session grants
 
-Stations should validate `ak.session.grant` records for downstream
-account and device access. The grant payload includes issuer service DID,
-the exact `AccountId {principal_id, station_id}`, optional device ID, audience,
-scopes, expiry, revocation reference, and a proof block.
+Stations send the complete opaque credential and their audience to
+`POST /_coauth/internal/session-grants/introspect` over the authenticated
+[internal channel](../setup/station.md). An ID lookup is for management only.
+The signed response reports activity, status and non-secret metadata including
+the account, holder, scopes, audience, validity window and `session_anchor_at`.
 
-Session-grant JWTs default to a 28800-second (8h) lifetime and can be tuned
-with `arkret.session_grant_ttl` in the configuration file.
-
-`POST /_arkret/gate/account/session-grants/introspect` accepts either a grant ID or signed
-grant JWT plus an optional audience. It returns `active`, a standard status
-(`active`, `revoked`, `expired`, `locked`, `suspended`,
-`audience_mismatch`, or `not_found`), and non-secret grant metadata. It never
-returns the stored JWT, refresh token, session private key, handle, or claim
-payloads.
+Initial issuance fixes the anchor at `not_before`. The issuer preserves it
+when a standard grant rotates. Recovery grants cannot rotate. Configure the
+grant lifetime with `arkret.session_grant_ttl`. A later expiry cannot extend
+a session duration limit measured from the original anchor.
 
 ## Grant Types
 

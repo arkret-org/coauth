@@ -189,6 +189,8 @@ CREATE TABLE public.recovery_completion_grant_issuances (
     session_grant_operation_id uuid NOT NULL,
     canonical_outcome bytea NOT NULL,
     issued_at timestamp with time zone NOT NULL,
+    CONSTRAINT recovery_completion_grant_issuances_canonical_request_sealed CHECK (substring(canonical_request FROM 1 FOR 4) = convert_to('sg1:', 'UTF8')),
+    CONSTRAINT recovery_completion_grant_issuances_canonical_outcome_sealed CHECK (substring(canonical_outcome FROM 1 FOR 4) = convert_to('sg1:', 'UTF8')),
     CONSTRAINT recovery_completion_grant_issuances_principal_core_valid CHECK (principal_id ~ '^ak:did_core:[a-z0-9]+:[^[:space:]/?#]+$')
     -- Recovery completes as one atomic unit: both Events land on one PCR Realm
     -- stream at strictly consecutive positions. One StreamCommit carries exactly
@@ -473,6 +475,8 @@ CREATE TABLE public.oauth_session_grant_operations (
     retained_until timestamp with time zone NOT NULL,
     committed_at timestamp with time zone,
     created_at timestamp with time zone NOT NULL,
+    CONSTRAINT oauth_session_grant_operations_canonical_intent_sealed CHECK (substring(canonical_intent FROM 1 FOR 4) = convert_to('sg1:', 'UTF8')),
+    CONSTRAINT oauth_session_grant_operations_canonical_outcome_sealed CHECK (substring(canonical_outcome FROM 1 FOR 4) = convert_to('sg1:', 'UTF8')),
     CONSTRAINT oauth_session_grant_operations_issuer_id_nonempty CHECK ((btrim(issuer_id) <> ''::text)),
     CONSTRAINT oauth_session_grant_operations_request_identity_nonempty CHECK ((btrim(request_identity) <> ''::text)),
     CONSTRAINT oauth_session_grant_operations_kind_valid CHECK ((operation_kind = ANY (ARRAY['issue'::text, 'refresh'::text, 'revoke'::text]))),
@@ -486,7 +490,7 @@ CREATE TABLE public.oauth_session_grant_operations (
             AND substring(reserved_grant_id::text from 20 for 1) IN ('8','9','a','b')
             AND ((state = 'evicted' AND reserved_session_grant IS NULL AND session_id IS NULL AND grant_not_before IS NULL AND grant_expires_at IS NULL)
             OR (state <> 'evicted' AND reserved_session_grant IS NOT NULL AND session_id IS NOT NULL AND grant_not_before IS NOT NULL AND grant_expires_at IS NOT NULL
-            AND reserved_session_grant ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'
+            AND reserved_session_grant ~ '^sg1:[A-Za-z0-9+/]+={0,2}$'
             AND btrim(session_id) <> '' AND grant_expires_at > grant_not_before)))),
     CONSTRAINT oauth_session_grant_operations_outcome_digest_length CHECK (((outcome_digest IS NULL) OR (octet_length(outcome_digest) = 32))),
     CONSTRAINT oauth_session_grant_operations_record_id_shape CHECK (
@@ -522,7 +526,7 @@ CREATE TABLE public.oauth_session_grants (
     successor_grant_id uuid,
     created_at timestamp with time zone NOT NULL
     ,CONSTRAINT oauth_session_grants_credential_digest_valid CHECK (octet_length(credential_digest) = 32)
-    ,CONSTRAINT oauth_session_grants_secret_valid CHECK (session_grant ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$')
+    ,CONSTRAINT oauth_session_grants_secret_valid CHECK (session_grant ~ '^sg1:[A-Za-z0-9+/]+={0,2}$')
     ,CONSTRAINT oauth_session_grants_session_id_nonempty CHECK ((btrim(session_id) <> ''::text))
     ,CONSTRAINT oauth_session_grants_local_account_id_valid CHECK ((btrim(local_account_id) <> ''::text) AND (length(local_account_id) <= 255) AND (local_account_id !~ '^(ak|did):'::text))
     ,CONSTRAINT oauth_session_grants_lifecycle_valid CHECK ((lifecycle_state = ANY (ARRAY['active'::text, 'revoked'::text, 'superseded'::text])) AND (((lifecycle_state = 'active'::text) AND (revoked_at IS NULL) AND (superseded_at IS NULL) AND (successor_grant_id IS NULL)) OR ((lifecycle_state = 'revoked'::text) AND (revoked_at IS NOT NULL) AND (superseded_at IS NULL) AND (successor_grant_id IS NULL)) OR ((lifecycle_state = 'superseded'::text) AND (revoked_at IS NULL) AND (superseded_at IS NOT NULL) AND (successor_grant_id IS NOT NULL))))
@@ -779,7 +783,12 @@ CREATE TABLE public.identity_creation_leases (
     register_handoff_grant_id uuid,
     register_challenge_id text,
     register_request_digest text,
-    register_outcome jsonb,
+    register_outcome jsonb CHECK (register_outcome IS NULL OR (
+        register_outcome ?& ARRAY['sealed', 'outcome_digest']
+        AND register_outcome - 'sealed' - 'outcome_digest' = '{}'::jsonb
+        AND (register_outcome ->> 'sealed') ~ '^sg1:[A-Za-z0-9+/]+={0,2}$'
+        AND (register_outcome ->> 'outcome_digest') ~ '^sha256:[0-9a-f]{64}$'
+    )),
     created_at timestamp with time zone NOT NULL,
     updated_at timestamp with time zone NOT NULL,
     CONSTRAINT identity_creation_leases_audience_id_nonempty CHECK ((btrim(audience_id) <> ''::text)),
@@ -898,7 +907,12 @@ CREATE TABLE public.did_binding_challenges (
     expires_at timestamp with time zone NOT NULL,
     consumed_at timestamp with time zone,
     register_request_digest text,
-    register_outcome jsonb,
+    register_outcome jsonb CHECK (register_outcome IS NULL OR (
+        register_outcome ?& ARRAY['sealed', 'outcome_digest']
+        AND register_outcome - 'sealed' - 'outcome_digest' = '{}'::jsonb
+        AND (register_outcome ->> 'sealed') ~ '^sg1:[A-Za-z0-9+/]+={0,2}$'
+        AND (register_outcome ->> 'outcome_digest') ~ '^sha256:[0-9a-f]{64}$'
+    )),
     CONSTRAINT did_binding_challenges_request_digest_valid CHECK ((request_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT did_binding_challenges_account_subject_valid CHECK ((account_subject ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT did_binding_challenges_principal_core_valid CHECK ((principal_id ~ '^ak:did_core:[a-z0-9]+:[^[:space:]/?#]+$'::text)),
@@ -1685,9 +1699,8 @@ CREATE INDEX oauth_session_grants_device_id_idx ON public.oauth_session_grants U
 -- Opaque credentials have canonical 43-byte ASCII form. Issuer-scoped digest
 -- lookup always rechecks the exact credential; the operation ledger owns the
 -- durable allocation fences even after grant records and replay originals age out.
-CREATE INDEX oauth_session_grants_credential_digest_idx ON public.oauth_session_grants USING btree (issuer_id, credential_digest);
+CREATE UNIQUE INDEX oauth_session_grants_credential_digest_idx ON public.oauth_session_grants USING btree (issuer_id, credential_digest);
 
-CREATE UNIQUE INDEX oauth_session_grants_exact_credential_idx ON public.oauth_session_grants USING btree (issuer_id, session_grant);
 
 CREATE UNIQUE INDEX oauth_session_grants_grant_id_idx ON public.oauth_session_grants USING btree (issuer_id, grant_id);
 
@@ -1901,14 +1914,3 @@ ALTER TABLE ONLY public.webauthn_ceremonies
 
 ALTER TABLE ONLY public.user_session_authentications
     ADD CONSTRAINT user_session_authentications_webauthn_credential_id_fkey FOREIGN KEY (webauthn_credential_id) REFERENCES public.webauthn_credentials(id) ON DELETE SET NULL;
-
--- Lifecycle facts survive garbage collection of expired predecessor credentials.
-CREATE TABLE oauth_session_budget_lineages (
-    root_row uuid PRIMARY KEY,
-    started_at timestamptz NOT NULL
-);
-CREATE TABLE oauth_session_budget_members (
-    grant_row uuid PRIMARY KEY REFERENCES oauth_session_grants(id) ON DELETE CASCADE,
-    root_row uuid NOT NULL REFERENCES oauth_session_budget_lineages(root_row) ON DELETE CASCADE
-);
-CREATE INDEX oauth_session_budget_lineage ON oauth_session_budget_members(root_row);

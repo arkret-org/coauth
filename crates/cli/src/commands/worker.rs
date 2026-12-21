@@ -76,8 +76,10 @@ impl Options {
             .await
             .context("could not load runtime keys from the configured KeyStore")?;
         let keyring = runtime_secrets.keyring();
+        let grant_factory = PgRepositoryFactory::new(db_pool.clone())
+            .with_grant_encrypter(&runtime_secrets.encrypter());
         coauth_backend::services::station_trust::preflight_and_spawn(
-            PgRepositoryFactory::new(db_pool.clone()),
+            grant_factory.clone(),
             app_cfg.arkret.clone(),
             arkret_http_client.clone(),
             lifecycle.soft_shutdown_token(),
@@ -87,7 +89,7 @@ impl Options {
         .context("station trust preflight failed")?;
         let (principal_conn, _registry) = station_connection_from_config(
             &site_cfg,
-            PgRepositoryFactory::new(db_pool.clone()).boxed(),
+            grant_factory.clone().boxed(),
             app_cfg.arkret.clone(),
             arkret_http_client,
             &keyring,
@@ -99,7 +101,7 @@ impl Options {
         // ── Start the scheduler ─────────────────────────────────────────
         info!("Starting task scheduler");
         coauth_tasks::init_and_run_with_tls(
-            PgRepositoryFactory::new(db_pool.clone()),
+            grant_factory.clone(),
             db_url,
             db_tls_overrides,
             SystemClock::default(),

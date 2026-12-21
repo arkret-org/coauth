@@ -144,77 +144,144 @@ fn verify_session_grant_introspection_proof(
 pub async fn introspect_session_grant(
     req: &mut Request,
     depot: &Depot,
-) -> Result<Json<SessionGrantValidationResponseBody>, ArkretRouteError> {
-    // `json_invalid` (400) means the bytes are not JSON; a body that parses but
-    // breaks the request contract — such as carrying both selectors, or
-    // neither — is `schema_violation` (422). Deserializing straight into the
-    // typed body would collapse both onto `json_invalid`.
-    let raw_body: serde_json::Value = req
-        .parse_json()
-        .await
+    res: &mut Response,
+) -> Result<(), ArkretRouteError> {
+    use arkret_signatures::internal_introspection::{Fields, sign_response, verify_request};
+
+    use crate::services::dpop::dpop_replay_record;
+    use crate::services::station_trust;
+    let denied =
+        || ArkretRouteError::Unauthorized("invalid internal introspection authentication".into());
+    let unavailable = || {
+        ArkretRouteError::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "temporarily_unavailable",
+            "internal authentication unavailable",
+        )
+    };
+    if req.uri().query().is_some() || req.headers().contains_key("content-encoding") {
+        return Err(denied());
+    }
+    let raw = req.payload().await.map_err(|_| denied())?.clone();
+    let header = |name: &'static str| {
+        let mut values = req.headers().get_all(name).iter();
+        let value = values
+            .next()
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(denied)?;
+        if values.next().is_some() || value.contains(',') {
+            return Err(denied());
+        }
+        Ok(value)
+    };
+    let config = depot.arkret_config()?;
+    let (station, audience) =
+        station_internal_channel_caller(&config, request_bearer(req).ok_or_else(denied)?)
+            .ok_or_else(denied)?;
+    let key = station_trust::shared()
+        .signing_key(&station.endpoint, &audience)
+        .ok_or_else(unavailable)?;
+    let fields = Fields {
+        signature_input: header("signature-input")?.to_owned(),
+        signature: header("signature")?.to_owned(),
+        content_digest: header("content-digest")?.to_owned(),
+    };
+    let now = Timestamp::now();
+    let nonce = verify_request(
+        &fields,
+        req.uri().path(),
+        header("authorization")?,
+        &raw,
+        now.as_second(),
+        &key,
+    )
+    .map_err(|_| denied())?;
+    let mut replay = depot.repo().await?;
+    let replay_id = format!("internal.introspection.v1/{audience}/{nonce}");
+    let accepted = replay
+        .dpop_replay()
+        .consume_jti(dpop_replay_record(&replay_id, now))
+        .await?;
+    replay.save().await?;
+    if !accepted {
+        return Err(denied());
+    }
+    let caller = SessionGrantCaller::station(vec![audience.to_string()]);
+    let raw_body: serde_json::Value = serde_json::from_slice(&raw)
         .map_err(|_| ArkretRouteError::BadRequest("invalid json body".into()))?;
-    let body: SessionGrantValidationInput = serde_json::from_value(raw_body).map_err(|error| {
+    let body: SessionGrantValidationInput = serde_json::from_value(raw_body).map_err(|_| {
         ArkretRouteError::coded(
             StatusCode::UNPROCESSABLE_ENTITY,
             arkret_wire::ErrorCode::SCHEMA_VIOLATION,
-            error.to_string(),
+            "invalid introspection input",
         )
     })?;
-
-    let caller = require_session_grant_caller(req, depot, true).await?;
     let mut repo = depot.read_repo().await?;
-    let result = inspect_input(depot, &mut repo, &caller, body, Inspection::Public).await?;
+    let result = inspect_input(depot, &mut repo, &caller, body).await?;
     repo.cancel().await?;
-    Ok(Json(result))
+    if station_trust::shared().signing_key(&station.endpoint, &audience) != Some(key)
+        || now.as_second().abs_diff(Timestamp::now().as_second()) > 30
+    {
+        return Err(unavailable());
+    }
+    let bytes = serde_json::to_vec(&result).map_err(|_| unavailable())?;
+    let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
+        &depot
+            .keyring()?
+            .account_authority_seed()
+            .map_err(|_| unavailable())?,
+    );
+    let signed = sign_response(
+        &fields.signature,
+        &bytes,
+        Timestamp::now().as_second(),
+        &signing_key,
+    )
+    .map_err(|_| unavailable())?;
+    for (name, value) in signed.headers() {
+        res.headers_mut()
+            .insert(name, value.parse().map_err(|_| unavailable())?);
+    }
+    res.headers_mut().insert(
+        "content-type",
+        http::HeaderValue::from_static("application/json"),
+    );
+    res.headers_mut().insert(
+        "cache-control",
+        http::HeaderValue::from_static("no-store, no-transform"),
+    );
+    res.write_body(bytes).map_err(|_| unavailable())?;
+    Ok(())
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Inspection {
-    Public,
-    SessionBudget,
-}
-
-impl Inspection {
-    fn agent_fact<T>(
-        self,
-        result: Result<T, crate::handlers::account::agents::AgentAuthRejection>,
-    ) -> Result<Option<T>, ArkretRouteError> {
-        match result {
-            Err(crate::handlers::account::agents::AgentAuthRejection::PolicyUnavailable)
-                if self == Self::SessionBudget =>
-            {
-                Err(ArkretRouteError::Coded {
-                    status: http::StatusCode::SERVICE_UNAVAILABLE,
-                    code: "temporarily_unavailable",
-                    message: "agent authority evidence unavailable".into(),
-                })
-            }
-            other => Ok(other.ok()),
+fn agent_fact<T>(
+    result: Result<T, crate::handlers::account::agents::AgentAuthRejection>,
+) -> Result<Option<T>, ArkretRouteError> {
+    match result {
+        Err(crate::handlers::account::agents::AgentAuthRejection::PolicyUnavailable) => {
+            Err(ArkretRouteError::Coded {
+                status: http::StatusCode::SERVICE_UNAVAILABLE,
+                code: "temporarily_unavailable",
+                message: "agent authority evidence unavailable".into(),
+            })
         }
+        other => Ok(other.ok()),
     }
 }
 
 #[cfg(test)]
 #[test]
-fn session_budget_preserves_retryable_agent_authority_failure() {
+fn introspection_preserves_retryable_agent_authority_failure() {
     use crate::handlers::account::agents::AgentAuthRejection;
     assert!(matches!(
-        Inspection::SessionBudget.agent_fact::<()>(Err(AgentAuthRejection::PolicyUnavailable)),
+        agent_fact::<()>(Err(AgentAuthRejection::PolicyUnavailable)),
         Err(ArkretRouteError::Coded {
             status: http::StatusCode::SERVICE_UNAVAILABLE,
             ..
         })
     ));
     assert_eq!(
-        Inspection::SessionBudget
-            .agent_fact::<()>(Err(AgentAuthRejection::AgentDeactivated))
-            .unwrap(),
-        None
-    );
-    assert_eq!(
-        Inspection::Public
-            .agent_fact::<()>(Err(AgentAuthRejection::PolicyUnavailable))
-            .unwrap(),
+        agent_fact::<()>(Err(AgentAuthRejection::AgentDeactivated)).unwrap(),
         None
     );
 }
@@ -224,7 +291,6 @@ pub(super) async fn inspect_input(
     repo: &mut coauth_data::BoxRepository,
     caller: &SessionGrantCaller,
     body: SessionGrantValidationInput,
-    inspection: Inspection,
 ) -> Result<SessionGrantValidationResponseBody, ArkretRouteError> {
     let clock = crate::handlers::make_clock();
     let arkret_config = depot.arkret_config()?;
@@ -352,7 +418,7 @@ pub(super) async fn inspect_input(
         let is_agent_grant = payload.proof_kind
             == Some(arkret_models_identity::SessionGrantProofKind::AgentKeyProof);
         if is_agent_grant {
-            let current_view = inspection.agent_fact(
+            let current_view = agent_fact(
                 crate::handlers::account::agents::enforce_authoritative_agent_lifecycle(
                     &http_client,
                     &arkret_config,
@@ -370,7 +436,7 @@ pub(super) async fn inspect_input(
                 && let Some(event) = view.current_key_authorization.reducer_input()
                 && let Ok(current) =
                     arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(event)
-                && let Some(authorization) = inspection.agent_fact(
+                && let Some(authorization) = agent_fact(
                     crate::handlers::account::agents::current_agent_authorization(
                         view,
                         reference,

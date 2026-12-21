@@ -252,7 +252,8 @@ impl RefreshFixture {
 async fn make_refresh_fixture(seed: u64, handle: &str) -> Option<RefreshFixture> {
     let pool = coauth_storage_postgres::test_utils::setup_test_pool().await?;
 
-    let factory = PgRepositoryFactory::new(pool.clone());
+    let factory = PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = Arc::new(MockClock::default());
     let task_tracker = TaskTracker::new();
     let cancellation_token = CancellationToken::new();

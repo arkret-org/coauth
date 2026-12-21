@@ -26,19 +26,21 @@ use uuid::Uuid;
 
 use crate::schema::{oauth_session_grant_operations, oauth_session_grants, user_sessions};
 use crate::session_grant_codec::session_grant_id_from_uuid;
+use crate::session_grant_protection::GrantProtection;
 use crate::{DatabaseError, DatabaseInconsistencyError};
 
 /// PostgreSQL implementation of [`SessionGrantRepository`].
 pub struct PgOAuthSessionGrantRepository<'c, P = diesel_async::AsyncPgConnection> {
     conn: &'c mut P,
+    protection: &'c GrantProtection,
 }
 
 impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Sync>
     PgOAuthSessionGrantRepository<'c, P>
 {
     /// Create a repository backed by the provided PostgreSQL connection.
-    pub fn new(conn: &'c mut P) -> Self {
-        Self { conn }
+    pub(crate) fn new(conn: &'c mut P, protection: &'c GrantProtection) -> Self {
+        Self { conn, protection }
     }
 }
 
@@ -110,6 +112,37 @@ struct SessionGrantOperationRow {
     retained_until: Timestamp,
     committed_at: Option<Timestamp>,
     created_at: Timestamp,
+}
+
+impl SessionGrantOperationRow {
+    fn open(mut self, p: &GrantProtection) -> Result<SessionGrantOperation, DatabaseError> {
+        self.canonical_intent = self
+            .canonical_intent
+            .as_deref()
+            .map(|v| p.open(self.id, "intent", v))
+            .transpose()?;
+        self.canonical_outcome = self
+            .canonical_outcome
+            .as_deref()
+            .map(|v| p.open(self.id, "outcome", v))
+            .transpose()?;
+        self.reserved_session_grant = self
+            .reserved_session_grant
+            .as_deref()
+            .map(|v| {
+                String::from_utf8(p.open(self.id, "reserved", v.as_bytes())?)
+                    .map_err(|_| DatabaseError::invalid_operation())
+            })
+            .transpose()?;
+        if self.canonical_intent.as_deref().is_some_and(|v| {
+            arkret_canonical::sha256_bytes(v).as_slice() != self.canonical_intent_digest.as_slice()
+        }) || self.canonical_outcome.as_deref().is_some_and(|v| {
+            Some(arkret_canonical::sha256_bytes(v).as_slice()) != self.outcome_digest.as_deref()
+        }) {
+            return Err(DatabaseError::invalid_operation());
+        }
+        self.try_into().map_err(Into::into)
+    }
 }
 
 impl TryFrom<SessionGrantOperationRow> for SessionGrantOperation {
@@ -287,7 +320,7 @@ struct NewSessionGrantOperationRow<'a> {
     proof_kind: Option<&'a str>,
     request_identity: &'a str,
     canonical_intent_digest: Vec<u8>,
-    canonical_intent: Option<&'a [u8]>,
+    canonical_intent: Option<Vec<u8>>,
     operation_selector: Option<Value>,
     reserved_grant_id: Option<Uuid>,
     reserved_credential_digest: Option<Vec<u8>>,
@@ -331,6 +364,18 @@ struct SessionGrantLookup {
 impl Node<Ulid> for SessionGrantLookup {
     fn cursor(&self) -> Ulid {
         self.id.into()
+    }
+}
+
+impl SessionGrantLookup {
+    fn open(mut self, p: &GrantProtection) -> Result<SessionGrant, DatabaseError> {
+        self.session_grant = String::from_utf8(p.open(
+            self.id,
+            &credential_purpose(&self.canonical_metadata),
+            self.session_grant.as_bytes(),
+        )?)
+        .map_err(|_| DatabaseError::invalid_operation())?;
+        self.try_into().map_err(Into::into)
     }
 }
 
@@ -475,7 +520,7 @@ struct NewSessionGrantRow<'a> {
     device_id: Option<&'a str>,
     audience_id: &'a DidCoreId,
     scope_list: Vec<String>,
-    session_grant: &'a str,
+    session_grant: String,
     credential_digest: Vec<u8>,
     canonical_metadata: Vec<u8>,
     session_id: &'a str,
@@ -556,7 +601,8 @@ fn validate_grant_material(
         || operation.grant_not_before != Some(grant.not_before)
         || operation.grant_expires_at != Some(grant.expires_at)
         || (operation.operation.kind() == SessionGrantOperationKind::Issue
-            && operation.proof_kind != grant.metadata.proof_kind)
+            && (operation.proof_kind != grant.metadata.proof_kind
+                || grant.metadata.session_anchor_at != grant.not_before))
         || (operation.operation.kind() != SessionGrantOperationKind::Issue
             && operation.proof_kind.is_some())
     {
@@ -575,6 +621,7 @@ fn validate_refresh_chain(
         || old.account_id != new.account_id
         || old.audience_id != new.audience_id
         || old.session_id != new.session_id
+        || old.session_anchor_at != new.session_anchor_at
         || old.session_public_key != new.session_public_key
         || old.cnf_jkt != new.cnf_jkt
         || old.credential_class != SessionGrantCredentialClass::Standard
@@ -610,12 +657,20 @@ fn validate_refresh_chain(
     Ok(())
 }
 
+// Bind the queryable metadata (including the immutable lineage anchor) to
+// the sealed exact credential as well as its unique row identity.
+fn credential_purpose(metadata: &[u8]) -> String {
+    format!("credential/{}", arkret_canonical::sha256_digest(metadata))
+}
+
 fn new_grant_row<'a>(
+    protection: &GrantProtection,
     id: Ulid,
     operation_id: Ulid,
     created_at: Timestamp,
     grant: &'a NewSessionGrant<'a>,
 ) -> Result<NewSessionGrantRow<'a>, DatabaseError> {
+    let canonical_metadata = arkret_canonical::canonical_json_bytes(grant.metadata)?;
     Ok(NewSessionGrantRow {
         id: Uuid::from(id),
         grant_id: grant.grant_id.uuid(),
@@ -631,10 +686,14 @@ fn new_grant_row<'a>(
             .iter()
             .map(|token| token.as_str().to_owned())
             .collect(),
-        session_grant: grant.session_grant.as_str(),
+        session_grant: protection.seal(
+            Uuid::from(id),
+            &credential_purpose(&canonical_metadata),
+            grant.session_grant.as_str().as_bytes(),
+        )?,
         credential_digest: arkret_canonical::sha256_bytes(grant.session_grant.as_str().as_bytes())
             .to_vec(),
-        canonical_metadata: arkret_canonical::canonical_json_bytes(grant.metadata)?,
+        canonical_metadata,
         session_id: grant.session_id,
         session_public_key: grant.session_public_key,
         credential_class: grant.credential_class,
@@ -676,6 +735,7 @@ fn owned_grant(
 }
 
 async fn load_operation_for_update(
+    protection: &GrantProtection,
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     operation_id: Ulid,
 ) -> Result<SessionGrantOperation, DatabaseError> {
@@ -687,11 +747,11 @@ async fn load_operation_for_update(
         .await
         .optional()?
         .ok_or_else(DatabaseError::invalid_operation)?
-        .try_into()
-        .map_err(Into::into)
+        .open(protection)
 }
 
 async fn load_grant_by_protocol_id(
+    protection: &GrantProtection,
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     issuer_id: &DidCoreId,
     grant_id: &SessionGrantId,
@@ -703,12 +763,13 @@ async fn load_grant_by_protocol_id(
         .first::<SessionGrantLookup>(conn)
         .await
         .optional()?
-        .map(SessionGrant::try_from)
+        .map(|row| row.open(protection))
         .transpose()
         .map_err(Into::into)
 }
 
 async fn load_grant_by_protocol_id_for_update(
+    protection: &GrantProtection,
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     issuer_id: &DidCoreId,
     grant_id: &SessionGrantId,
@@ -721,7 +782,7 @@ async fn load_grant_by_protocol_id_for_update(
         .first::<SessionGrantLookup>(conn)
         .await
         .optional()?
-        .map(SessionGrant::try_from)
+        .map(|row| row.open(protection))
         .transpose()
         .map_err(Into::into)
 }
@@ -766,6 +827,7 @@ fn validate_authorization(
 mod authorization_checkpoint_tests;
 
 async fn evict_operation(
+    protection: &GrantProtection,
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     operation_id: Ulid,
 ) -> Result<SessionGrantOperation, DatabaseError> {
@@ -785,7 +847,7 @@ async fn evict_operation(
         ))
         .execute(conn)
         .await?;
-    load_operation_for_update(conn, operation_id).await
+    load_operation_for_update(protection, conn, operation_id).await
 }
 
 async fn lock_session_grant_subject(
@@ -815,6 +877,7 @@ struct CommitOperationOutcome<'a> {
 }
 
 async fn commit_operation_outcome(
+    protection: &GrantProtection,
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     commit: CommitOperationOutcome<'_>,
 ) -> Result<(), DatabaseError> {
@@ -845,8 +908,15 @@ async fn commit_operation_outcome(
             .eq(Some(authorization.checkpoint.clone())),
         oauth_session_grant_operations::proof_expires_at.eq(Some(authorization.proof_expires_at)),
         oauth_session_grant_operations::outcome_digest.eq(Some(outcome.response_digest.to_vec())),
-        oauth_session_grant_operations::canonical_outcome
-            .eq(Some(outcome.canonical_response.to_vec())),
+        oauth_session_grant_operations::canonical_outcome.eq(Some(
+            protection
+                .seal(
+                    Uuid::from(operation_id),
+                    "outcome",
+                    outcome.canonical_response,
+                )?
+                .into_bytes(),
+        )),
         oauth_session_grant_operations::target_session_grant_id
             .eq(target_session_grant_id.map(arkret_identifiers::SessionGrantId::uuid)),
         oauth_session_grant_operations::result_grant_id
@@ -907,6 +977,7 @@ macro_rules! apply_session_grant_filter {
 const MAX_SESSION_GRANT_ALLOCATION_ATTEMPTS: usize = 32;
 
 async fn existing_reservation_outcome(
+    protection: &GrantProtection,
     conn: &mut impl horme::GetConnection<Connection = diesel_async::AsyncPgConnection>,
     requested: &NewSessionGrantOperation<'_>,
     now: Timestamp,
@@ -925,7 +996,7 @@ async fn existing_reservation_outcome(
     }
     if now >= stored.retained_until {
         return Ok(SessionGrantReserveOutcome::Indeterminate(
-            evict_operation(conn, stored.id).await?,
+            evict_operation(protection, conn, stored.id).await?,
         ));
     }
     Ok(if stored.state == SessionGrantOperationState::Committed {
@@ -971,7 +1042,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .await
                 .optional()?
         };
-        row.map(SessionGrantOperation::try_from)
+        row.map(|row| row.open(self.protection))
             .transpose()
             .map_err(Into::into)
     }
@@ -980,7 +1051,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         operation_id: Ulid,
     ) -> Result<SessionGrantOperation, Self::Error> {
-        load_operation_for_update(self.conn, operation_id).await
+        load_operation_for_update(self.protection, self.conn, operation_id).await
     }
 
     async fn discard_unissued_agent_operation(
@@ -1033,7 +1104,14 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             )
             .await?
         {
-            return existing_reservation_outcome(self.conn, &operation, now, stored).await;
+            return existing_reservation_outcome(
+                self.protection,
+                self.conn,
+                &operation,
+                now,
+                stored,
+            )
+            .await;
         }
         let grant_producing = operation_kind != SessionGrantOperationKind::Revoke;
         if grant_producing
@@ -1056,6 +1134,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                     return Err(DatabaseError::invalid_operation());
                 }
                 let predecessor = load_grant_by_protocol_id(
+                    self.protection,
                     self.conn,
                     &operation.issuer_id,
                     predecessor_grant_id,
@@ -1118,11 +1197,21 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 proof_kind: proof_kind.as_deref(),
                 request_identity: operation.request_identity,
                 canonical_intent_digest: operation.canonical_intent_digest.to_vec(),
-                canonical_intent: Some(operation.canonical_intent),
+                canonical_intent: Some(
+                    self.protection
+                        .seal(Uuid::from(id), "intent", operation.canonical_intent)?
+                        .into_bytes(),
+                ),
                 operation_selector: operation_selector.clone(),
                 reserved_grant_id,
                 reserved_credential_digest,
-                reserved_session_grant,
+                reserved_session_grant: reserved_session_grant
+                    .as_deref()
+                    .map(|v| {
+                        self.protection
+                            .seal(Uuid::from(id), "reserved", v.as_bytes())
+                    })
+                    .transpose()?,
                 session_id,
                 grant_not_before: operation.grant_not_before,
                 grant_expires_at: operation.grant_expires_at,
@@ -1141,7 +1230,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 == 1;
             if inserted {
                 return Ok(SessionGrantReserveOutcome::Reserved(
-                    load_operation_for_update(self.conn, id).await?,
+                    load_operation_for_update(self.protection, self.conn, id).await?,
                 ));
             }
             // ON CONFLICT waits for a competing owner. If it won this request
@@ -1156,7 +1245,14 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 )
                 .await?
             {
-                return existing_reservation_outcome(self.conn, &operation, now, stored).await;
+                return existing_reservation_outcome(
+                    self.protection,
+                    self.conn,
+                    &operation,
+                    now,
+                    stored,
+                )
+                .await;
             }
         }
         Err(DatabaseError::to_invalid_operation(std::io::Error::other(
@@ -1179,10 +1275,11 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if authorization.authorization_ref.trim().is_empty() {
             return Err(DatabaseError::invalid_operation());
         }
+        let protection = self.protection;
         horme::transaction(self.conn, async |conn| {
-            let operation = load_operation_for_update(conn, operation_id).await?;
+            let operation = load_operation_for_update(protection, conn, operation_id).await?;
             if now >= operation.retained_until {
-                return evict_operation(conn, operation_id).await;
+                return evict_operation(protection, conn, operation_id).await;
             }
             match operation.state {
                 SessionGrantOperationState::Evicted => Err(DatabaseError::invalid_operation()),
@@ -1214,7 +1311,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                     ))
                     .execute(conn)
                     .await?;
-                    load_operation_for_update(conn, operation_id).await
+                    load_operation_for_update(protection, conn, operation_id).await
                 }
             }
         })
@@ -1234,8 +1331,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         validate_exact_outcome(outcome)?;
         let allocated_at = clock.now();
         let id = new_id(allocated_at, rng);
+        let protection = self.protection;
         horme::transaction(self.conn, async move |conn| {
-            let operation = load_operation_for_update(conn, operation_id).await?;
+            let operation = load_operation_for_update(protection, conn, operation_id).await?;
             if operation.state == SessionGrantOperationState::Evicted
                 || clock.now() >= operation.retained_until
             {
@@ -1255,7 +1353,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .grant_expires_at
                 .is_some_and(|expires_at| now >= expires_at)
             {
-                let operation = evict_operation(conn, operation_id).await?;
+                let operation = evict_operation(protection, conn, operation_id).await?;
                 return Ok(SessionGrantCommitOutcome::Indeterminate(operation));
             }
             if operation.state == SessionGrantOperationState::Reserved
@@ -1267,33 +1365,13 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             validate_grant_material(&operation, &grant)?;
             let retained_until = operation.retained_until.max(authorization.proof_expires_at);
             let grant_id = grant.grant_id.clone();
-            let row = new_grant_row(id, operation_id, now, &grant)?;
+            let row = new_grant_row(protection, id, operation_id, now, &grant)?;
             diesel::insert_into(oauth_session_grants::table)
                 .values(&row)
                 .execute(conn)
                 .await?;
-            diesel::sql_query(
-                "INSERT INTO oauth_session_budget_lineages(root_row,started_at) VALUES ($1,$2)",
-            )
-            .bind::<diesel::sql_types::Uuid, _>(Uuid::from(id))
-            .bind::<diesel::sql_types::Timestamptz, _>(
-                if operation.proof_kind == Some(SessionGrantProofKind::AgentKeyProof) {
-                    operation
-                        .grant_not_before
-                        .ok_or_else(DatabaseError::invalid_operation)?
-                } else {
-                    now
-                },
-            )
-            .execute(conn)
-            .await?;
-            diesel::sql_query(
-                "INSERT INTO oauth_session_budget_members(grant_row,root_row) VALUES ($1,$1)",
-            )
-            .bind::<diesel::sql_types::Uuid, _>(Uuid::from(id))
-            .execute(conn)
-            .await?;
             commit_operation_outcome(
+                protection,
                 conn,
                 CommitOperationOutcome {
                     operation_id,
@@ -1333,8 +1411,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         validate_exact_outcome(outcome)?;
         let allocated_at = clock.now();
         let successor_row_id = new_id(allocated_at, rng);
+        let protection = self.protection;
         horme::transaction(self.conn, async move |conn| {
-            let operation = load_operation_for_update(conn, operation_id).await?;
+            let operation = load_operation_for_update(protection, conn, operation_id).await?;
             if operation.state == SessionGrantOperationState::Evicted
                 || clock.now() >= operation.retained_until
             {
@@ -1350,10 +1429,14 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             }
             validate_grant_material(&operation, &successor)?;
             lock_session_grant_subject(conn, successor.issuer_id, successor.subject_id).await?;
-            let predecessor =
-                load_grant_by_protocol_id(conn, &operation.issuer_id, predecessor_grant_id)
-                    .await?
-                    .ok_or_else(DatabaseError::invalid_operation)?;
+            let predecessor = load_grant_by_protocol_id(
+                protection,
+                conn,
+                &operation.issuer_id,
+                predecessor_grant_id,
+            )
+            .await?
+            .ok_or_else(DatabaseError::invalid_operation)?;
             if predecessor.issuer_id != *successor.issuer_id
                 || predecessor.subject_id != *successor.subject_id
                 || predecessor.session_id != successor.session_id
@@ -1362,6 +1445,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             }
             validate_refresh_chain(&predecessor, &successor)?;
             let predecessor = load_grant_by_protocol_id_for_update(
+                protection,
                 conn,
                 &operation.issuer_id,
                 predecessor_grant_id,
@@ -1375,7 +1459,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .grant_expires_at
                 .is_some_and(|expiry| now >= expiry)
             {
-                let operation = evict_operation(conn, operation_id).await?;
+                let operation = evict_operation(protection, conn, operation_id).await?;
                 return Ok(SessionGrantRefreshOutcome::Indeterminate(operation));
             }
             if operation.state == SessionGrantOperationState::Reserved
@@ -1394,6 +1478,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             let successor_grant_id = successor.grant_id.clone();
             diesel::insert_into(oauth_session_grants::table)
                 .values(new_grant_row(
+                    protection,
                     successor_row_id,
                     operation_id,
                     now,
@@ -1401,20 +1486,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 )?)
                 .execute(conn)
                 .await?;
-            if successor.metadata.holder_binding == predecessor.metadata.holder_binding
-                && successor.metadata.device_binding == predecessor.metadata.device_binding
-                && successor.metadata.account_id == predecessor.metadata.account_id
-                && successor.metadata.audience_id == predecessor.metadata.audience_id
-            {
-                diesel::sql_query(
-                    "INSERT INTO oauth_session_budget_members(grant_row,root_row)
-                    SELECT $1, root_row FROM oauth_session_budget_members WHERE grant_row=$2",
-                )
-                .bind::<diesel::sql_types::Uuid, _>(Uuid::from(successor_row_id))
-                .bind::<diesel::sql_types::Uuid, _>(Uuid::from(predecessor.id))
-                .execute(conn)
-                .await?;
-            }
             let changed = diesel::update(
                 oauth_session_grants::table
                     .find(Uuid::from(predecessor.id))
@@ -1431,6 +1502,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
             let retained_until = operation.retained_until.max(authorization.proof_expires_at);
             commit_operation_outcome(
+                protection,
                 conn,
                 CommitOperationOutcome {
                     operation_id,
@@ -1444,10 +1516,14 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 },
             )
             .await?;
-            let predecessor =
-                load_grant_by_protocol_id(conn, &operation.issuer_id, predecessor_grant_id)
-                    .await?
-                    .ok_or_else(DatabaseError::invalid_operation)?;
+            let predecessor = load_grant_by_protocol_id(
+                protection,
+                conn,
+                &operation.issuer_id,
+                predecessor_grant_id,
+            )
+            .await?
+            .ok_or_else(DatabaseError::invalid_operation)?;
             Ok(SessionGrantRefreshOutcome::Committed {
                 predecessor: Box::new(predecessor),
                 successor: Box::new(owned_grant(successor_row_id, operation_id, now, successor)),
@@ -1464,8 +1540,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         selector: SessionGrantRevokeSelector<'_>,
     ) -> Result<SessionGrantRevokeOutcome, Self::Error> {
         let now = clock.now();
+        let protection = self.protection;
         horme::transaction(self.conn, async move |conn| {
-            let operation = load_operation_for_update(conn, operation_id).await?;
+            let operation = load_operation_for_update(protection, conn, operation_id).await?;
             if operation.state == SessionGrantOperationState::Evicted
                 || now >= operation.retained_until
             {
@@ -1481,9 +1558,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
             let (subject_id, expected_selector) = match selector {
                 SessionGrantRevokeSelector::Grant(grant_id) => {
-                    let grant = load_grant_by_protocol_id(conn, &operation.issuer_id, grant_id)
-                        .await?
-                        .ok_or_else(DatabaseError::invalid_operation)?;
+                    let grant =
+                        load_grant_by_protocol_id(protection, conn, &operation.issuer_id, grant_id)
+                            .await?
+                            .ok_or_else(DatabaseError::invalid_operation)?;
                     if grant.issuer_id != operation.issuer_id {
                         return Err(DatabaseError::invalid_operation());
                     }
@@ -1539,12 +1617,13 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .load::<SessionGrantLookup>(conn)
                 .await?
                 .into_iter()
-                .map(SessionGrant::try_from)
+                .map(|row| row.open(protection))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut matched = Vec::with_capacity(candidates.len());
             for candidate in candidates {
                 matched.push(
                     load_grant_by_protocol_id_for_update(
+                        protection,
                         conn,
                         &operation.issuer_id,
                         &candidate.grant_id,
@@ -1593,6 +1672,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 _ => None,
             };
             commit_operation_outcome(
+                protection,
                 conn,
                 CommitOperationOutcome {
                     operation_id,
@@ -1609,7 +1689,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 },
             )
             .await?;
-            let committed_operation = load_operation_for_update(conn, operation_id).await?;
+            let committed_operation =
+                load_operation_for_update(protection, conn, operation_id).await?;
             if active_ids.is_empty() {
                 return Ok(SessionGrantRevokeOutcome::AlreadyTerminal {
                     grants: matched,
@@ -1619,7 +1700,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             let mut grants = Vec::with_capacity(active_ids.len());
             for grant_id in &active_ids {
                 grants.push(
-                    load_grant_by_protocol_id(conn, &operation.issuer_id, grant_id)
+                    load_grant_by_protocol_id(protection, conn, &operation.issuer_id, grant_id)
                         .await?
                         .ok_or_else(DatabaseError::invalid_operation)?,
                 );
@@ -1642,7 +1723,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .await
             .optional()?;
 
-        row.map(SessionGrant::try_from)
+        row.map(|row| row.open(self.protection))
             .transpose()
             .map_err(Into::into)
     }
@@ -1653,76 +1734,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         issuer_id: &DidCoreId,
         grant_id: &SessionGrantId,
     ) -> Result<Option<SessionGrant>, Self::Error> {
-        load_grant_by_protocol_id(self.conn, issuer_id, grant_id).await
-    }
-
-    async fn original_session_start(
-        &mut self,
-        grant_row: Ulid,
-    ) -> Result<Option<Timestamp>, Self::Error> {
-        #[derive(diesel::QueryableByName)]
-        struct Anchors {
-            #[diesel(sql_type = diesel::sql_types::Timestamptz)]
-            started_at: Timestamp,
-        }
-        let row = diesel::sql_query("SELECT l.started_at
-            FROM oauth_session_budget_members m JOIN oauth_session_budget_lineages l ON l.root_row=m.root_row
-            WHERE m.grant_row=$1")
-            .bind::<diesel::sql_types::Uuid,_>(Uuid::from(grant_row)).get_result::<Anchors>(self.conn).await.optional()?;
-        Ok(row.map(|a| a.started_at))
-    }
-
-    async fn session_budget(
-        &mut self,
-        clock: &dyn Clock,
-        grant: &SessionGrant,
-        operation: &arkret_models_kernel::session_grants::SessionBudgetOperation,
-    ) -> Result<arkret_models_kernel::session_grants::SessionBudgetCheck, Self::Error> {
-        use arkret_models_kernel::session_grants::SessionBudgetCheck;
-        horme::transaction(self.conn, async move |conn| {
-            lock_session_grant_subject(conn, &grant.issuer_id, &grant.subject_id).await?;
-            let Some(live) =
-                load_grant_by_protocol_id_for_update(conn, &grant.issuer_id, &grant.grant_id)
-                    .await?
-            else {
-                return Ok(SessionBudgetCheck::Inactive);
-            };
-            let now = arkret_canonical::Timestamp::from_microsecond(clock.now().as_microsecond())
-                .ok()
-                .ok_or_else(DatabaseError::invalid_operation)?;
-            if live.lifecycle_state == SessionGrantLifecycleState::Active
-                && live.revoked_at.is_none()
-                && now < live.metadata.not_before
-            {
-                return Ok(SessionBudgetCheck::Unknown);
-            }
-            if !live.is_active(clock)
-                || live.metadata.account_id != operation.account_id
-                || live.audience_id != operation.audience_id
-                || live.issuer_id != operation.grant.issuer_id
-            {
-                return Ok(SessionBudgetCheck::Inactive);
-            }
-            if live.grant_id != operation.grant.id {
-                return Ok(SessionBudgetCheck::Inactive);
-            }
-            let Some(started_at) = PgOAuthSessionGrantRepository::new(conn)
-                .original_session_start(live.id)
-                .await?
-            else {
-                return Ok(SessionBudgetCheck::Unknown);
-            };
-            if now < started_at {
-                return Ok(SessionBudgetCheck::Unknown);
-            }
-            Ok(SessionBudgetCheck::Current {
-                operation: Box::new(operation.clone()),
-                started_at,
-                checked_at: now,
-                expires_at: live.expires_at,
-            })
-        })
-        .await
+        load_grant_by_protocol_id(self.protection, self.conn, issuer_id, grant_id).await
     }
 
     #[tracing::instrument(name = "db.oauth_session_grant.lookup_by_secret", skip_all, err)]
@@ -1735,14 +1747,13 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let row = oauth_session_grants::table
             .filter(oauth_session_grants::issuer_id.eq(issuer_id))
             .filter(oauth_session_grants::credential_digest.eq(digest.to_vec()))
-            .filter(oauth_session_grants::session_grant.eq(secret.as_str()))
             .select(SessionGrantLookup::as_select())
             .first::<SessionGrantLookup>(self.conn)
             .await
             .optional()?;
-        row.map(SessionGrant::try_from)
-            .transpose()
-            .map_err(Into::into)
+        // Digest selects a candidate only. Authorization always compares the exact original.
+        let grant = row.map(|row| row.open(self.protection)).transpose()?;
+        Ok(grant.filter(|grant| grant.session_grant == *secret))
     }
 
     #[tracing::instrument(name = "db.oauth_session_grant.list", skip_all, err)]
@@ -1763,7 +1774,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let edges = query.load::<SessionGrantLookup>(self.conn).await?;
         pagination
             .process(edges)
-            .try_map(SessionGrant::try_from)
+            .try_map(|row| row.open(self.protection))
             .map_err(Into::into)
     }
 
@@ -1889,12 +1900,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .get_result(self.conn)
         .await?;
 
-        diesel::sql_query(
-            "DELETE FROM oauth_session_budget_lineages l WHERE NOT EXISTS
-            (SELECT 1 FROM oauth_session_budget_members m WHERE m.root_row=l.root_row)",
-        )
-        .execute(self.conn)
-        .await?;
         Ok((res.count.try_into().unwrap_or(usize::MAX), res.last_ts))
     }
 }

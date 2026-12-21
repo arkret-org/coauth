@@ -76,6 +76,7 @@ use crate::user::{
 /// diesel-async deadpool connection pool.
 #[derive(Clone)]
 pub struct PgRepositoryFactory {
+    protection: crate::session_grant_protection::GrantProtection,
     pool: Pool<AsyncPgConnection>,
 }
 
@@ -84,13 +85,25 @@ impl PgRepositoryFactory {
     /// pool.
     #[must_use]
     pub fn new(pool: Pool<AsyncPgConnection>) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            protection: Default::default(),
+        }
+    }
+
+    /// Bind grant and recovery ledgers to the configured Account Authority key.
+    /// A factory without this key cannot open or create protected originals.
+    #[must_use]
+    pub fn with_grant_encrypter(mut self, key: &coauth_keyring::Encrypter) -> Self {
+        self.protection = crate::session_grant_protection::GrantProtection::new(key);
+        self
     }
 
     /// Keep acquisition, schedule advancement and retries on a single transaction.
     pub async fn try_queue_leader(&self) -> Result<Option<BoxRepository>, RepositoryError> {
         let conn = crate::pool::get_connection(&self.pool).await?;
         let mut repo = PgRepository::transaction(conn).await?;
+        repo.protection = self.protection.clone();
         if !repo.try_queue_leadership().await? {
             repo.boxed().cancel().await?;
             return Ok(None);
@@ -114,7 +127,9 @@ impl PgRepositoryFactory {
 #[async_trait]
 impl RepositoryFactory for PgRepositoryFactory {
     async fn read(&self) -> Result<BoxRepository, RepositoryError> {
-        Ok(PgRepository::from_pool(self.pool.clone()).boxed())
+        let mut repo = PgRepository::from_pool(self.pool.clone());
+        repo.protection = self.protection.clone();
+        Ok(repo.boxed())
     }
 
     async fn create(&self) -> Result<BoxRepository, RepositoryError> {
@@ -123,7 +138,7 @@ impl RepositoryFactory for PgRepositoryFactory {
             .await
             .map_err(RepositoryError::from)?;
 
-        let repo = tokio::time::timeout(
+        let mut repo = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             PgRepository::transaction(conn),
         )
@@ -135,6 +150,7 @@ impl RepositoryFactory for PgRepositoryFactory {
         })?
         .map_err(RepositoryError::from)?;
 
+        repo.protection = self.protection.clone();
         let repo = repo.boxed();
 
         // Measure the time it took to create the connection
@@ -155,6 +171,7 @@ impl RepositoryFactory for PgRepositoryFactory {
 /// connection is detached from the pool and closed, so PostgreSQL rolls back
 /// the transaction before another checkout can observe it.
 pub struct PgRepository {
+    protection: crate::session_grant_protection::GrantProtection,
     conn: crate::pool::PgConnection,
     transaction_open: bool,
 }
@@ -167,6 +184,7 @@ impl PgRepository {
     pub fn new(conn: PooledConnection<AsyncPgConnection>) -> Self {
         Self {
             conn: crate::pool::PgConnection::Transaction(Some(Box::new(conn))),
+            protection: Default::default(),
             transaction_open: false,
         }
     }
@@ -176,6 +194,7 @@ impl PgRepository {
     pub fn from_pool(pool: Pool<AsyncPgConnection>) -> Self {
         Self {
             conn: crate::pool::PgConnection::Queries(horme::Db::new(pool)),
+            protection: Default::default(),
             transaction_open: false,
         }
     }
@@ -288,6 +307,15 @@ macro_rules! pg_repository_access {
         impl RepositoryAccess for PgRepository {
             type Error = DatabaseError;
 
+            fn account_handoff<'c>(&'c mut self) -> Box<dyn AccountHandoffRepository<Error=Self::Error>+'c>{
+                Box::new(PgAccountHandoffRepository::new(&mut self.conn).with_protection(&self.protection))
+            }
+            fn oauth_session_grant<'c>(&'c mut self) -> Box<dyn SessionGrantRepository<Error = Self::Error> + 'c> {
+                Box::new(PgOAuthSessionGrantRepository::new(&mut self.conn, &self.protection))
+            }
+            fn recovery_authority<'c>(&'c mut self) -> Box<dyn RecoveryAuthorityRepository<Error = Self::Error> + 'c> {
+                Box::new(PgRecoveryAuthorityRepository::new(&mut self.conn, &self.protection))
+            }
             $(
                 fn $name<'c>(&'c mut self)
                 -> Box<dyn $($repo)::+ <Error = Self::Error> + 'c> {
@@ -300,14 +328,12 @@ macro_rules! pg_repository_access {
 
 pg_repository_access! {
     account: AccountRepository => PgAccountRepository,
-    account_handoff: AccountHandoffRepository => PgAccountHandoffRepository,
     account_status_ledger: AccountStatusLedgerRepository => PgAccountStatusLedgerRepository,
     agent_session_proof_replay: AgentSessionProofReplayRepository => PgAgentSessionProofReplayRepository,
     organization_control: OrganizationControlRepository => PgOrganizationControlRepository,
     verified_did_binding: VerifiedDidBindingRepository => PgVerifiedDidBindingRepository,
     dpop_replay: DpopReplayRepository => PgDpopReplayRepository,
     user_erasure_request: UserErasureRequestRepository => PgUserErasureRequestRepository,
-    recovery_authority: RecoveryAuthorityRepository => PgRecoveryAuthorityRepository,
     upstream_oauth_link: UpstreamOAuthLinkRepository => PgUpstreamOAuthLinkRepository,
     upstream_oauth_provider: UpstreamOAuthProviderRepository => PgUpstreamOAuthProviderRepository,
     upstream_oauth_session: UpstreamOAuthSessionRepository => PgUpstreamOAuthSessionRepository,
@@ -326,7 +352,6 @@ pg_repository_access! {
     oauth_client: OAuthClientRepository => PgOAuthClientRepository,
     oauth_authorization_grant: OAuthAuthorizationGrantRepository => PgOAuthAuthorizationGrantRepository,
     oauth_session: OAuthSessionRepository => PgOAuthSessionRepository,
-    oauth_session_grant: SessionGrantRepository => PgOAuthSessionGrantRepository,
     oauth_access_token: OAuthAccessTokenRepository => PgOAuthAccessTokenRepository,
     oauth_refresh_token: OAuthRefreshTokenRepository => PgOAuthRefreshTokenRepository,
     oauth_device_code_grant: OAuthDeviceCodeGrantRepository => PgOAuthDeviceCodeGrantRepository,

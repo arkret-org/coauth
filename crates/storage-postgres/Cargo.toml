@@ -40,6 +40,7 @@ coauth-account-types = { workspace = true }
 coauth-data = { workspace = true }
 coauth-iana = { workspace = true }
 coauth-jose = { workspace = true }
+coauth-keyring = { workspace = true }
 coauth-oauth-types = { workspace = true }
 crc = { workspace = true }
 diesel = { workspace = true }

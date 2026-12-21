@@ -1885,6 +1885,7 @@ dependencies = [
  "coauth-data",
  "coauth-iana",
  "coauth-jose",
+ "coauth-keyring",
  "coauth-oauth-types",
  "crc",
  "deadpool 0.13.0",

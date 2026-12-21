@@ -154,6 +154,7 @@ async fn seed_first_attempt(
             .iter()
             .map(|operation| operation.as_str().to_owned())
             .collect(),
+        session_anchor_at: not_before,
         not_before,
         expires_at,
         session_id: seed.session_id.clone(),
@@ -300,7 +301,8 @@ async fn old_request_waiting_for_the_business_lock_cannot_accept_after_expiry() 
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, _) = fixture();
     let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
@@ -345,7 +347,8 @@ async fn accepted_before_the_expiry_probe_replays_original_bytes_after_old_pop_e
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, completion) = fixture();
     let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
@@ -502,7 +505,8 @@ async fn late_business_lock_cannot_extend_handoff_even_while_inner_pop_is_valid(
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, _) = fixture();
     let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
@@ -575,7 +579,8 @@ async fn revoked_handoff_during_business_lock_wait_is_not_fresh_authentication()
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, _) = fixture();
     let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
@@ -688,7 +693,8 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     for (case, decision, expected_code) in [
         (1, "revoked", arkret_wire::ErrorCode::DEVICE_REVOKED),
         (
@@ -889,7 +895,8 @@ async fn accepted_replay_handoff_remains_fresh_without_readmitting_the_historica
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, _) = fixture();
     let clock = MockClock::new(request.accepted_device_possession_proof.issued_at);
     let handoff = seed_handoff(
@@ -937,7 +944,8 @@ async fn first_commit_waits_past_qualification(delta: jiff::SignedDuration) {
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, completion) = fixture();
     let issuer = fixture_issuer();
     let clock = Arc::new(MockClock::new(
@@ -1141,7 +1149,8 @@ async fn final_handoff_row_wait_requires_a_new_clock_and_rollback_before_pop_ren
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, _) = fixture();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,
@@ -1285,7 +1294,8 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, completion) = fixture();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,
@@ -1424,7 +1434,8 @@ async fn outer_expiry_while_waiting_for_jti(accepted_history: bool) {
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone());
+    let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let (request, completion) = fixture();
     let clock = Arc::new(MockClock::new(
         request.accepted_device_possession_proof.issued_at,

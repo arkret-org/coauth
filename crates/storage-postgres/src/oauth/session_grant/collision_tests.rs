@@ -150,6 +150,7 @@ fn metadata(operation: &SessionGrantOperation) -> SessionGrantMetadata {
         audience_id: issuer("station"),
         device_id: Some(device.clone()),
         scopes: vec!["ak.message.read".into()],
+        session_anchor_at: operation.grant_not_before.unwrap(),
         not_before: operation.grant_not_before.unwrap(),
         expires_at: operation.grant_expires_at.unwrap(),
         session_id: operation.session_id.clone().unwrap(),
@@ -246,7 +247,8 @@ async fn pending_and_issued_allocations_fence_both_id_and_ascii_secret_digest() 
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = crate::PgRepositoryFactory::new(pool.clone());
+    let factory = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = MockClock::default();
     let issuer = issuer("issuer");
     let original = reserve(
@@ -297,11 +299,84 @@ async fn pending_and_issued_allocations_fence_both_id_and_ascii_secret_digest() 
 }
 
 #[tokio::test]
+async fn issuer_originals_are_sealed_and_require_the_same_runtime_key_after_restart() {
+    let Some(pool) = crate::test_utils::setup_test_pool().await else {
+        return;
+    };
+    let key = coauth_keyring::Encrypter::new(&[0x42; 32]);
+    let factory = crate::PgRepositoryFactory::new(pool.clone()).with_grant_encrypter(&key);
+    let clock = MockClock::default();
+    let op = reserve(
+        &factory,
+        &mut Candidates::new(20),
+        &clock,
+        &issuer("sealed"),
+        "issued",
+    )
+    .await;
+    let grant = commit(&factory, &op, &clock).await;
+    let mut conn = crate::pool::get_connection(&pool).await.unwrap();
+    let (intent, reserved, outcome) = oauth_session_grant_operations::table
+        .find(Uuid::from(op.id))
+        .select((
+            oauth_session_grant_operations::canonical_intent,
+            oauth_session_grant_operations::reserved_session_grant,
+            oauth_session_grant_operations::canonical_outcome,
+        ))
+        .first::<(Option<Vec<u8>>, Option<String>, Option<Vec<u8>>)>(&mut *conn)
+        .await
+        .unwrap();
+    let credential = oauth_session_grants::table
+        .find(Uuid::from(grant.id))
+        .select(oauth_session_grants::session_grant)
+        .first::<String>(&mut *conn)
+        .await
+        .unwrap();
+    drop(conn);
+    assert!(intent.unwrap().starts_with(b"sg1:"));
+    assert!(outcome.unwrap().starts_with(b"sg1:"));
+    assert!(credential.starts_with("sg1:"));
+    assert!(reserved.is_some_and(|value| value.starts_with("sg1:") && value != credential));
+    for factory in [
+        crate::PgRepositoryFactory::new(pool.clone()),
+        crate::PgRepositoryFactory::new(pool.clone())
+            .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x43; 32])),
+    ] {
+        let mut repo = factory.read().await.unwrap();
+        assert!(
+            repo.oauth_session_grant()
+                .lookup_by_secret(&grant.issuer_id, &grant.session_grant)
+                .await
+                .is_err()
+        );
+        repo.cancel().await.unwrap();
+    }
+    let mut repo = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&key)
+        .read()
+        .await
+        .unwrap();
+    let restored = repo
+        .oauth_session_grant()
+        .lookup_by_secret(&grant.issuer_id, &grant.session_grant)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(restored.session_grant == grant.session_grant);
+    assert_eq!(
+        restored.metadata.session_anchor_at,
+        grant.metadata.not_before
+    );
+    repo.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn issuer_namespaces_allow_the_same_candidate_without_changing_exact_material() {
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = crate::PgRepositoryFactory::new(pool.clone());
+    let factory = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = MockClock::default();
     let first = reserve(
         &factory,
@@ -345,7 +420,8 @@ async fn exact_pending_replay_conflict_and_evicted_retry_never_draw_new_entropy(
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = crate::PgRepositoryFactory::new(pool.clone());
+    let factory = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = MockClock::default();
     let issuer = issuer("issuer");
     let original = reserve(&factory, &mut Candidates::new(31), &clock, &issuer, "exact").await;
@@ -428,7 +504,8 @@ async fn concurrent_new_requests_have_one_owner_per_candidate_and_exact_request(
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = crate::PgRepositoryFactory::new(pool.clone());
+    let factory = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = MockClock::default();
     let issuer = issuer("issuer");
     let mut left = Candidates::new(41);
@@ -453,7 +530,8 @@ async fn collision_retry_exhaustion_does_not_persist_a_poisoned_request_seed() {
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = crate::PgRepositoryFactory::new(pool.clone());
+    let factory = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = MockClock::default();
     let issuer = issuer("issuer");
     let original = reserve(&factory, &mut Candidates::new(51), &clock, &issuer, "owner").await;
@@ -517,7 +595,8 @@ async fn concurrent_exact_identity_reuses_the_winning_seed_and_outcome_namespace
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = crate::PgRepositoryFactory::new(pool.clone());
+    let factory = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = MockClock::default();
     let issuer = issuer("issuer");
     let issue = |seed| {
@@ -566,7 +645,8 @@ async fn every_grant_commit_remains_exactly_bound_to_its_reserved_material() {
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
-    let factory = crate::PgRepositoryFactory::new(pool.clone());
+    let factory = crate::PgRepositoryFactory::new(pool.clone())
+        .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     let clock = MockClock::default();
     let issuer = issuer("issuer");
     let operation = reserve(
@@ -687,7 +767,8 @@ mod admission_deadlines {
         let Some(pool) = crate::test_utils::setup_test_pool().await else {
             return;
         };
-        let factory = crate::PgRepositoryFactory::new(pool.clone());
+        let factory = crate::PgRepositoryFactory::new(pool.clone())
+            .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
         for predecessor_row_lock in [false, true] {
             let clock = Arc::new(MockClock::default());
             let issuer = issuer(if predecessor_row_lock {
@@ -803,7 +884,8 @@ mod admission_deadlines {
         let Some(pool) = crate::test_utils::setup_test_pool().await else {
             return;
         };
-        let factory = crate::PgRepositoryFactory::new(pool.clone());
+        let factory = crate::PgRepositoryFactory::new(pool.clone())
+            .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
         let clock = MockClock::default();
         let original = reserve(
             &factory,

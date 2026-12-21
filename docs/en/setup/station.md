@@ -85,7 +85,6 @@ Both directions use the same `Authorization: Bearer` credential for this Station
 | --- | --- | --- |
 | Coland → Coauth | `/_coauth/internal/session-grants/introspect` | Inspect a session grant |
 | Coland → Coauth | `/_coauth/internal/auth-sessions/logout` | Terminate the authentication session |
-| Coland → Coauth | `/_coauth/internal/session-budgets/check` | Read the original session start for one Realm operation |
 | Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | Issue a controller account attestation |
 | Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | Resolve a pairing token |
 | Coland → Coauth | `/_coauth/internal/device-pairing/status-queries` | Read pairing status |
@@ -96,7 +95,11 @@ Both directions use the same `Authorization: Bearer` credential for this Station
 | Coauth → Coland | `/_coland/account-authority/agent-session-authority/read` | Qualify Agent scope using the reserved session start on issue and the original session start on refresh |
 | Coauth → Coland | `/_coland/gate/account/project` | Project the verified account and primary localpart atomically |
 
-The internal Bearer identifies the calling Station binding. Each operation retains its grant audience, device possession and signed-object checks where applicable. Introspection also accepts appropriately scoped access tokens.
+The internal Bearer identifies the calling Station binding. Each operation retains its grant audience, device possession and signed-object checks where applicable. For introspection, Coauth also verifies a Station signature with the current WebVH-authorized `#station-signing` key. Coland verifies the signed HTTP 200 body with the delegated `#account-authority` key before using any metadata. Keep the method, path, authorization, signature headers and exact body bytes intact through proxies. Allow at most 30 seconds of clock skew. A retry needs a new delivery signature. PostgreSQL retains the signed nonce digest for 90 seconds.
+
+Admission uses the exact credential and its audience. An ID lookup cannot authorize a request. The signed metadata carries `session_anchor_at` unchanged through every rotation. Refresh cannot extend a time-limited authorization by starting a new session clock.
+
+Keep Coauth’s existing encryption key across restarts. It protects exact credentials, reservations, intents and responses in the issuer and recovery ledgers. A missing or mismatched key prevents recovery of the originals. The updated initial schema requires a fresh pre-release database. Keep each process’s keys and database separate.
 
 Upgrade the two components together so both ends of account projection and primary localpart writes switch to the existing internal credential. Device refresh uses current-device/check. Coland separately exposes a device signing-key directory. The previously documented capability fanout has no production route.
 
