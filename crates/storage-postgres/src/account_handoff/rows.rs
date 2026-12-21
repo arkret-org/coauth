@@ -92,10 +92,6 @@ pub(super) struct HandoffRow {
 
 #[derive(QueryableByName)]
 pub(super) struct DevicePairingPendingRow {
-    #[diesel(sql_type = Nullable<Jsonb>)]
-    pub(super) candidate_pop: Option<serde_json::Value>,
-    #[diesel(sql_type = Nullable<Text>)]
-    pub(super) claimed_by_device_id: Option<String>,
     #[diesel(sql_type = Text)]
     pub(super) device_pairing_request_id: String,
     #[diesel(sql_type = Text)]
@@ -118,10 +114,14 @@ pub(super) struct DevicePairingPendingRow {
     pub(super) account_id: Option<serde_json::Value>,
     #[diesel(sql_type = Nullable<Jsonb>)]
     pub(super) target_proof: Option<serde_json::Value>,
+    #[diesel(sql_type = Nullable<Jsonb>)]
+    pub(super) candidate_pop: Option<serde_json::Value>,
     #[diesel(sql_type = Nullable<Text>)]
     pub(super) finalize_request_digest: Option<String>,
     #[diesel(sql_type = Nullable<Bytea>)]
     pub(super) finalize_outcome: Option<Vec<u8>>,
+    #[diesel(sql_type = Nullable<Text>)]
+    pub(super) claimed_by_device_id: Option<String>,
     #[diesel(sql_type = Nullable<Text>)]
     pub(super) admission_state: Option<String>,
     #[diesel(sql_type = Nullable<Jsonb>)]

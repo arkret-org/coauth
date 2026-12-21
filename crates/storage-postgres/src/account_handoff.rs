@@ -1213,11 +1213,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let row = diesel::sql_query(
             "SELECT device_pairing_request_id, pairing_code, new_device_public_key, client_nonce, \
              display_name, device_metadata, gate_audience_uri, server_nonce, state, account_id, \
-             target_proof, finalize_request_digest, finalize_outcome, admission_state, \
+             target_proof, candidate_pop, finalize_request_digest, finalize_outcome, \
+             claimed_by_device_id, admission_state, \
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_pop, claimed_by_device_id, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, expires_at \
              FROM device_pairing_pending WHERE device_pairing_request_id = $1",
         )
         .bind::<Text, _>(request_id.as_str())
@@ -1235,11 +1236,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let row = diesel::sql_query(
             "SELECT device_pairing_request_id, pairing_code, new_device_public_key, client_nonce, \
              display_name, device_metadata, gate_audience_uri, server_nonce, state, account_id, \
-             target_proof, finalize_request_digest, finalize_outcome, admission_state, \
+             target_proof, candidate_pop, finalize_request_digest, finalize_outcome, \
+             claimed_by_device_id, admission_state, \
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_pop, claimed_by_device_id, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, expires_at \
              FROM device_pairing_pending WHERE pairing_code = $1 AND retained_until > $2 FOR UPDATE",
         )
         .bind::<Text, _>(pairing_code.as_str())
@@ -1467,11 +1469,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let row = diesel::sql_query(
             "SELECT device_pairing_request_id, pairing_code, new_device_public_key, client_nonce, \
              display_name, device_metadata, gate_audience_uri, server_nonce, state, account_id, \
-             target_proof, finalize_request_digest, finalize_outcome, admission_state, \
+             target_proof, candidate_pop, finalize_request_digest, finalize_outcome, \
+             claimed_by_device_id, admission_state, \
              admission_approving_account_id, admission_approving_device_id, admission_request_digest, \
              admission_request_bytes, admission_authorize_event_bytes, admission_authorize_event_id, \
              admission_recorded_commit_bytes, admission_recorded_commit_digest, \
-             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, candidate_pop, claimed_by_device_id, expires_at \
+             admission_terminal_outcome_bytes, authorized_device_id, authorized_event_ref, expires_at \
              FROM device_pairing_pending WHERE device_pairing_request_id = $1 FOR UPDATE",
         )
         .bind::<Text, _>(request_id.as_str())

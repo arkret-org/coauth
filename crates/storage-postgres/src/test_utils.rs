@@ -57,13 +57,7 @@ pub fn principal_registration_anchor_fixture(
 /// when the owning session closes, so the guard needs no async drop.
 const TEST_DATABASE_ADVISORY_LOCK_KEY: i64 = 0x0063_6f61_7574_68db;
 
-/// Fingerprint every migration in application order, including upgrades from older schemas.
-const MIGRATION_SQL: &str = concat!(
-    include_str!("../migrations/00000000000000_initial/up.sql"),
-    include_str!("../migrations/20261216000001_pairing_claimant/up.sql"),
-    include_str!("../migrations/20261216000002_handoff_operations/up.sql"),
-    include_str!("../migrations/20261216000003_pairing_candidate/up.sql"),
-);
+const MIGRATION_SQL: &str = include_str!("../migrations/00000000000000_initial/up.sql");
 
 /// Exclusive handle on the shared test database.
 ///
