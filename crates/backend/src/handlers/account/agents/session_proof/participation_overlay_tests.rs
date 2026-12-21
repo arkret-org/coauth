@@ -31,10 +31,9 @@ async fn authenticated_owner_read_replaces_observation_and_rejects_wrong_agent()
         .and(path("/_coland/account-authority/agent-participation/read"))
         .and(header("authorization", "Bearer owner-credential"))
         .and(body_json(&accounts))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(serde_json::json!({"agent_id":agent,"participation_entries":[]})),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"agent_id":agent,"participation_entries":[],"has_more":false}),
+        ))
         .expect(1)
         .mount(&server)
         .await;
@@ -47,11 +46,22 @@ async fn authenticated_owner_read_replaces_observation_and_rejects_wrong_agent()
     );
     server.reset().await;
     Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"agent_id":controller,"participation_entries":[]}),
-            ),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"agent_id":controller,"participation_entries":[],"has_more":false}),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert!(
+        fetch_agent_participation_overlay(&client, &config, &agent, &controller)
+            .await
+            .is_err()
+    );
+    server.reset().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "agent_id": agent, "participation_entries": [], "has_more": true, "next_cursor": "another-page"
+        })))
         .expect(1)
         .mount(&server)
         .await;

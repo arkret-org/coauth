@@ -82,6 +82,8 @@ pub async fn fetch_agent_participation_overlay(
         .await.map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
     let mut scopes = BTreeSet::new();
     if &outcome.agent_id != agent
+        || outcome.has_more
+        || outcome.next_cursor.is_some()
         || outcome
             .participation_entries
             .iter()
