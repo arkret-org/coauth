@@ -7,7 +7,6 @@ use coauth_data::{BoxRepository, UrlBuilder};
 use coauth_keyring::Keyring;
 use thiserror::Error;
 
-use crate::services::did_binding_proof::verify_detached_jws_with_sdk;
 use crate::services::did_resolver::{DidResolveError, DidResolverService};
 
 #[derive(Debug, Error)]
@@ -92,12 +91,15 @@ pub async fn verify_erasure_receipt(
             return Err(ErasureReceiptVerificationError::NoVerificationMethod);
         }
 
-        let verified =
-            verify_detached_jws_with_sdk(&proof.signature, &proof_payload, verification_methods)
-                .map_err(|_| ErasureReceiptVerificationError::NoValidIssuerProof)?;
-        if verified != proof.verification_method {
-            return Err(ErasureReceiptVerificationError::NoValidIssuerProof);
-        }
+        arkret_identity::verify_native_with_document_relationship(
+            &proof_payload,
+            &proof.signature,
+            &proof.verification_method,
+            &controller,
+            &resolution.document,
+            arkret_identity::DidVerificationRelationship::AssertionMethod,
+        )
+        .map_err(|_| ErasureReceiptVerificationError::NoValidIssuerProof)?;
     }
     Ok(())
 }

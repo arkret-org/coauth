@@ -117,13 +117,7 @@ async fn enforce_identity_resolution_rate_limit(
     limiter
         .check_identity_resolution(requester)
         .await
-        .map_err(|error| {
-            ArkretRouteError::coded(
-                StatusCode::TOO_MANY_REQUESTS,
-                arkret_wire::ErrorCode::RATE_LIMITED,
-                error.to_string(),
-            )
-        })
+        .map_err(|_| ArkretRouteError::rate_limited("identity resolution rate limited", 1_000))
 }
 
 fn parse_did_field(field: &str, value: String) -> Result<Did, ArkretRouteError> {

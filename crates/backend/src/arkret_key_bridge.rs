@@ -53,7 +53,7 @@ pub(crate) fn sdk_detached_jws_for_test(seed: &[u8; 32], key_id: &str, payload: 
 pub fn sdk_verifying_key_from_public_key_bytes(
     public_key: &[u8; 32],
 ) -> Result<SdkVerifyingKey, MalformedEd25519PublicKey> {
-    SdkVerifyingKey::from_bytes(public_key).map_err(|_| MalformedEd25519PublicKey)
+    arkret_signatures::native_ed25519_key(public_key).map_err(|_| MalformedEd25519PublicKey)
 }
 
 /// Validates the JOSE public-key bytes at the protocol boundary.
@@ -160,24 +160,19 @@ mod tests {
 
     #[test]
     fn public_key_parser_preserves_validation() {
-        // Exercise public-key decoding across a deterministic sample of compressed points.
-        let mut state = 0x2545_f491_4f6c_dd1d_u64;
-        for _ in 0..512 {
-            let mut candidate = [0_u8; 32];
-            for chunk in candidate.as_chunks_mut::<8>().0 {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                *chunk = state.to_le_bytes();
-            }
+        let mut identity = [0u8; 32];
+        identity[0] = 1;
+        assert!(ed25519_dalek::VerifyingKey::from_bytes(&identity).is_ok());
+        assert!(sdk_verifying_key_from_public_key_bytes(&identity).is_err());
+        for seed in 0..16 {
+            let key = sdk_signing_key_from_seed_bytes(&[seed; 32]).verifying_key();
             assert_eq!(
-                ed25519_dalek::VerifyingKey::from_bytes(&candidate).is_ok(),
-                sdk_verifying_key_from_public_key_bytes(&candidate).is_ok(),
-                "generations disagree on {}",
-                hex::encode(candidate),
+                sdk_verifying_key_from_public_key_bytes(key.as_bytes()).unwrap(),
+                key
             );
         }
     }
+
     #[test]
     fn jose_and_sdk_signatures_match_the_fixed_compact_transcript() {
         use coauth_iana::jose::JsonWebSignatureAlg;

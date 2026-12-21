@@ -31,7 +31,7 @@ pub trait AccountAuthoritySigner: Send + Sync {
         realm: &RealmId,
         payload: &RealmOrganizationPayload,
     ) -> Result<SignatureMaterial, AuthoritySigningError>;
-    async fn account_status_jws(
+    async fn account_status_signature(
         &self,
         method: &DidUrl,
         record: &UnsignedAccountStatusRecord,
@@ -71,7 +71,7 @@ impl AccountAuthoritySigner for Keyring {
             .map_err(|e| AuthoritySigningError::InvalidMaterial(e.to_string()))
     }
 
-    async fn account_status_jws(
+    async fn account_status_signature(
         &self,
         method: &DidUrl,
         record: &UnsignedAccountStatusRecord,
@@ -83,7 +83,6 @@ impl AccountAuthoritySigner for Keyring {
         let binding = record
             .canonical_proof_binding_bytes(&metadata)
             .map_err(|e| AuthoritySigningError::InvalidMaterial(e.to_string()))?;
-        arkret_signatures::sign_ed25519_detached_jws(&key, &binding)
-            .map_err(|e| AuthoritySigningError::InvalidMaterial(e.to_string()))
+        Ok(arkret_signatures::sign_native_ed25519(&key, &binding))
     }
 }

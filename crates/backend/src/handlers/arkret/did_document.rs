@@ -16,7 +16,6 @@ use arkret_identity::test_material::{
 pub use arkret_models_identity::W3cDidDocument;
 use arkret_signatures::proof::PublicKeyMaterial;
 use coauth_jose::jwk::{JsonWebKeyPublicParameters, PublicJsonWebKey};
-use ed25519_dalek::VerifyingKey;
 use serde_json::Value;
 
 /// Failure returned before resolved key material may become a formal
@@ -117,7 +116,7 @@ pub fn verification_method_jwk(method: &Value) -> Result<PublicJsonWebKey, Strin
     let bytes = verification_method_material(method)?
         .ed25519_bytes()
         .map_err(|error| format!("publicKeyMultibase is invalid: {error}"))?;
-    let verifying_key = VerifyingKey::from_bytes(&bytes)
+    let verifying_key = arkret_signatures::native_ed25519_key(&bytes)
         .map_err(|error| format!("publicKeyMultibase is invalid: {error}"))?;
     Ok(PublicJsonWebKey::new(JsonWebKeyPublicParameters::from(
         &verifying_key,

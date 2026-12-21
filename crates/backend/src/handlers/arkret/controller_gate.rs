@@ -1,6 +1,6 @@
 //! Durable Account Authority controller-lifecycle gate issuance.
 use arkret_models_identity::agent_signer_evidence::{
-    AgentDetachedJws, ControllerAccountEligibility, ControllerAccountGateAttestation,
+    AgentAttestationProof, ControllerAccountEligibility, ControllerAccountGateAttestation,
     ControllerAccountGateAttestationIssueResponseBody, ControllerAccountGateBasis,
     ControllerAccountGateIssuanceInput, ControllerAccountStatus,
 };
@@ -213,8 +213,8 @@ pub async fn issue_controller_gate_attestation(
             .map_err(|error| ArkretRouteError::Internal(std::io::Error::other(error).into()))?,
         issued_at: now,
         expires_at,
-        proof: AgentDetachedJws {
-            jws: NonEmptyString::new("pending".to_owned())
+        proof: AgentAttestationProof {
+            signature: NonEmptyString::new("A".repeat(86))
                 .map_err(|error| ArkretRouteError::Internal(std::io::Error::other(error).into()))?,
         },
     };

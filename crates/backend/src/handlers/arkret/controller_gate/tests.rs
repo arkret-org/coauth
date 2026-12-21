@@ -26,8 +26,8 @@ fn attestation() -> ControllerAccountGateAttestation {
         verification_method: DidUrl::new("did:web:authority.example#account-authority").unwrap(),
         issued_at: "2026-09-16T00:00:00.000Z".parse().unwrap(),
         expires_at: "2026-09-16T00:05:00.000Z".parse().unwrap(),
-        proof: AgentDetachedJws {
-            jws: NonEmptyString::new("pending".to_owned()).unwrap(),
+        proof: AgentAttestationProof {
+            signature: NonEmptyString::new("A".repeat(86)).unwrap(),
         },
     };
     gate.basis_digest = gate.expected_basis_digest().unwrap();

@@ -184,7 +184,7 @@ impl StationTrustResolver {
                 method.as_str(),
             )
             .ok()?;
-            ed25519_dalek::VerifyingKey::from_bytes(&material.public_key.ed25519_bytes().ok()?).ok()
+            arkret_signatures::native_ed25519_key(&material.public_key.ed25519_bytes().ok()?).ok()
         })();
         self.write_verified_pin(
             endpoint,

@@ -215,14 +215,9 @@ fn handle_claim_proof(
         signature: None,
         jws: None,
     };
-    let detached_jws = arkret_signatures::jws::sign_jws_ed25519(
-        &handle_claim_proof_signing_bytes(&proof)?,
+    proof.signature = Some(arkret_signatures::sign_native_ed25519(
         signing_key,
-    )
-    .map_err(|error| SessionGrantError::Other(anyhow::anyhow!(error)))?;
-    let (_, raw_signature) = detached_jws.split_once("..").ok_or_else(|| {
-        SessionGrantError::Other(anyhow::anyhow!("invalid detached JWS signature format"))
-    })?;
-    proof.signature = Some(raw_signature.to_owned());
+        &handle_claim_proof_signing_bytes(&proof)?,
+    ));
     Ok(proof)
 }

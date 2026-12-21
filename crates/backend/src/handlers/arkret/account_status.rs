@@ -108,7 +108,7 @@ pub async fn resolve_account_status(
         key_id.as_str(),
     )
     .map_err(|_| not_found())?;
-    let public_key = ed25519_dalek::VerifyingKey::from_bytes(
+    let public_key = arkret_signatures::native_ed25519_key(
         &resolved_key
             .public_key
             .ed25519_bytes()

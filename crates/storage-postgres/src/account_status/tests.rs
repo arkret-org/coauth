@@ -121,7 +121,7 @@ async fn gate_stable_absence_blocks_first_append_until_transaction_finishes() {
 #[tokio::test]
 async fn gate_exact_signed_replay_survives_new_status_head_and_changed_intent_refuses() {
     use arkret_models_identity::agent_signer_evidence::{
-        AgentDetachedJws, ControllerAccountEligibility, ControllerAccountGateAttestation,
+        AgentAttestationProof, ControllerAccountEligibility, ControllerAccountGateAttestation,
         ControllerAccountGateAttestationIssueResponseBody, ControllerAccountGateBasis,
         ControllerAccountStatus,
     };
@@ -177,8 +177,8 @@ async fn gate_exact_signed_replay_survives_new_status_head_and_changed_intent_re
         .unwrap(),
         issued_at: now,
         expires_at: now + jiff::SignedDuration::from_mins(5),
-        proof: AgentDetachedJws {
-            jws: arkret_wire::NonEmptyString::new("pending".to_owned()).unwrap(),
+        proof: AgentAttestationProof {
+            signature: arkret_wire::NonEmptyString::new("A".repeat(86)).unwrap(),
         },
     };
     let signer = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&[0x52; 32]);

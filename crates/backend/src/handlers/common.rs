@@ -528,27 +528,61 @@ pub fn extract_bound_activity_tracker(req: &Request, depot: &Depot) -> BoundActi
     activity_tracker.bind(ip)
 }
 
-fn infer_client_ip(req: &Request, trusted_proxies: &[ipnetwork::IpNetwork]) -> Option<IpAddr> {
-    let peers_from_header = req
-        .headers()
-        .get("x-forwarded-for")
-        .and_then(|value| value.to_str().ok())
-        .map(|value| value.split(',').filter_map(|v| v.trim().parse().ok()))
-        .into_iter()
-        .flatten();
+#[derive(Clone, Copy)]
+pub(crate) struct ObservedIp(pub Option<IpAddr>);
 
-    let peer_list: Vec<IpAddr> = peers_from_header
-        .map(|ip: IpAddr| ip.to_canonical())
-        .collect();
+pub(crate) fn infer_client_ip(
+    req: &Request,
+    trusted_proxies: &[ipnetwork::IpNetwork],
+) -> Option<IpAddr> {
+    if let Some(source) = req.extensions().get::<ObservedIp>() {
+        return source.0;
+    }
+    let peer = req.remote_addr().ip()?.to_canonical();
+    let trusted = |ip| trusted_proxies.iter().any(|network| network.contains(ip));
+    if !trusted(peer) {
+        return Some(peer);
+    }
+    let headers: Vec<_> = req.headers().get_all("x-forwarded-for").iter().collect();
+    for header in headers.into_iter().rev() {
+        for item in header.to_str().ok()?.rsplit(',') {
+            let ip = item.trim().parse::<IpAddr>().ok()?.to_canonical();
+            if !trusted(ip) {
+                return Some(ip);
+            }
+        }
+    }
+    None
+}
 
-    let fallback = peer_list.first().copied();
-
-    let client_ip = peer_list
-        .iter()
-        .rfind(|ip| !trusted_proxies.iter().any(|network| network.contains(**ip)))
-        .copied();
-
-    client_ip.or(fallback)
+#[cfg(test)]
+#[test]
+fn forwarded_source_requires_trusted_peer_and_unbroken_chain() {
+    let mut req = Request::new();
+    let trusted = ["10.0.0.0/8".parse().unwrap()];
+    req.headers_mut().insert(
+        "x-forwarded-for",
+        "203.0.113.7, 192.0.2.1, 10.0.0.2".parse().unwrap(),
+    );
+    *req.remote_addr_mut() = "198.51.100.1:80"
+        .parse::<std::net::SocketAddr>()
+        .unwrap()
+        .into();
+    assert_eq!(
+        infer_client_ip(&req, &trusted),
+        Some("198.51.100.1".parse().unwrap())
+    );
+    *req.remote_addr_mut() = "10.0.0.1:80"
+        .parse::<std::net::SocketAddr>()
+        .unwrap()
+        .into();
+    assert_eq!(
+        infer_client_ip(&req, &trusted),
+        Some("192.0.2.1".parse().unwrap())
+    );
+    req.headers_mut()
+        .insert("x-forwarded-for", "203.0.113.7, bad".parse().unwrap());
+    assert_eq!(infer_client_ip(&req, &trusted), None);
 }
 
 // ── Cookie jar extraction helper ───────────────────────────────

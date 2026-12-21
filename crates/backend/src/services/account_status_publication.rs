@@ -183,9 +183,9 @@ pub(crate) async fn author_and_enqueue_prepared_transition(
     let metadata = unsigned
         .proof_metadata(method.clone())
         .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
-    let jws = signer.account_status_jws(method, &unsigned).await?;
+    let signature = signer.account_status_signature(method, &unsigned).await?;
     let proof = metadata
-        .finalize(jws)
+        .finalize(signature)
         .map_err(|error| AccountStatusPublicationError::InvalidBody(error.to_string()))?;
     let record = unsigned
         .attach_proof(proof)

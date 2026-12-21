@@ -177,7 +177,7 @@ test("S1 account → accepted PCR → signed Realm/Strand/Event → authenticate
     strand_id: strandId, track_name: "discussion", content: { kind: "ak.content.text", body: "rejected-invalid-proof" },
   } });
   const proof = invalid.producer_proof as Record<string, string>;
-  proof.jws = proof.jws.slice(0, -8) + "AAAAAAAA";
+  proof.signature = (proof.signature.startsWith("A") ? "B" : "A") + proof.signature.slice(1);
   const rejected = await rawSubmitSignedEventApi(request, token, invalid);
   await protocolRejection(rejected, 401, "signature_invalid");
   const after = await scanRealmStreamApi(request, token, realmId);

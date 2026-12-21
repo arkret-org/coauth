@@ -109,6 +109,56 @@ pub(crate) async fn arkret_request_id_middleware(
         .or_insert(header_value);
 }
 
+// Only live requests occupy this bounded table. A cancelled future drops
+// its permit just as a completed response does. Unknown peers share a bucket.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GateSlot(Option<std::net::IpAddr>, arkret_wire::ServiceOperationId);
+
+static ACTIVE_GATE_REQUESTS: std::sync::Mutex<Vec<GateSlot>> = std::sync::Mutex::new(Vec::new());
+
+struct GatePermit(GateSlot);
+
+impl GatePermit {
+    fn acquire(slot: GateSlot) -> Option<Self> {
+        let mut active = ACTIVE_GATE_REQUESTS.lock().ok()?;
+        let source_limit = if slot.0.is_some() { 8 } else { 4 };
+        if active.len() >= 128
+            || active.iter().filter(|s| s.1 == slot.1).count() >= 32
+            || active.iter().filter(|s| s.0 == slot.0).count() >= source_limit
+        {
+            return None;
+        }
+        active.push(slot);
+        Some(Self(slot))
+    }
+}
+
+impl Drop for GatePermit {
+    fn drop(&mut self) {
+        if let Ok(mut active) = ACTIVE_GATE_REQUESTS.lock()
+            && let Some(index) = active.iter().position(|s| *s == self.0)
+        {
+            active.swap_remove(index);
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn gate_capacity_releases_on_drop_and_separates_sources() {
+    let op = arkret_wire::ServiceOperationId::from_http_request(
+        "POST",
+        "/_arkret/gate/account/session-grants",
+    )
+    .unwrap();
+    let slot = GateSlot(Some("192.0.2.8".parse().unwrap()), op);
+    let mut held: Vec<_> = (0..8).map(|_| GatePermit::acquire(slot).unwrap()).collect();
+    assert!(GatePermit::acquire(slot).is_none());
+    assert!(GatePermit::acquire(GateSlot(Some("192.0.2.9".parse().unwrap()), op)).is_some());
+    held.pop();
+    assert!(GatePermit::acquire(slot).is_some());
+}
+
 #[handler]
 pub(crate) async fn arkret_operation_binding_middleware(
     req: &mut Request,
@@ -121,12 +171,28 @@ pub(crate) async fn arkret_operation_binding_middleware(
         return;
     }
 
-    if arkret_wire::ServiceOperationId::from_http_request(
-        req.method().as_str(),
-        deployment_relative_path(req, depot),
-    )
-    .is_some()
+    let relative = deployment_relative_path(req, depot);
+    if let Some(operation) =
+        arkret_wire::ServiceOperationId::from_http_request(req.method().as_str(), relative)
     {
+        let _permit =
+            if relative.starts_with("/_arkret/gate/") || relative.starts_with("/_arkret/open/") {
+                let source = req
+                    .extensions()
+                    .get::<crate::handlers::common::ObservedIp>()
+                    .and_then(|ip| ip.0);
+                let Some(permit) = GatePermit::acquire(GateSlot(source, operation)) else {
+                    res.render(crate::handlers::arkret::ArkretRouteError::rate_limited(
+                        "request budget exhausted",
+                        1_000,
+                    ));
+                    ctrl.skip_rest();
+                    return;
+                };
+                Some(permit)
+            } else {
+                None
+            };
         ctrl.call_next(req, depot, res).await;
         return;
     }
@@ -551,6 +617,21 @@ impl Handler for InjectAppState {
         res: &mut Response,
         ctrl: &mut FlowCtrl,
     ) {
+        let source = crate::handlers::common::infer_client_ip(req, &self.0.trusted_proxies);
+        req.extensions_mut()
+            .insert(crate::handlers::common::ObservedIp(source));
+        let names: Vec<_> = req
+            .headers()
+            .keys()
+            .filter(|name| {
+                matches!(name.as_str(), "forwarded" | "x-real-ip")
+                    || name.as_str().starts_with("x-forwarded-")
+            })
+            .cloned()
+            .collect();
+        for name in names {
+            req.headers_mut().remove(name);
+        }
         depot.insert("app_state", self.0.clone());
         ctrl.call_next(req, depot, res).await;
     }

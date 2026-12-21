@@ -699,7 +699,7 @@ fn verify_recovery(
         .map_err(|_| invalid_holder())?
         .try_into()
         .map_err(|_| invalid_holder())?;
-    let key = ed25519_dalek::VerifyingKey::from_bytes(&raw).map_err(|_| invalid_holder())?;
+    let key = arkret_signatures::native_ed25519_key(&raw).map_err(|_| invalid_holder())?;
     let signature = ed25519_dalek::Signature::from_slice(
         &B64::decode_vec(&body.signature).map_err(|_| invalid_holder())?,
     )
