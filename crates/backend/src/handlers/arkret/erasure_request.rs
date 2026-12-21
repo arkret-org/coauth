@@ -181,11 +181,10 @@ pub async fn request_account_erasure(
         None
     };
     let (account, session_id, holder, handoff, expected_principal, audience) =
-        if let Some(grant) = grant {
+        if let Some(grant) = grant.as_ref() {
             let claims = &grant.metadata;
             claims.validate()?;
-            if !grant.is_active(&*clock)
-                || grant.grant_id != claims.id
+            if grant.grant_id != claims.id
                 || grant.issuer_id != claims.issuer_id
                 || grant.subject_id != claims.account_id.principal_id
                 || grant.audience_id != claims.audience_id
@@ -245,7 +244,18 @@ pub async fn request_account_erasure(
         .lookup(session_id.ok_or_else(invalid_holder)?)
         .await?
         .ok_or_else(invalid_holder)?;
-    if session.user.id != account || session.finished_at.is_some() {
+    if session.user.id != account {
+        return Err(invalid_holder());
+    }
+    // Erasure closes both the grant and the browser session. Only after exact
+    // credential, holder and owner checks may we expose the lifecycle refusal.
+    if let Some(grant) = grant.as_ref() {
+        require_erasure_entry_status(&session.user)?;
+        if !grant.is_active(&*clock) {
+            return Err(invalid_holder());
+        }
+    }
+    if session.finished_at.is_some() {
         return Err(invalid_holder());
     }
     let last_authenticated_at = repo
