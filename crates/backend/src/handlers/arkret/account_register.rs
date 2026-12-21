@@ -830,6 +830,10 @@ pub async fn account_register_endpoint(
     let session_public_key: coauth_jose::jwk::PublicJsonWebKey =
         serde_json::from_str(initial.session_public_key.as_str())
             .map_err(|error| proof_invalid(error.to_string()))?;
+    // The request began before PCR acceptance. The first grant must be
+    // checked against the generation that actually exists after projection.
+    let grant_at = arkret_canonical::normalize_timestamp_canonical(clock.now());
+    require_current_authority_fresh(grant.expires_at, grant_at)?;
     let device_admission = acquire_private_current_device_admission(
         depot,
         &account_id,
@@ -838,7 +842,7 @@ pub async fn account_register_endpoint(
         None,
         None,
         request_digest.clone(),
-        now,
+        grant_at,
     )
     .await?;
     let admission_deadline = device_admission.expires_at().min(grant.expires_at);
@@ -880,9 +884,9 @@ pub async fn account_register_endpoint(
                 canonical_intent_digest: arkret_canonical::sha256_bytes(&canonical_intent),
                 canonical_intent: &canonical_intent,
                 target_session_grant_id: None,
-                grant_not_before: Some(now),
-                grant_expires_at: Some(now + depot.arkret_config()?.session_grant_ttl),
-                retained_until: now + jiff::SignedDuration::from_hours((7) * 24),
+                grant_not_before: Some(grant_at),
+                grant_expires_at: Some(grant_at + depot.arkret_config()?.session_grant_ttl),
+                retained_until: grant_at + jiff::SignedDuration::from_hours((7) * 24),
             },
         )
         .await?;

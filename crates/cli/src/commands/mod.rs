@@ -65,6 +65,10 @@ pub struct Options {
     #[arg(long, global = true)]
     no_env_overrides: bool,
 
+    /// PEM trust roots for verified outbound TLS, including with --no-env-overrides.
+    #[arg(long, global = true)]
+    tls_ca_file: Option<Utf8PathBuf>,
+
     /// Enable debug-only cotest endpoints
     #[arg(long, global = true)]
     enable_test_endpoints: bool,
@@ -109,6 +113,9 @@ impl Options {
             if enabled {
                 policy = policy.with_override(key, "1");
             }
+        }
+        if let Some(path) = &self.tls_ca_file {
+            policy = policy.with_override("SSL_CERT_FILE", path.as_str());
         }
         policy
     }

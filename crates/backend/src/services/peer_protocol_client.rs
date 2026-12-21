@@ -349,19 +349,23 @@ impl<'a> PeerProtocolClient<'a> {
                 DESTINATION_SERVICE_ID_HEADER.to_owned(),
                 self.identity.destination_id.to_string(),
             ),
-            (
-                HEADER_SOURCE_TRUST_DOMAIN.to_owned(),
-                self.source_trust_domain.to_string(),
-            ),
-            (
-                HEADER_DESTINATION_TRUST_DOMAIN.to_owned(),
-                self.destination_trust_domain.to_string(),
-            ),
         ];
-
+        let mut applicable_components = Vec::new();
+        if self.source_trust_domain != self.destination_trust_domain {
+            headers.extend([
+                (
+                    HEADER_SOURCE_TRUST_DOMAIN.to_owned(),
+                    self.source_trust_domain.to_string(),
+                ),
+                (
+                    HEADER_DESTINATION_TRUST_DOMAIN.to_owned(),
+                    self.destination_trust_domain.to_string(),
+                ),
+            ]);
+            applicable_components.extend(["source-trust-domain", "destination-trust-domain"]);
+        }
         let body_digest =
             body.map(|bytes| ContentDigest::compute(bytes, ContentDigestAlgorithm::Sha256));
-        let mut applicable_components = vec!["source-trust-domain", "destination-trust-domain"];
         if let Some(digest) = &body_digest {
             headers.push(("Content-Digest".to_owned(), digest.wire_value.clone()));
             applicable_components.push("content-digest");
@@ -609,6 +613,38 @@ mod tests {
 
     fn trust_domain() -> arkret_identifiers::TrustDomainId {
         arkret_identifiers::TrustDomainId::new("ak:trust_domain:auth.example".to_owned()).unwrap()
+    }
+
+    #[test]
+    fn same_domain_post_omits_both_trust_headers_and_signature_components() {
+        let base = Url::parse("https://server.example/").unwrap();
+        let client = reqwest::Client::new();
+        let keyring = test_keyring();
+        let mut target = station(base.clone());
+        target.trust_domain = Some(trust_domain().to_string());
+        let peer = PeerProtocolClient::new(
+            &target,
+            &client,
+            &keyring,
+            source_did(),
+            peer_identity(),
+            trust_domain(),
+        )
+        .unwrap();
+        let signed = peer
+            .signed_request(
+                "POST",
+                &base.join("/_arkret/peer/account-status").unwrap(),
+                ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
+                Some(b"{}"),
+                Some("idem-1"),
+            )
+            .unwrap();
+        assert!(!signed.headers.iter().any(|(name, value)| {
+            name.eq_ignore_ascii_case(HEADER_SOURCE_TRUST_DOMAIN)
+                || name.eq_ignore_ascii_case(HEADER_DESTINATION_TRUST_DOMAIN)
+                || (name.eq_ignore_ascii_case("signature-input") && value.contains("trust-domain"))
+        }));
     }
 
     #[test]

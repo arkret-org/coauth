@@ -16,7 +16,7 @@ pub struct RuntimeEnvironmentPolicy {
 
 impl RuntimeEnvironmentPolicy {
     /// Create a policy. When `ignore_ambient` is true, `COAUTH_*` and
-    /// `DATABASE_URL` are treated as unset.
+    /// database and TLS root variables are treated as unset.
     #[must_use]
     pub fn new(ignore_ambient: bool) -> Self {
         Self {

@@ -26,15 +26,21 @@ pub async fn resolve_account_status(
     let config = depot.arkret_config()?;
     let source_id = required_header(req, "source-service-id")?;
     let destination_id = required_header(req, "destination-service-id")?;
-    if destination_id != owning_station_id_for(&config).as_str()
-        || !config.stations.iter().any(|server| {
-            crate::services::station_trust::effective_audience_shared(server)
-                .is_some_and(|audience| audience.as_str() == source_id)
-        })
-    {
+    if destination_id != owning_station_id_for(&config).as_str() {
         return Err(not_found());
     }
-
+    let mut stations = config.stations.iter().filter(|server| {
+        crate::services::station_trust::effective_audience_shared(server)
+            .is_some_and(|audience| audience.as_str() == source_id)
+    });
+    let source_domain = stations
+        .next()
+        .and_then(|station| station.trust_domain.as_deref())
+        .ok_or_else(not_found)?;
+    if stations.next().is_some() {
+        return Err(not_found());
+    }
+    let destination_domain = super::trust_domain_for(&depot.url_builder()?, &config);
     for name in ["signature", "signature-input"] {
         match req.headers().get_all(name).iter().count() {
             1 => (),
@@ -109,7 +115,14 @@ pub async fn resolve_account_status(
             .map_err(|_| not_found())?,
     )
     .map_err(|_| not_found())?;
-    verify_account_status_request(req, depot, &body, &public_key)?;
+    verify_account_status_request(
+        req,
+        depot,
+        &body,
+        &public_key,
+        source_domain,
+        &destination_domain,
+    )?;
     let replay_key = format!(
         "http-signature:{}:{}:{}",
         projected, key_id, signature_input.nonce
@@ -203,6 +216,8 @@ fn verify_account_status_request(
     depot: &Depot,
     body: &[u8],
     public_key: &ed25519_dalek::VerifyingKey,
+    source_domain: &str,
+    destination_domain: &str,
 ) -> Result<(), ArkretRouteError> {
     let public_base_url = depot.url_builder()?.http_base();
     if !public_base_url.has_host() {
@@ -218,13 +233,27 @@ fn verify_account_status_request(
         .headers()
         .iter()
         .filter_map(|(name, value)| value.to_str().ok().map(|value| (name.as_str(), value)));
+    let mut components = vec!["content-digest"];
+    let cross_domain = source_domain != destination_domain;
+    for (name, expected) in [
+        ("source-trust-domain", source_domain),
+        ("destination-trust-domain", destination_domain),
+    ] {
+        let mut fields = req.headers().get_all(name).iter();
+        if cross_domain {
+            if fields.next().and_then(|v| v.to_str().ok()) != Some(expected)
+                || fields.next().is_some()
+            {
+                return Err(not_found());
+            }
+            components.push(name);
+        } else if fields.next().is_some() {
+            return Err(not_found());
+        }
+    }
     let policy = SignatureVerificationPolicy::for_scenario(
         HttpSignatureScenario::ServiceToServiceV1,
-        &[
-            "content-digest",
-            "source-trust-domain",
-            "destination-trust-domain",
-        ],
+        &components,
     )
     .map_err(|_| not_found())?;
     let sdk_public_key =
@@ -271,6 +300,8 @@ mod tests {
         let body = b"{}";
         let digest = ContentDigest::compute(body, ContentDigestAlgorithm::Sha256).wire_value;
 
+        let source = "ak:trust_domain:station.example";
+        let destination = "ak:trust_domain:auth.example";
         for prefix in ["", "/auth"] {
             let mut depot = Depot::new();
             depot.insert(
@@ -323,13 +354,37 @@ mod tests {
                 .unwrap();
 
             // The signed authority must also match Host, including behind a proxy.
-            assert!(verify_account_status_request(&req, &depot, body, &public_key).is_err());
+            assert!(
+                verify_account_status_request(&req, &depot, body, &public_key, source, destination)
+                    .is_err()
+            );
             req.add_header("host", authority, true).unwrap();
-            verify_account_status_request(&req, &depot, body, &public_key)
+            verify_account_status_request(&req, &depot, body, &public_key, source, destination)
                 .unwrap_or_else(|err| panic!("verification failed for {path}: {err:?}"));
-            assert!(verify_account_status_request(&req, &depot, b"{ }", &public_key).is_err());
+            assert!(
+                verify_account_status_request(
+                    &req,
+                    &depot,
+                    b"{ }",
+                    &public_key,
+                    source,
+                    destination
+                )
+                .is_err()
+            );
+            assert!(
+                verify_account_status_request(&req, &depot, body, &public_key, source, source)
+                    .is_err()
+            );
+            assert!(
+                verify_account_status_request(&req, &depot, body, &public_key, destination, source)
+                    .is_err()
+            );
             req.set_uri(format!("{path}?changed=1").parse().unwrap());
-            assert!(verify_account_status_request(&req, &depot, body, &public_key).is_err());
+            assert!(
+                verify_account_status_request(&req, &depot, body, &public_key, source, destination)
+                    .is_err()
+            );
         }
     }
 }
