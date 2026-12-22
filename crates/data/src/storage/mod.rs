@@ -107,7 +107,7 @@ pub mod account;
 pub mod account_handoff;
 /// Durable Account Authority issuer-ledger repository.
 pub mod account_status;
-/// Agent key authorization + agent-key-proof replay repositories (AKP-0008).
+/// Agent key authorization + agent-key-proof replay repositories.
 pub mod agent_key;
 /// App session repositories.
 /// Audit log repositories.

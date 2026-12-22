@@ -383,20 +383,6 @@ fn server_trusted_loopback_https_hosts(
     hosts
 }
 
-/// Create a new [`reqwest::Client`] from a shared guard's already-judged,
-/// already-resolved target.
-///
-/// This is used by SSRF-sensitive callers that pre-resolve and validate DNS
-/// answers before request dispatch and then need to prevent a second DNS lookup
-/// from rebinding to a different address set.
-///
-/// # Panics
-///
-/// Panics if the client fails to build, which should never happen.
-pub(crate) fn reqwest_client_for_locked_egress(target: &LockedEgressUrl) -> reqwest::Client {
-    reqwest_client_for_locked_egress_with_pq(target, false)
-}
-
 pub(crate) fn reqwest_client_for_locked_egress_with_pq(
     target: &LockedEgressUrl,
     require_pq_hybrid_tls: bool,

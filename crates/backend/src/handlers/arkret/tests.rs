@@ -1670,7 +1670,7 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
         body["grant"]["account_id"]["principal_id"],
         "ak:did_core:web:agent.example"
     );
-    // Agent-runtime grants carry no device coordinate at all (decision 0088):
+    // Agent-runtime grants carry no device coordinate at all:
     // the closed `agent_runtime` holder binding is exactly the Agent endpoint
     // triple, and top-level `device_id`/`device_binding` stay reserved for
     // human accepted-device grants.

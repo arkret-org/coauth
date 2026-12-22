@@ -1125,7 +1125,7 @@ async fn validate_agent_before_reservation(
         .map_err(reject)
 }
 
-/// AKP-0008 §4.6 agent runtime authentication branch. Validates the
+/// agent runtime authentication branch. Validates the
 /// `agent_key_proof`, intersects scope, and mints a ≤ 15-minute device-bound
 /// session grant. Returns the SDK `SessionGrantResponseBody` with the
 /// `scope_details` overlay. Human-approval and fail-closed rejections surface
@@ -1243,7 +1243,7 @@ async fn issue_agent_key_proof_session_grant(
     .map_err(agent_session_rejection)?;
 
     // Controller lifecycle gate: a deactivated / suspended controller fails
-    // closed (AKP-0008 §4.6). Resolve the controller's local user record when
+    // closed. Resolve the controller's local user record when
     // the DID maps to a coauth-hosted account. Bind the lookup to an owned
     // value so the sub-repo borrow is released before `repo.cancel()`.
     let controller_binding = repo

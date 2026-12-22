@@ -597,7 +597,7 @@ mod tests {
     fn agent_key_proof_grant_is_owned_by_accountable_controller_only() {
         let grant = agent_session_grant("ak:did_core:web:controller.example");
 
-        // Agent SessionGrants carry no device coordinate (decision 0088).
+        // Agent SessionGrants carry no device coordinate.
         assert_eq!(grant.device_id, None);
 
         assert!(grant_is_agent_delegated_to_controller(

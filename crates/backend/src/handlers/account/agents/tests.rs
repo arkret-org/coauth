@@ -87,27 +87,6 @@ mod agent_auth_error_matrix_tests {
     }
 
     #[test]
-    fn pair_agent_key_error_contract_excludes_accountability_grant_missing() {
-        let pair_agent_key_rejections = [
-            AgentAuthRejection::VerificationMethodPrincipalMismatch,
-            AgentAuthRejection::PairingRequestExpired,
-            AgentAuthRejection::ProofInvalid,
-            AgentAuthRejection::AgentDeactivated,
-        ];
-
-        assert!(
-            !pair_agent_key_rejections.contains(&AgentAuthRejection::AccountabilityGrantMissing)
-        );
-    }
-
-    #[test]
-    fn pairing_request_expired_is_401() {
-        let err = AgentAuthRejection::PairingRequestExpired;
-        assert_eq!(err.reason_code(), Some("pairing_request_expired"));
-        assert_eq!(err.http_status(), http::StatusCode::UNAUTHORIZED);
-    }
-
-    #[test]
     fn agent_key_authorization_expired_is_distinct_from_proof_invalid() {
         let err = AgentAuthRejection::AgentKeyAuthorizationExpired;
         assert_eq!(

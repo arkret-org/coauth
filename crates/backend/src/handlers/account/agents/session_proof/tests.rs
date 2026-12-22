@@ -110,7 +110,7 @@ fn test_account_authority_keyring() -> coauth_keyring::Keyring {
     coauth_keyring::Keyring::new(JsonWebKeySet::new(vec![key]))
 }
 
-async fn lifecycle_config(status: &str, _pairing_request_id: &str) -> (MockServer, ArkretConfig) {
+async fn lifecycle_config(status: &str) -> (MockServer, ArkretConfig) {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(header("source-service-id", "ak:did_core:web:coland.test"))
@@ -141,10 +141,10 @@ async fn lifecycle_config(status: &str, _pairing_request_id: &str) -> (MockServe
 }
 
 #[tokio::test]
-async fn authoritative_lifecycle_and_pairing_fail_closed() {
+async fn authoritative_lifecycle_fail_closed() {
     let client = reqwest::Client::new();
     let keyring = test_account_authority_keyring();
-    let (_active_server, active) = lifecycle_config("active", "pair-current").await;
+    let (_active_server, active) = lifecycle_config("active").await;
     enforce_authoritative_agent_lifecycle(
         &client,
         &active,
@@ -154,7 +154,7 @@ async fn authoritative_lifecycle_and_pairing_fail_closed() {
     .await
     .expect("active agent accepts");
 
-    let (_paused_server, paused) = lifecycle_config("paused", "pair-paused").await;
+    let (_paused_server, paused) = lifecycle_config("paused").await;
     assert_eq!(
         enforce_authoritative_agent_lifecycle(
             &client,

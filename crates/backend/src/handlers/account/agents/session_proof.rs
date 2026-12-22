@@ -1,4 +1,4 @@
-//! AKP-0008 §4.6 agent runtime authentication (`agent_key_proof` branch of
+//! agent runtime authentication (`agent_key_proof` branch of
 //! `ak.gate.account.session_grant.command.issue.v1`).
 //!
 //! This is the independent validator the session-grant endpoint calls; it MUST
@@ -18,8 +18,7 @@ use super::error_matrix::{AgentAuthRejection, enforce_verification_method_bindin
 use super::proof::{runtime_public_key_material_from_spec, verify_proof_signature_bytes};
 use crate::handlers::arkret::is_allowed_session_grant_audience;
 
-/// Replay grace window appended to the proof `expires_at` (AKP-0008 §4.6:
-/// "at least covers the proof expiry plus a replay grace window"). A consumed
+/// Replay grace window appended to the proof expiry. A consumed
 /// challenge stays in the replay table until `proof.expires_at + this` so a
 /// replay landing right after expiry is still rejected.
 const AGENT_PROOF_REPLAY_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
@@ -47,7 +46,7 @@ fn agent_session_refresh_request_digest(
     .map_err(|_| AgentAuthRejection::ProofInvalid)
 }
 
-/// Spec ceiling on the default agent session TTL (AKP-0008 §4.6 / key-management
+/// Spec ceiling on the default agent session TTL (key-management
 /// §3.6.1: default SHOULD be ≤ 15 minutes). coauth caps the agent branch to
 /// this regardless of the (human-oriented) `arkret.session_grant_ttl`.
 pub const AGENT_SESSION_MAX_TTL: jiff::SignedDuration = jiff::SignedDuration::from_mins(15);

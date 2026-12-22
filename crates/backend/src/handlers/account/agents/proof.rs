@@ -27,7 +27,7 @@ pub(super) fn verify_proof_signature_bytes(
     }
 }
 
-/// Convert the spec `PublicKey` object accepted at pairing into the Ed25519
+/// Convert the spec `PublicKey` object from the accepted authorization into the Ed25519
 /// material the detached-signature verifier consumes. This is intentionally
 /// not a permissive wire parser: only `{kty:"OKP", algorithm:"Ed25519",
 /// verification_method:<verification_method>, key:<base64url raw Ed25519>}` is accepted.

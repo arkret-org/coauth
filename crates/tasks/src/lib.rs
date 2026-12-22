@@ -21,7 +21,6 @@ use coauth_data::{
 use coauth_messaging::NotificationCenter;
 use coauth_principal::ConnectorAdmin;
 use coauth_storage_postgres::PgRepositoryFactory;
-use coauth_storage_postgres::pool::PgPool;
 use new_queue::QueueRunnerError;
 use opentelemetry::metrics::Meter;
 use rand_core::SeedableRng;
@@ -96,10 +95,6 @@ impl State {
     }
 
     // -- Accessors --------------------------------------------------------
-
-    pub fn pool(&self) -> &PgPool {
-        self.repo_factory.pool()
-    }
 
     pub fn database_url(&self) -> &str {
         &self.db_url

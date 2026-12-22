@@ -1,41 +1,8 @@
-//! R3 spec-sync agent auth error matrix and fail-closed enforcement helpers.
-//!
-//! The wire-level rejection codes and the fail-closed enforcement guards for
-//! the `ak.gate.account.command.pair_agent_key.v1` operation and the agent branch
-//! of `ak.gate.account.session_grant.command.issue.v1`.
+//! Rejection mapping for Agent session grants.
 use arkret_canonical::Timestamp;
 
 use crate::AppError;
 
-// ─────────────────────────────────────────────────────────────────────────
-// R3 spec-sync (2026-05-27, arkret b47ff6ec) — agent auth error matrix.
-//
-// AUTH-1: `ak.gate.account.command.pair_agent_key.v1` error matrix. Before invoking the
-// proof         validator, fail-closed DID match →
-// `verification_method_principal_mismatch`.         Distinct codes for
-// `pairing_request_expired`, `proof_invalid`,         `agent_deactivated`.
-// AUTH-2: `ak.gate.account.session_grant.command.issue.v1` agent branch errors. Emit
-//         `agent_paused`, `agent_deactivated`, `proof_invalid`,
-//         `verification_method_principal_mismatch`,
-// `accountability_grant_missing`. AUTH-3: Revocation freshness window for
-// paused agents — existing tokens must         fail closed within the
-// configured window even before reducer         convergence catches up.
-//
-// Full reducer/persistence wiring is in coland (the Station is the
-// persistence authority). coauth owns the gate endpoints and the wire-level
-// error matrix for `agent_key_pair` / the `agent_key_proof` session-grant
-// branch, then relies on coland projection state for pairing lifetime, agent
-// lifecycle, accepted runtime keys, and accountability-grant coverage.
-//
-// Agent sessions use the same durable issuer-local opaque ledger as human
-// sessions. Current runtime-key, controller and resource qualification remain
-// mandatory; the grant's immutable scope is only a ceiling, never live authority.
-// ─────────────────────────────────────────────────────────────────────────
-
-/// Wire-level rejection reasons for the `ak.gate.account.command.pair_agent_key.v1`
-/// operation and the agent branch of `ak.gate.account.session_grant.command.issue.v1`.
-/// Each variant renders to a canonical error code from
-/// `arkret/v1/artifacts/error-code-registry.json` v2026-05-27.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentAuthRejection {
     /// `verification_method_principal_mismatch` — the proof's
@@ -43,9 +10,6 @@ pub enum AgentAuthRejection {
     /// in the request body. MUST be checked **before** invoking the proof
     /// validator (fail-closed at the edge).
     VerificationMethodPrincipalMismatch,
-    /// `pairing_request_expired` — the pairing request token used to
-    /// authorize the key-pair issuance has aged out of its validity window.
-    PairingRequestExpired,
     /// `proof_invalid` — the proof JWS failed signature or canonicalization
     /// validation. Distinct from `verification_method_principal_mismatch`
     /// (which fires before the validator runs) so clients can tell a
@@ -70,12 +34,6 @@ pub enum AgentAuthRejection {
     AgentPaused,
     /// `accountability_grant_missing` — the controller's accountability
     /// relation for this Agent is absent, revoked, or expired.
-    /// Used on `ak.gate.account.session_grant.command.issue.v1` (agent branch) and
-    /// `ak.self.agent.command.provision.v1` / `ak.agent.resume` per
-    /// `operations↔error mapping` §0.8. It is deliberately not a
-    /// `ak.gate.account.command.pair_agent_key.v1` rejection: provisioning already
-    /// established the durable accountability event before issuing a pairing
-    /// handle.
     AccountabilityGrantMissing,
     /// `agent_requested_scope_commitment_invalid` — verifier-private scope
     /// evidence no longer matches the accepted-at Agent DID commitment.
@@ -103,7 +61,6 @@ impl AgentAuthRejection {
     pub fn code(self) -> &'static str {
         match self {
             Self::VerificationMethodPrincipalMismatch
-            | Self::PairingRequestExpired
             | Self::AgentKeyAuthorizationExpired
             | Self::AgentRequestedScopeCommitmentInvalid
             | Self::AgentKeyScopeReauthorizationRequired
@@ -128,7 +85,6 @@ impl AgentAuthRejection {
     pub fn http_status(self) -> http::StatusCode {
         match self {
             Self::VerificationMethodPrincipalMismatch
-            | Self::PairingRequestExpired
             | Self::AgentKeyAuthorizationExpired
             | Self::ProofInvalid => http::StatusCode::UNAUTHORIZED,
             Self::AgentRequestedScopeCommitmentInvalid
@@ -164,7 +120,6 @@ impl AgentAuthRejection {
             Self::VerificationMethodPrincipalMismatch => {
                 Some("verification_method_principal_mismatch")
             }
-            Self::PairingRequestExpired => Some("pairing_request_expired"),
             Self::AgentKeyAuthorizationExpired => {
                 Some(arkret_wire::ReasonCode::AGENT_KEY_AUTHORIZATION_EXPIRED)
             }

@@ -1,4 +1,4 @@
-//! Agent controller approval, pairing and session authorization.
+//! Agent session authorization.
 //!
 //! Client-visible operations use their canonical sender-constrained session
 //! contracts. Split Account Authority calls to the owning Station use the

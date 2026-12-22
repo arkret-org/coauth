@@ -38,7 +38,7 @@ pub mod risk_action_proposals;
 pub mod account_handoff;
 /// Durable Account Authority issuer-ledger types.
 pub use storage::account_status::{AccountStatusAppendOutcome, AccountStatusLedgerRepository};
-/// Durable agent key authorizations + agent-key-proof replay table (AKP-0008).
+/// Durable agent key authorizations + agent-key-proof replay table.
 pub mod agent_key;
 /// App session models and repository ports.
 /// Admin operation logs and account security event models.
