@@ -920,7 +920,19 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         }
         Ok(match attempt.state {
             AccountHandoffCreationAttemptState::Committed => {
-                AccountHandoffCreationAttemptReserve::Replay(attempt)
+                // A retry may recover only an original, still usable grant.
+                let grant = self
+                    .handoff_by_request_uuid(input.request_id.uuid())
+                    .await?;
+                if let Some(grant) = grant
+                    && grant.cnf_jkt == input.holder_jkt
+                    && grant.request_digest == input.request_digest
+                    && self.registration_grant_active(&grant).await?
+                {
+                    AccountHandoffCreationAttemptReserve::Replay(attempt)
+                } else {
+                    AccountHandoffCreationAttemptReserve::Indeterminate(attempt)
+                }
             }
             AccountHandoffCreationAttemptState::Reserved
             | AccountHandoffCreationAttemptState::Authorized => {

@@ -129,8 +129,8 @@ async fn seed_local_handoff_for_user(
                     challenge: code_challenge,
                 }),
             }),
-            Some(format!("{label}-state")),
-            Some(format!("{label}-nonce")),
+            Some(format!("{label}-state-0123456789abcdef")),
+            Some(format!("{label}-nonce-0123456789abcdef")),
             ResponseMode::Query,
             false,
             None,
@@ -150,13 +150,17 @@ async fn seed_local_handoff_for_user(
         authorization_code,
         code_verifier,
         redirect_uri: "https://client.example/callback".to_owned(),
-        state: format!("{label}-state"),
-        nonce: format!("{label}-nonce"),
+        state: format!("{label}-state-0123456789abcdef"),
+        nonce: format!("{label}-nonce-0123456789abcdef"),
         authorization_grant_id: grant.id,
     }
 }
 
-fn dpop_proof(signing: &SigningKey, jti: String) -> String {
+fn dpop_proof(
+    signing: &SigningKey,
+    jti: String,
+    canonical_request_digest: Option<arkret_identifiers::Hash>,
+) -> String {
     let verifying = signing.verifying_key();
     let public = PublicJsonWebKey::new(JsonWebKeyPublicParameters::from(&verifying));
     let header: JsonWebSignatureHeader = serde_json::from_value(serde_json::json!({
@@ -172,7 +176,7 @@ fn dpop_proof(signing: &SigningKey, jti: String) -> String {
         htu: format!("https://example.com{HANDOFF_PATH}"),
         iat: arkret_canonical::Timestamp::now().as_second(),
         ath: None,
-        canonical_request_digest: None,
+        canonical_request_digest,
         nonce: None,
     };
     Jwt::sign(header, claims, &signer)
@@ -195,7 +199,9 @@ fn local_handoff_request(
     code_verifier: Option<&str>,
     state_value: Option<&str>,
 ) -> hyper::Request<String> {
-    let proof = arkret_models_identity::UnsignedAccountHandoffAuthenticationProof {
+    let body = AccountHandoffRequestBody {
+        request_id,
+        proof_kind: arkret_models_identity::AccountHandoffAuthenticationProofKind::OidcCodeExchange,
         challenge: seed.nonce.clone(),
         audience_id: arkret_identifiers::DidCoreId::new(audience).unwrap(),
         issuer_uri: state.url_builder.oidc_issuer().to_string(),
@@ -206,19 +212,11 @@ fn local_handoff_request(
         authorization_code: seed.authorization_code.clone(),
         code_verifier: code_verifier.unwrap_or(&seed.code_verifier).to_owned(),
     };
-    let unsigned =
-        arkret_models_identity::UnsignedAccountHandoffRequestBody::new(request_id, proof).unwrap();
-    let signature = signing.sign(&unsigned.canonical_signing_bytes().unwrap());
-    let body = unsigned
-        .attach_signature(
-            arkret_wire::Base64UrlString::new(Base64UrlUnpadded::encode_string(
-                &signature.to_bytes(),
-            ))
-            .unwrap(),
-        )
-        .unwrap();
     hyper::Request::post(HANDOFF_PATH)
-        .header("dpop", dpop_proof(signing, jti))
+        .header(
+            "dpop",
+            dpop_proof(signing, jti, Some(body.canonical_request_digest().unwrap())),
+        )
         .json(body)
 }
 
@@ -266,33 +264,23 @@ async fn table_count(state: &TestState, table: &str) -> i64 {
 }
 
 fn realm_authority_handoff_request_body() -> AccountHandoffRequestBody {
-    let mut body = AccountHandoffRequestBody {
+    let body = AccountHandoffRequestBody {
         request_id: arkret_identifiers::RequestId::new(
             "ak:request:018f4f17-71d8-7cc0-8b47-9d67c94d8f42",
         )
         .unwrap(),
-        proof: arkret_models_identity::AccountHandoffAuthenticationProof {
-            proof_kind:
-                arkret_models_identity::AccountHandoffAuthenticationProofKind::OidcCodeExchange,
-            challenge: "private-challenge".to_owned(),
-            request_canonical_digest: arkret_identifiers::Hash::new(format!(
-                "sha256:{}",
-                "0".repeat(64)
-            ))
+        proof_kind: arkret_models_identity::AccountHandoffAuthenticationProofKind::OidcCodeExchange,
+        challenge: "private-challenge".to_owned(),
+        audience_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:principal.example")
             .unwrap(),
-            audience_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:principal.example")
-                .unwrap(),
-            issuer_uri: "https://issuer.example".to_owned(),
-            client_id: "arkret-client".to_owned(),
-            redirect_uri: "https://client.example/callback".to_owned(),
-            state: "private-state".to_owned(),
-            nonce: "private-nonce".to_owned(),
-            authorization_code: "private-authorization-code".to_owned(),
-            code_verifier: "private-code-verifier".to_owned(),
-            signature: "private-signature".to_owned(),
-        },
+        issuer_uri: "https://issuer.example".to_owned(),
+        client_id: "arkret-client".to_owned(),
+        redirect_uri: "https://client.example/callback".to_owned(),
+        state: "private-state".to_owned(),
+        nonce: "private-nonce".to_owned(),
+        authorization_code: "private-authorization-code".to_owned(),
+        code_verifier: "private-code-verifier".to_owned(),
     };
-    body.proof.request_canonical_digest = body.canonical_request_digest().unwrap();
     body
 }
 
@@ -320,8 +308,7 @@ fn durable_handoff_intent_hashes_one_shot_secrets() {
 fn changing_one_shot_code_changes_the_durable_intent() {
     let first = realm_authority_handoff_request_body();
     let mut second = first.clone();
-    second.proof.authorization_code = "different-authorization-code".to_owned();
-    second.proof.request_canonical_digest = second.canonical_request_digest().unwrap();
+    second.authorization_code = "different-authorization-code".to_owned();
     assert_ne!(
         redacted_handoff_intent(&first, &"H".repeat(43)).unwrap(),
         redacted_handoff_intent(&second, &"H".repeat(43)).unwrap()
@@ -426,6 +413,38 @@ async fn local_handoff_exact_replay_returns_identical_outcome() {
     let request_id = test_request_id(unique_test_nonce());
     let jti = format!("local-replay-jti-{}", unique_test_nonce());
 
+    for digest in [None, Some(sha256_hash(b"different body").unwrap())] {
+        let mut invalid = local_handoff_request(
+            &state,
+            &seed,
+            &signing,
+            request_id.clone(),
+            jti.clone(),
+            TEST_STATION_AUDIENCE,
+            None,
+            None,
+        );
+        invalid.headers_mut().insert(
+            "dpop",
+            dpop_proof(&signing, jti.clone(), digest).parse().unwrap(),
+        );
+        let rejected = state.request(invalid).await;
+        rejected.assert_status(StatusCode::UNAUTHORIZED);
+        let problem: arkret_wire::problem_details::Problem = rejected.json();
+        assert_eq!(problem.code(), arkret_wire::ErrorCode::SIGNATURE_INVALID);
+        assert_eq!(
+            problem.extensions.get("reason_code"),
+            Some(&serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID))
+        );
+        assert_eq!(
+            grant_stage_label(&state, seed.authorization_grant_id).await,
+            "fulfilled"
+        );
+        assert_eq!(
+            table_count(&state, "account_handoff_creation_attempts").await,
+            0
+        );
+    }
     let first = state
         .request(local_handoff_request(
             &state,
@@ -440,13 +459,32 @@ async fn local_handoff_exact_replay_returns_identical_outcome() {
         .await;
     first.assert_status(StatusCode::OK);
 
+    let duplicate = state
+        .request(local_handoff_request(
+            &state,
+            &seed,
+            &signing,
+            request_id.clone(),
+            jti.clone(),
+            TEST_STATION_AUDIENCE,
+            None,
+            None,
+        ))
+        .await;
+    duplicate.assert_status(StatusCode::UNAUTHORIZED);
+    let problem: arkret_wire::problem_details::Problem = duplicate.json();
+    assert_eq!(problem.code(), arkret_wire::ErrorCode::SIGNATURE_INVALID);
+    assert_eq!(
+        problem.extensions.get("reason_code"),
+        Some(&serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID))
+    );
     let second = state
         .request(local_handoff_request(
             &state,
             &seed,
             &signing,
-            request_id,
-            jti,
+            request_id.clone(),
+            format!("{jti}-retry"),
             TEST_STATION_AUDIENCE,
             None,
             None,
@@ -463,6 +501,32 @@ async fn local_handoff_exact_replay_returns_identical_outcome() {
         table_count(&state, "account_handoff_creation_attempts").await,
         1
     );
+    assert_eq!(table_count(&state, "account_handoff_grants").await, 1);
+
+    {
+        let mut conn = state.repository_factory.pool().get().await.unwrap();
+        let revoked = diesel::sql_query(
+            "UPDATE account_handoff_grants SET revoked_at = clock_timestamp() WHERE request_id = $1",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(request_id.uuid())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(revoked, 1);
+    }
+    let revoked = state
+        .request(local_handoff_request(
+            &state,
+            &seed,
+            &signing,
+            request_id,
+            format!("{jti}-revoked"),
+            TEST_STATION_AUDIENCE,
+            None,
+            None,
+        ))
+        .await;
+    revoked.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(table_count(&state, "account_handoff_grants").await, 1);
 }
 
@@ -516,7 +580,7 @@ async fn local_handoff_mid_failure_leaves_no_durable_trace() {
             &seed,
             &signing,
             request_id,
-            jti,
+            format!("{jti}-retry"),
             TEST_STATION_AUDIENCE,
             None,
             None,
@@ -682,15 +746,12 @@ fn federated_handoff_request(
         None,
     );
     let mut body: AccountHandoffRequestBody = serde_json::from_str(local.body()).unwrap();
-    body.proof.issuer_uri = "https://upstream.example.invalid/".to_owned();
-    body.proof.request_canonical_digest = body.canonical_request_digest().unwrap();
-    body.proof.signature = Base64UrlUnpadded::encode_string(
-        &signing
-            .sign(&body.proof.canonical_signing_bytes().unwrap())
-            .to_bytes(),
-    );
+    body.issuer_uri = "https://upstream.example.invalid/".to_owned();
     hyper::Request::post(HANDOFF_PATH)
-        .header("dpop", dpop_proof(signing, jti))
+        .header(
+            "dpop",
+            dpop_proof(signing, jti, Some(body.canonical_request_digest().unwrap())),
+        )
         .json(body)
 }
 
@@ -723,7 +784,7 @@ async fn local_handoff_conflicting_intent_preserves_exact_outcome() {
             &seed,
             &signing,
             request_id.clone(),
-            jti.clone(),
+            format!("{jti}-changed"),
             TEST_STATION_AUDIENCE,
             Some("different-verifier-different-verifier-different"),
             None,
@@ -738,7 +799,7 @@ async fn local_handoff_conflicting_intent_preserves_exact_outcome() {
             &seed,
             &signing,
             request_id,
-            jti,
+            format!("{jti}-retry"),
             TEST_STATION_AUDIENCE,
             None,
             None,
@@ -781,7 +842,11 @@ async fn federated_handoff_exchange_failure_keeps_durable_fence() {
     assert_eq!(table_count(&state, "account_handoff_grants").await, 0);
     let retry = state
         .request(federated_handoff_request(
-            &state, &seed, &signing, request_id, jti,
+            &state,
+            &seed,
+            &signing,
+            request_id,
+            format!("{jti}-retry"),
         ))
         .await;
     retry.assert_status(StatusCode::SERVICE_UNAVAILABLE);
@@ -843,10 +908,9 @@ async fn federated_handoff_authorized_checkpoint_resumes_and_replays() {
             canonical_intent_digest: intent_digest.clone(),
             canonical_intent: intent,
             holder_jkt,
-            issuer: body.proof.issuer_uri.clone(),
-            client_id: body.proof.client_id.clone(),
-            authorization_code_digest: sha256_hash(body.proof.authorization_code.as_bytes())
-                .unwrap(),
+            issuer: body.issuer_uri.clone(),
+            client_id: body.client_id.clone(),
+            authorization_code_digest: sha256_hash(body.authorization_code.as_bytes()).unwrap(),
             dpop_jti_digest: sha256_hash(jti.as_bytes()).unwrap(),
             retained_until: now + HANDOFF_ATTEMPT_RETENTION,
             now,
@@ -860,7 +924,7 @@ async fn federated_handoff_authorized_checkpoint_resumes_and_replays() {
     let checkpoint = AccountHandoffAuthorizationCheckpoint {
         local_account_id: user.id.to_string(),
         browser_session_id: None,
-        audience_id: body.proof.audience_id.clone(),
+        audience_id: body.audience_id.clone(),
         account_handle: "checkpointresume:example.com".to_owned(),
         preferred_locale: None,
     };
@@ -881,11 +945,23 @@ async fn federated_handoff_authorized_checkpoint_resumes_and_replays() {
     ));
     repo.save().await.unwrap();
     // Drop the original repository and rebuild each request's HTTP service.
-    let resumed = state.request(request).await;
+    let resumed = state
+        .request(federated_handoff_request(
+            &state,
+            &seed,
+            &signing,
+            request_id.clone(),
+            format!("{jti}-resume"),
+        ))
+        .await;
     resumed.assert_status(StatusCode::OK);
     let replay = state
         .request(federated_handoff_request(
-            &state, &seed, &signing, request_id, jti,
+            &state,
+            &seed,
+            &signing,
+            request_id,
+            format!("{jti}-retry"),
         ))
         .await;
     replay.assert_status(StatusCode::OK);

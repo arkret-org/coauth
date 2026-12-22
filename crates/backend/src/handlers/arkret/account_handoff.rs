@@ -16,11 +16,9 @@ use super::session_grant::map_oidc_exchange_error;
 #[cfg(test)]
 use super::trust_domain_for;
 use super::{ArkretRouteError, DepotExt};
+use crate::handlers::account::auth::DpopSessionBinding;
 use crate::handlers::account::auth::oidc_bridge::{
     OidcCodeExchangeInput, authenticate_local_handoff_code, exchange_oidc_code_for_account_handoff,
-};
-use crate::handlers::account::auth::{
-    DpopSessionBinding, extract_dpop_binding_for_kickoff_without_replay,
 };
 use crate::handlers::make_clock;
 use crate::services::account_handoff::{
@@ -52,9 +50,16 @@ pub async fn create_account_handoff(
     }
     let url_builder = depot.url_builder()?;
     let arkret_config = depot.arkret_config()?;
-    let dpop_binding = extract_dpop_binding_for_kickoff_without_replay(req, depot, &url_builder)
-        .map_err(|error| proof_invalid(format!("invalid account-handoff DPoP proof: {error}")))?
+    let header = dpop_header_from_request(req)
         .ok_or_else(|| proof_invalid("account handoff creation requires a DPoP proof"))?;
+    let clock = make_clock();
+    let now = clock.now();
+    let htu = dpop_htu(&url_builder.http_base(), req);
+    let verified =
+        DpopVerifier::verify_without_replay(&header, req.method().as_str(), &htu, now, None)
+            .map_err(|_| proof_invalid("invalid account handoff DPoP"))?;
+    let valid_through = crate::services::dpop::verified_proof_valid_through(&verified)
+        .map_err(|_| proof_invalid("invalid proof timestamp"))?;
     let body: AccountHandoffRequestBody = req
         .parse_json()
         .await
@@ -62,13 +67,22 @@ pub async fn create_account_handoff(
     let request_digest = body
         .canonical_request_digest()
         .map_err(|error| ArkretRouteError::BadRequest(error.to_string()))?;
-    if body.proof.request_canonical_digest != request_digest {
+    if verified.claims.ath.is_some()
+        || verified.claims.canonical_request_digest.as_ref() != Some(&request_digest)
+    {
         return Err(proof_invalid(
-            "account handoff request_canonical_digest does not match the canonical request",
+            "account handoff DPoP must bind the complete request without ath",
         ));
     }
-    verify_handoff_holder_signature(&body, &dpop_binding)?;
-    if body.proof.challenge != body.proof.nonce {
+    body.validate()
+        .map_err(|_| proof_invalid("invalid account handoff parameters"))?;
+    let dpop_binding = DpopSessionBinding {
+        jti: verified.claims.jti,
+        jkt: verified.jkt,
+        public_jwk: verified.public_jwk,
+        valid_through,
+    };
+    if body.challenge != body.nonce {
         return Err(proof_invalid(
             "account handoff challenge does not match the authorization transaction nonce",
         ));
@@ -76,10 +90,23 @@ pub async fn create_account_handoff(
 
     let canonical_intent = redacted_handoff_intent(&body, &dpop_binding.jkt)?;
     let canonical_intent_digest = sha256_hash(&canonical_intent)?;
-    let authorization_code_digest = sha256_hash(body.proof.authorization_code.as_bytes())?;
+    let authorization_code_digest = sha256_hash(body.authorization_code.as_bytes())?;
     let dpop_jti_digest = sha256_hash(dpop_binding.jti.as_bytes())?;
-    let clock = make_clock();
+    // Fence each HTTP attempt before either the replay lookup or the code exchange.
+    // A failed business transaction must not make a used HTTP proof fresh again.
+    let mut replay_repo = depot.repo().await?;
     let now = clock.now();
+    crate::services::dpop::require_proof_fresh_at(valid_through, now)
+        .map_err(|_| proof_invalid("account handoff proof expired during admission"))?;
+    if !replay_repo
+        .dpop_replay()
+        .consume_jti(dpop_replay_record(&dpop_binding.jti, now))
+        .await?
+    {
+        replay_repo.cancel().await.ok();
+        return Err(proof_invalid("account handoff DPoP was already used"));
+    }
+    replay_repo.save().await?;
 
     // The local-issuer path owns every piece of state the proof touches, so
     // it authenticates in-process and commits once; the federated path keeps
@@ -87,7 +114,7 @@ pub async fn create_account_handoff(
     // the `UpstreamOidcExchangeMode::LocalCoauth` condition of
     // `exchange_mode_for_issuer`; an unparseable issuer falls through to the
     // federated path, which rejects it as `proof_invalid` like before.
-    if url::Url::parse(body.proof.issuer_uri.trim())
+    if url::Url::parse(body.issuer_uri.trim())
         .is_ok_and(|issuer| issuer == url_builder.oidc_issuer())
     {
         return create_local_account_handoff(
@@ -113,8 +140,8 @@ pub async fn create_account_handoff(
             canonical_intent_digest: canonical_intent_digest.clone(),
             canonical_intent,
             holder_jkt: dpop_binding.jkt.clone(),
-            issuer: body.proof.issuer_uri.clone(),
-            client_id: body.proof.client_id.clone(),
+            issuer: body.issuer_uri.clone(),
+            client_id: body.client_id.clone(),
             authorization_code_digest,
             dpop_jti_digest,
             retained_until: now + HANDOFF_ATTEMPT_RETENTION,
@@ -145,7 +172,7 @@ pub async fn create_account_handoff(
         }
     }
 
-    let proof = &body.proof;
+    let proof = &body;
     let input = OidcCodeExchangeInput {
         authorization_code: proof.authorization_code.clone(),
         code_verifier: proof.code_verifier.clone(),
@@ -190,14 +217,6 @@ pub async fn create_account_handoff(
     };
     let checkpoint_now = clock.now();
     let mut checkpoint_repo = depot.repo().await?;
-    let consumed = checkpoint_repo
-        .dpop_replay()
-        .consume_jti(dpop_replay_record(&dpop_binding.jti, checkpoint_now))
-        .await?;
-    if !consumed {
-        checkpoint_repo.cancel().await.ok();
-        return Err(indeterminate_handoff_replay());
-    }
     let checkpoint_result = {
         let mut handoff_repo = checkpoint_repo.account_handoff();
         handoff_repo
@@ -267,8 +286,8 @@ async fn create_local_account_handoff(
             canonical_intent_digest: canonical_intent_digest.clone(),
             canonical_intent,
             holder_jkt: dpop_binding.jkt.clone(),
-            issuer: body.proof.issuer_uri.clone(),
-            client_id: body.proof.client_id.clone(),
+            issuer: body.issuer_uri.clone(),
+            client_id: body.client_id.clone(),
             authorization_code_digest,
             dpop_jti_digest,
             retained_until: now + HANDOFF_ATTEMPT_RETENTION,
@@ -299,7 +318,7 @@ async fn create_local_account_handoff(
         }
     }
 
-    let proof = &body.proof;
+    let proof = &body;
     let input = OidcCodeExchangeInput {
         authorization_code: proof.authorization_code.clone(),
         code_verifier: proof.code_verifier.clone(),
@@ -338,15 +357,6 @@ async fn create_local_account_handoff(
     repo.oauth_authorization_grant()
         .exchange(&clock, authenticated.authorization_grant)
         .await?;
-
-    let consumed = repo
-        .dpop_replay()
-        .consume_jti(dpop_replay_record(&dpop_binding.jti, now))
-        .await?;
-    if !consumed {
-        repo.cancel().await.ok();
-        return Err(indeterminate_handoff_replay());
-    }
 
     let account_handle = canonical_account_handle(
         &authenticated.user.localpart,
@@ -698,28 +708,6 @@ fn account_handoff_authorization(req: &Request) -> Result<&str, ArkretRouteError
             "Authorization: DPoP <account_handoff_grant> is required",
         )
     })
-}
-
-fn verify_handoff_holder_signature(
-    body: &AccountHandoffRequestBody,
-    dpop_binding: &DpopSessionBinding,
-) -> Result<(), ArkretRouteError> {
-    let jwk = serde_json::to_value(&dpop_binding.public_jwk)?;
-    let public_key = arkret_signatures::proof::PublicKeyMaterial::Jwk { value: jwk };
-    let signing_bytes = body
-        .proof
-        .canonical_signing_bytes()
-        .map_err(|error| ArkretRouteError::BadRequest(error.to_string()))?;
-    if !arkret_signatures::proof::verify_detached_ed25519_signature(
-        &public_key,
-        &signing_bytes,
-        &body.proof.signature,
-    ) {
-        return Err(proof_invalid(
-            "account handoff holder signature is not valid for the DPoP Ed25519 key",
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn proof_invalid(message: impl Into<String>) -> ArkretRouteError {
