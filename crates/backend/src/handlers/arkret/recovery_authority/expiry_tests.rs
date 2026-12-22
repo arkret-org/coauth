@@ -1281,7 +1281,7 @@ fn near_expiry_outer(
     require_completion_body_binding(request, &proof).unwrap();
     assert_eq!(
         crate::services::dpop::verified_proof_valid_through(&proof).unwrap(),
-        arkret_canonical::Timestamp::from_parts(now.as_second() + 1, 0).unwrap()
+        arkret_canonical::Timestamp::from_parts(now.as_second() + 1, 999_999_999).unwrap()
     );
     proof
 }

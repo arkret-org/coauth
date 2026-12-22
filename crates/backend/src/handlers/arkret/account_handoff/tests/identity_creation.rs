@@ -15,6 +15,8 @@ use arkret_models_kernel::events_payloads::realm::{
     FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose,
 };
 use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
+use base64ct::{Base64UrlUnpadded, Encoding as _};
+use ed25519_dalek::Signer as _;
 use rand_core::{OsRng, RngCore as _};
 use sha2::Digest as _;
 

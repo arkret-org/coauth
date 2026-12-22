@@ -16,11 +16,9 @@ use super::session_grant::map_oidc_exchange_error;
 #[cfg(test)]
 use super::trust_domain_for;
 use super::{ArkretRouteError, DepotExt};
+use crate::handlers::account::auth::DpopSessionBinding;
 use crate::handlers::account::auth::oidc_bridge::{
     OidcCodeExchangeInput, authenticate_local_handoff_code, exchange_oidc_code_for_account_handoff,
-};
-use crate::handlers::account::auth::{
-    DpopSessionBinding, extract_dpop_binding_for_kickoff_without_replay,
 };
 use crate::handlers::make_clock;
 use crate::services::account_handoff::{
@@ -52,9 +50,26 @@ pub async fn create_account_handoff(
     }
     let url_builder = depot.url_builder()?;
     let arkret_config = depot.arkret_config()?;
-    let dpop_binding = extract_dpop_binding_for_kickoff_without_replay(req, depot, &url_builder)
-        .map_err(|error| proof_invalid(format!("invalid account-handoff DPoP proof: {error}")))?
+    let header = dpop_header_from_request(req)
         .ok_or_else(|| proof_invalid("account handoff creation requires a DPoP proof"))?;
+    let verified = DpopVerifier::verify_without_replay(
+        &header,
+        req.method().as_str(),
+        &dpop_htu(&url_builder.http_base(), req),
+        arkret_canonical::Timestamp::now(),
+        None,
+    )
+    .map_err(|error| proof_invalid(format!("invalid account-handoff DPoP proof: {error}")))?;
+    if verified.claims.ath.is_some() {
+        return Err(proof_invalid("handoff creation forbids ath"));
+    }
+    let dpop_binding = DpopSessionBinding {
+        valid_through: crate::services::dpop::verified_proof_valid_through(&verified)
+            .map_err(|error| proof_invalid(error.to_string()))?,
+        jti: verified.claims.jti,
+        jkt: verified.jkt,
+        public_jwk: verified.public_jwk,
+    };
     let body: AccountHandoffRequestBody = req
         .parse_json()
         .await
@@ -62,13 +77,12 @@ pub async fn create_account_handoff(
     let request_digest = body
         .canonical_request_digest()
         .map_err(|error| ArkretRouteError::BadRequest(error.to_string()))?;
-    if body.proof.request_canonical_digest != request_digest {
+    if verified.claims.canonical_request_digest.as_ref() != Some(&request_digest) {
         return Err(proof_invalid(
-            "account handoff request_canonical_digest does not match the canonical request",
+            "account handoff canonical_request_digest does not match the canonical request",
         ));
     }
-    verify_handoff_holder_signature(&body, &dpop_binding)?;
-    if body.proof.challenge != body.proof.nonce {
+    if body.challenge != body.nonce {
         return Err(proof_invalid(
             "account handoff challenge does not match the authorization transaction nonce",
         ));
@@ -76,7 +90,7 @@ pub async fn create_account_handoff(
 
     let canonical_intent = redacted_handoff_intent(&body, &dpop_binding.jkt)?;
     let canonical_intent_digest = sha256_hash(&canonical_intent)?;
-    let authorization_code_digest = sha256_hash(body.proof.authorization_code.as_bytes())?;
+    let authorization_code_digest = sha256_hash(body.authorization_code.as_bytes())?;
     let dpop_jti_digest = sha256_hash(dpop_binding.jti.as_bytes())?;
     let clock = make_clock();
     let now = clock.now();
@@ -87,7 +101,7 @@ pub async fn create_account_handoff(
     // the `UpstreamOidcExchangeMode::LocalCoauth` condition of
     // `exchange_mode_for_issuer`; an unparseable issuer falls through to the
     // federated path, which rejects it as `proof_invalid` like before.
-    if url::Url::parse(body.proof.issuer_uri.trim())
+    if url::Url::parse(body.issuer_uri.trim())
         .is_ok_and(|issuer| issuer == url_builder.oidc_issuer())
     {
         return create_local_account_handoff(
@@ -105,6 +119,18 @@ pub async fn create_account_handoff(
     }
 
     let mut reserve_repo = depot.repo().await?;
+    if !reserve_repo
+        .dpop_replay()
+        .consume_jti(dpop_replay_record(&dpop_binding.jti, now))
+        .await?
+    {
+        reserve_repo.cancel().await.ok();
+        return Err(ArkretRouteError::coded(
+            StatusCode::UNAUTHORIZED,
+            arkret_wire::ErrorCode::UNAUTHENTICATED,
+            "DPoP jti already consumed",
+        ));
+    }
     let reservation = reserve_repo
         .account_handoff()
         .reserve_creation_attempt(NewAccountHandoffCreationAttempt {
@@ -113,8 +139,8 @@ pub async fn create_account_handoff(
             canonical_intent_digest: canonical_intent_digest.clone(),
             canonical_intent,
             holder_jkt: dpop_binding.jkt.clone(),
-            issuer: body.proof.issuer_uri.clone(),
-            client_id: body.proof.client_id.clone(),
+            issuer: body.issuer_uri.clone(),
+            client_id: body.client_id.clone(),
             authorization_code_digest,
             dpop_jti_digest,
             retained_until: now + HANDOFF_ATTEMPT_RETENTION,
@@ -125,7 +151,7 @@ pub async fn create_account_handoff(
         Ok(CreationReservation::Fresh) => reserve_repo.save().await?,
         Ok(CreationReservation::Authorized(authorized)) => {
             let (attempt, checkpoint) = *authorized;
-            reserve_repo.cancel().await.ok();
+            reserve_repo.save().await?;
             return commit_authorized_handoff(
                 depot.repo_factory()?,
                 &depot.arkret_config()?,
@@ -135,9 +161,9 @@ pub async fn create_account_handoff(
             .await
             .map(ArkretCanonicalJson);
         }
-        Ok(CreationReservation::Completed(bytes)) => {
-            reserve_repo.cancel().await.ok();
-            return Ok(ArkretCanonicalJson(bytes));
+        Ok(CreationReservation::Completed(outcome)) => {
+            return replay_live_handoff(reserve_repo, outcome, &body.request_id, &dpop_binding.jkt)
+                .await;
         }
         Err(error) => {
             reserve_repo.cancel().await.ok();
@@ -145,7 +171,7 @@ pub async fn create_account_handoff(
         }
     }
 
-    let proof = &body.proof;
+    let proof = &body;
     let input = OidcCodeExchangeInput {
         authorization_code: proof.authorization_code.clone(),
         code_verifier: proof.code_verifier.clone(),
@@ -190,14 +216,6 @@ pub async fn create_account_handoff(
     };
     let checkpoint_now = clock.now();
     let mut checkpoint_repo = depot.repo().await?;
-    let consumed = checkpoint_repo
-        .dpop_replay()
-        .consume_jti(dpop_replay_record(&dpop_binding.jti, checkpoint_now))
-        .await?;
-    if !consumed {
-        checkpoint_repo.cancel().await.ok();
-        return Err(indeterminate_handoff_replay());
-    }
     let checkpoint_result = {
         let mut handoff_repo = checkpoint_repo.account_handoff();
         handoff_repo
@@ -214,9 +232,14 @@ pub async fn create_account_handoff(
             checkpoint_repo.save().await?;
             *attempt
         }
-        Ok(AuthorizationCheckpoint::Completed(bytes)) => {
-            checkpoint_repo.cancel().await.ok();
-            return Ok(ArkretCanonicalJson(bytes));
+        Ok(AuthorizationCheckpoint::Completed(outcome)) => {
+            return replay_live_handoff(
+                checkpoint_repo,
+                outcome,
+                &body.request_id,
+                &dpop_binding.jkt,
+            )
+            .await;
         }
         Err(error) => {
             checkpoint_repo.cancel().await.ok();
@@ -231,6 +254,34 @@ pub async fn create_account_handoff(
     )
     .await
     .map(ArkretCanonicalJson)
+}
+
+/// A fresh DPoP proof can recover the original bytes only while the
+/// original grant is still usable. Never extend its lifetime on retry.
+async fn replay_live_handoff(
+    mut repo: coauth_data::BoxRepository,
+    bytes: Vec<u8>,
+    request_id: &arkret_identifiers::RequestId,
+    holder_jkt: &str,
+) -> Result<ArkretCanonicalJson, ArkretRouteError> {
+    let outcome: arkret_models_identity::AccountHandoffResponseBody =
+        serde_json::from_slice(&bytes)?;
+    let live = repo
+        .account_handoff()
+        .get_active_by_token(
+            &outcome.account_handoff_grant,
+            arkret_canonical::Timestamp::now(),
+        )
+        .await?;
+    repo.save().await?;
+    if !live.is_some_and(|grant| grant.cnf_jkt == holder_jkt && &grant.request_id == request_id) {
+        return Err(ArkretRouteError::coded(
+            StatusCode::UNAUTHORIZED,
+            arkret_wire::ErrorCode::UNAUTHENTICATED,
+            "handoff no longer live",
+        ));
+    }
+    Ok(ArkretCanonicalJson(bytes))
 }
 
 /// Local-issuer account-handoff creation as a single database transaction.
@@ -259,6 +310,18 @@ async fn create_local_account_handoff(
     let clock = make_clock();
     let now = clock.now();
     let mut repo = depot.repo().await?;
+    if !repo
+        .dpop_replay()
+        .consume_jti(dpop_replay_record(&dpop_binding.jti, now))
+        .await?
+    {
+        repo.cancel().await.ok();
+        return Err(ArkretRouteError::coded(
+            StatusCode::UNAUTHORIZED,
+            arkret_wire::ErrorCode::UNAUTHENTICATED,
+            "DPoP jti already consumed",
+        ));
+    }
     let reservation = repo
         .account_handoff()
         .reserve_creation_attempt(NewAccountHandoffCreationAttempt {
@@ -267,8 +330,8 @@ async fn create_local_account_handoff(
             canonical_intent_digest: canonical_intent_digest.clone(),
             canonical_intent,
             holder_jkt: dpop_binding.jkt.clone(),
-            issuer: body.proof.issuer_uri.clone(),
-            client_id: body.proof.client_id.clone(),
+            issuer: body.issuer_uri.clone(),
+            client_id: body.client_id.clone(),
             authorization_code_digest,
             dpop_jti_digest,
             retained_until: now + HANDOFF_ATTEMPT_RETENTION,
@@ -279,7 +342,7 @@ async fn create_local_account_handoff(
         Ok(CreationReservation::Fresh) => {}
         Ok(CreationReservation::Authorized(authorized)) => {
             let (attempt, checkpoint) = *authorized;
-            repo.cancel().await.ok();
+            repo.save().await?;
             return commit_authorized_handoff(
                 depot.repo_factory()?,
                 &depot.arkret_config()?,
@@ -289,9 +352,8 @@ async fn create_local_account_handoff(
             .await
             .map(ArkretCanonicalJson);
         }
-        Ok(CreationReservation::Completed(bytes)) => {
-            repo.cancel().await.ok();
-            return Ok(ArkretCanonicalJson(bytes));
+        Ok(CreationReservation::Completed(outcome)) => {
+            return replay_live_handoff(repo, outcome, &body.request_id, &dpop_binding.jkt).await;
         }
         Err(error) => {
             repo.cancel().await.ok();
@@ -299,7 +361,7 @@ async fn create_local_account_handoff(
         }
     }
 
-    let proof = &body.proof;
+    let proof = body;
     let input = OidcCodeExchangeInput {
         authorization_code: proof.authorization_code.clone(),
         code_verifier: proof.code_verifier.clone(),
@@ -339,15 +401,6 @@ async fn create_local_account_handoff(
         .exchange(&clock, authenticated.authorization_grant)
         .await?;
 
-    let consumed = repo
-        .dpop_replay()
-        .consume_jti(dpop_replay_record(&dpop_binding.jti, now))
-        .await?;
-    if !consumed {
-        repo.cancel().await.ok();
-        return Err(indeterminate_handoff_replay());
-    }
-
     let account_handle = canonical_account_handle(
         &authenticated.user.localpart,
         url_builder.public_hostname(),
@@ -375,9 +428,8 @@ async fn create_local_account_handoff(
         .await?;
     let authorized_attempt = match classify_authorization_checkpoint(checkpoint_result) {
         Ok(AuthorizationCheckpoint::Authorized(attempt)) => *attempt,
-        Ok(AuthorizationCheckpoint::Completed(bytes)) => {
-            repo.cancel().await.ok();
-            return Ok(ArkretCanonicalJson(bytes));
+        Ok(AuthorizationCheckpoint::Completed(outcome)) => {
+            return replay_live_handoff(repo, outcome, &body.request_id, &dpop_binding.jkt).await;
         }
         Err(error) => {
             repo.cancel().await.ok();
@@ -698,28 +750,6 @@ fn account_handoff_authorization(req: &Request) -> Result<&str, ArkretRouteError
             "Authorization: DPoP <account_handoff_grant> is required",
         )
     })
-}
-
-fn verify_handoff_holder_signature(
-    body: &AccountHandoffRequestBody,
-    dpop_binding: &DpopSessionBinding,
-) -> Result<(), ArkretRouteError> {
-    let jwk = serde_json::to_value(&dpop_binding.public_jwk)?;
-    let public_key = arkret_signatures::proof::PublicKeyMaterial::Jwk { value: jwk };
-    let signing_bytes = body
-        .proof
-        .canonical_signing_bytes()
-        .map_err(|error| ArkretRouteError::BadRequest(error.to_string()))?;
-    if !arkret_signatures::proof::verify_detached_ed25519_signature(
-        &public_key,
-        &signing_bytes,
-        &body.proof.signature,
-    ) {
-        return Err(proof_invalid(
-            "account handoff holder signature is not valid for the DPoP Ed25519 key",
-        ));
-    }
-    Ok(())
 }
 
 pub(super) fn proof_invalid(message: impl Into<String>) -> ArkretRouteError {

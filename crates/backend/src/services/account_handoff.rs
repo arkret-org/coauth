@@ -111,16 +111,12 @@ pub(crate) fn redacted_handoff_intent(
     holder_jkt: &str,
 ) -> Result<Vec<u8>, ArkretRouteError> {
     let mut request = serde_json::to_value(body)?;
-    let proof = request
-        .get_mut("proof")
-        .and_then(serde_json::Value::as_object_mut)
-        .ok_or_else(|| {
-            ArkretRouteError::BadRequest("account handoff proof is missing".to_owned())
-        })?;
+    let proof = request.as_object_mut().ok_or_else(|| {
+        ArkretRouteError::BadRequest("account handoff request must be an object".to_owned())
+    })?;
     for field in [
         "authorization_code",
         "code_verifier",
-        "signature",
         "challenge",
         "state",
         "nonce",

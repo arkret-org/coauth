@@ -81,6 +81,7 @@ fn issued_agent_scope_details_are_consumed_without_losing_ceilings() {
         "account_id": {"principal_id":"ak:did_core:web:agent.example", "station_id":"ak:did_core:web:service.example"},
         "audience_id":"ak:did_core:web:service.example",
         "scopes":scope.granted_scope,
+        "session_anchor_at":"2026-10-12T12:00:00.000Z",
         "not_before":"2026-10-12T12:00:00.000Z",
         "expires_at":"2026-10-12T12:04:00.000Z",
         "session_id":"native-agent-scope-test",
