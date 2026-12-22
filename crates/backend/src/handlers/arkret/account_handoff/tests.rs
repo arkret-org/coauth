@@ -431,6 +431,10 @@ async fn local_handoff_requires_canonical_digest_before_reservation() {
         table_count(&state, "account_handoff_creation_attempts").await,
         0
     );
+    assert_eq!(
+        grant_stage_label(&state, seed.authorization_grant_id).await,
+        "fulfilled"
+    );
     assert_eq!(table_count(&state, "account_handoff_grants").await, 0);
 }
 
@@ -489,7 +493,7 @@ async fn local_handoff_exact_replay_returns_identical_outcome() {
         .await;
     first.assert_status(StatusCode::OK);
 
-    state
+    let duplicate = state
         .request(local_handoff_request(
             &state,
             &seed,
@@ -500,8 +504,14 @@ async fn local_handoff_exact_replay_returns_identical_outcome() {
             None,
             None,
         ))
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+        .await;
+    duplicate.assert_status(StatusCode::UNAUTHORIZED);
+    let problem: arkret_wire::problem_details::Problem = duplicate.json();
+    assert_eq!(problem.code(), arkret_wire::ErrorCode::SIGNATURE_INVALID);
+    assert_eq!(
+        problem.extensions.get("reason_code"),
+        Some(&serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID))
+    );
     let other = SigningKey::from_bytes(&rand::random::<[u8; 32]>());
     state
         .request(local_handoff_request(
@@ -541,16 +551,18 @@ async fn local_handoff_exact_replay_returns_identical_outcome() {
     );
     assert_eq!(table_count(&state, "account_handoff_grants").await, 1);
 
-    let mut conn = state.repository_factory.pool().get().await.unwrap();
-    assert_eq!(
-        diesel::sql_query("UPDATE account_handoff_grants SET revoked_at = NOW()")
-            .execute(&mut conn)
-            .await
-            .unwrap(),
-        1
-    );
-    drop(conn);
-    state
+    {
+        let mut conn = state.repository_factory.pool().get().await.unwrap();
+        let revoked = diesel::sql_query(
+            "UPDATE account_handoff_grants SET revoked_at = clock_timestamp() WHERE request_id = $1",
+        )
+        .bind::<diesel::sql_types::Uuid, _>(request_id.uuid())
+        .execute(&mut conn)
+        .await
+        .unwrap();
+        assert_eq!(revoked, 1);
+    }
+    let revoked = state
         .request(local_handoff_request(
             &state,
             &seed,
@@ -561,8 +573,8 @@ async fn local_handoff_exact_replay_returns_identical_outcome() {
             None,
             None,
         ))
-        .await
-        .assert_status(StatusCode::UNAUTHORIZED);
+        .await;
+    revoked.assert_status(StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(table_count(&state, "account_handoff_grants").await, 1);
 }
 
@@ -609,7 +621,22 @@ async fn local_handoff_mid_failure_leaves_no_durable_trace() {
     assert_eq!(table_count(&state, "account_handoff_grants").await, 0);
     assert_eq!(table_count(&state, "identity_creation_leases").await, 0);
 
-    // The same request id is not fenced: a corrected retry succeeds.
+    // A rejected PKCE exchange rolls back business effects, but it does not
+    // permit a second use of the same HTTP proof identifier.
+    state
+        .request(local_handoff_request(
+            &state,
+            &seed,
+            &signing,
+            request_id.clone(),
+            jti.clone(),
+            TEST_STATION_AUDIENCE,
+            None,
+            None,
+        ))
+        .await
+        .assert_status(StatusCode::UNAUTHORIZED);
+    // The same request id is not fenced: a corrected retry with a fresh JTI succeeds.
     let retried = state
         .request(local_handoff_request(
             &state,
