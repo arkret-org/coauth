@@ -4254,7 +4254,10 @@
             },
             "backend": {
               "type": "string",
-              "const": "s3"
+              "enum": [
+                "s3",
+                "s3-compatible"
+              ]
             }
           },
           "required": [

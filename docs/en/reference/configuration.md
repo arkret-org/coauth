@@ -358,3 +358,5 @@ artifacts.
 storage:
   backend: fs
 ```
+
+For S3-compatible storage, set `storage.backend` to `s3` or `s3-compatible` and specify `storage.bucket`. Coauth writes both forms as `s3` when serializing the configuration.

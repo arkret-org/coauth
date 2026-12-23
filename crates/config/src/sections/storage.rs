@@ -35,6 +35,8 @@ pub enum StorageConfig {
     },
 
     /// S3-compatible object storage (AWS S3, Cloudflare R2, `MinIO`, etc.).
+    #[serde(alias = "s3-compatible")]
+    #[schemars(transform = s3_backend_schema)]
     S3 {
         /// S3 bucket name.
         bucket: String,
@@ -71,6 +73,14 @@ pub enum StorageConfig {
         #[serde(default = "default_presign_expiry")]
         presign_expiry: u64,
     },
+}
+
+// Schemars emits only the canonical tag for Serde aliases.
+fn s3_backend_schema(schema: &mut schemars::Schema) {
+    schema.ensure_object()["properties"]["backend"] = serde_json::json!({
+        "type": "string",
+        "enum": ["s3", "s3-compatible"],
+    });
 }
 
 impl Default for StorageConfig {
@@ -130,4 +140,24 @@ fn default_redirect() -> bool {
 
 fn default_presign_expiry() -> u64 {
     300
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StorageConfig;
+
+    #[test]
+    fn s3_backend_alias_round_trips_as_s3() {
+        for backend in ["s3", "s3-compatible"] {
+            let yaml = format!(
+                "backend: {backend}\nbucket: media\nendpoint: https://objects.example.com\npath_style: true"
+            );
+            let config: StorageConfig = serde_saphyr::from_str(&yaml).unwrap();
+            let value = serde_json::to_value(config).unwrap();
+            assert_eq!(value["backend"], "s3");
+            assert_eq!(value["bucket"], "media");
+            assert_eq!(value["endpoint"], "https://objects.example.com");
+            assert_eq!(value["path_style"], true);
+        }
+    }
 }

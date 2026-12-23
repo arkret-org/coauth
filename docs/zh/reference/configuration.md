@@ -333,3 +333,5 @@ experimental:
 storage:
   backend: fs
 ```
+
+使用 S3 兼容对象存储时，将 `storage.backend` 设为 `s3` 或 `s3-compatible`，并填写 `storage.bucket`。Coauth 序列化配置时会统一写为 `s3`。
