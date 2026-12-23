@@ -1131,7 +1131,7 @@ struct StationTarget {
 async fn verify_pcr_commits(
     depot: &Depot,
     station: &arkret_wire::DidCoreId,
-    commits: &[arkret_wire::StreamCommit; 2],
+    commits: &[arkret_wire::StreamCommit; 3],
 ) -> Result<(), ArkretRouteError> {
     use crate::services::{did_binding, station_trust};
     let config = depot.arkret_config()?;

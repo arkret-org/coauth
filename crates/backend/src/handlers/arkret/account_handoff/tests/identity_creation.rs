@@ -115,6 +115,14 @@ fn build_local_identity_creation_fixture(
     )
     .unwrap();
     cert.anchor_algorithms = algorithms.iter().map(|a| a.as_str().to_owned()).collect();
+    let policy = arkret_test_kit::endpoint_auth::bind_founding_policy(
+        &mut cert,
+        &principal,
+        trust_domain.parse().unwrap(),
+        device_key.to_bytes(),
+        key_material.root_seed,
+    )
+    .unwrap();
     cert.anchor_device_pop_signature =
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(
             device_key
@@ -257,8 +265,15 @@ fn build_local_identity_creation_fixture(
     )
     .unwrap();
 
+    let initial = arkret_test_kit::pcr_genesis::sign_initial_policy(
+        authorize.event(),
+        policy,
+        &device_signer,
+    )
+    .unwrap();
     let pcr_genesis_unit =
-        arkret_wire::PcrGenesisUnit::new(create.into_event(), authorize.into_event()).unwrap();
+        arkret_wire::PcrGenesisUnit::new(create.into_event(), authorize.into_event(), initial)
+            .unwrap();
     LocalIdentityCreationFixture {
         identity_creation_lease_id: lease.identity_creation_lease_id.clone(),
         lease_fence: lease.fence,
@@ -484,6 +499,12 @@ fn pcr_outcome(
         signature: signature('b'),
     };
     authorize_commit = seal(authorize_commit);
+    let policy_commit = seal(StreamCommit {
+        stream_position: 2,
+        previous_commit_ref: Some(authorize_commit.commit_id.clone()),
+        event_ref: request.genesis_unit.initial_policy().event_id.clone(),
+        ..authorize_commit.clone()
+    });
     let outcome = arkret_models_kernel::principal_operations::PcrGenesisAdmissionResponseBody {
         principal_id: request.principal_id.clone(),
         pcr_realm_id: request.pcr_realm_id.clone(),
@@ -498,7 +519,7 @@ fn pcr_outcome(
             resolution_event_ref: request.genesis_unit.create().event_id.to_string(),
             updated_at: request.genesis_unit.create().created_at,
         },
-        commits: [create_commit, authorize_commit],
+        commits: [create_commit, authorize_commit, policy_commit],
     };
     outcome.validate_against(request).unwrap();
     outcome
