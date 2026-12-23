@@ -21,6 +21,7 @@ fn authenticated_content_source_keeps_empty_grant_refs_and_exact_intent_binding(
             "resource_scope":{"realm_ids":["ak:realm:ATH75ame6bMfYpXtcoLOVb7FKmgpWVniZZqVBz1dUdQa"],"strand_ids":[],"track_names":[]}
         })).unwrap();
     let outcome = AgentSessionAuthorityView {
+        budget_result: arkret_deployment_contracts::agent_session_authority::AgentIssuanceBudgetResult::NotApplicable,
         approval_required: false,
         binding: request.clone(),
         granted_scope: request.requested_scope.clone(),
@@ -36,6 +37,30 @@ fn authenticated_content_source_keeps_empty_grant_refs_and_exact_intent_binding(
     assert_eq!(scope.granted_scope, request.requested_scope);
     assert_eq!(scope.capability_grant_refs.len(), 0);
     assert_eq!(scope.policy_refs.len(), 0);
+    use arkret_deployment_contracts::agent_session_authority::AgentIssuanceBudgetResult as Budget;
+    let checked_at = arkret_canonical::Timestamp::now();
+    let mut exact = request.clone();
+    exact.issuance_budget = Some(AgentIssuanceBudget {
+        grant_id: arkret_identifiers::SessionGrantId::new(
+            "ak:session_grant:0196419b-0000-7000-8000-000000000001",
+        )
+        .unwrap(),
+        audience_id: request.agent_account_id.station_id.clone(),
+        started_at: checked_at,
+        checked_at,
+        expires_at: checked_at + jiff::SignedDuration::from_secs(60),
+    });
+    let mut bounded = outcome.clone();
+    bounded.binding = exact.clone();
+    let recompute_at = checked_at + jiff::SignedDuration::from_secs(1);
+    bounded.budget_result = Budget::Bounded { recompute_at };
+    let window = qualify_station_content_scope(bounded.clone(), &exact)
+        .unwrap()
+        .issuer_window;
+    assert_eq!(window, Some((checked_at, recompute_at)));
+    assert!(!bounded.admits_issuance_at(&exact, recompute_at));
+    bounded.budget_result = Budget::MissingEvidence;
+    assert!(qualify_station_content_scope(bounded, &exact).is_err());
     let mut wrong = outcome.clone();
     wrong.binding.intent_digest =
         arkret_identifiers::Hash::new(format!("sha256:{}", "b".repeat(64))).unwrap();
@@ -59,6 +84,7 @@ fn issued_agent_scope_details_are_consumed_without_losing_ceilings() {
     use arkret_models_kernel::session_grants::SessionGrantValidationMetadata;
     let authorization_ref = "ak:event:AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     let scope = EffectiveAgentSessionScope {
+        issuer_window: None,
         granted_scope: vec!["ak.self.committed_event.read.scan.v1".to_owned()],
         realm_ids: vec!["ak:realm:ATH75ame6bMfYpXtcoLOVb7FKmgpWVniZZqVBz1dUdQa".to_owned()],
         strand_ids: Vec::new(),
@@ -278,6 +304,7 @@ fn canonical_data_labels_reject_disjoint_or_missing_authority_ceilings() {
 #[test]
 fn canonical_data_labels_keep_the_exact_strand_constraint_in_the_issuer_materializer() {
     let scope = EffectiveAgentSessionScope {
+        issuer_window: None,
         granted_scope: vec![],
         realm_ids: vec!["realm-a".to_owned()],
         strand_ids: vec!["strand-a".to_owned()],

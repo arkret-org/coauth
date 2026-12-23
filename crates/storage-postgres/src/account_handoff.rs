@@ -244,11 +244,13 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         grant: &AccountHandoffGrant,
     ) -> Result<bool, DatabaseError> {
         let row = diesel::sql_query(
-            "SELECT true AS present FROM account_handoff_grants WHERE id=$1 AND local_account_id=$2 AND audience_id=$3 AND cnf_jkt=$4 AND revoked_at IS NULL AND consumed_at IS NULL AND expires_at > clock_timestamp() FOR SHARE",
+            "SELECT true AS present FROM account_handoff_grants WHERE id=$1 AND local_account_id=$2 AND audience_id=$3 AND cnf_jkt=$4 AND revoked_at IS NULL AND consumed_at IS NULL AND issued_at=$5 AND expires_at=$6 FOR SHARE",
         ).bind::<SqlUuid,_>(Uuid::from(grant.id)).bind::<SqlUuid,_>(Uuid::from(grant.local_account_id))
             .bind::<Text,_>(&grant.audience_id).bind::<Text,_>(&grant.cnf_jkt)
+            .bind::<Timestamptz,_>(grant.issued_at).bind::<Timestamptz,_>(grant.expires_at)
             .get_result::<ExistsRow>(self.conn).await.optional()?;
-        Ok(row.is_some())
+        let cut = Timestamp::now();
+        Ok(row.is_some() && grant.issued_at <= cut && cut < grant.expires_at)
     }
 
     async fn lease_for_account(
@@ -437,13 +439,6 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
             }
         }
         Ok(())
-    }
-
-    async fn server_now(&mut self) -> Result<Timestamp, DatabaseError> {
-        Ok(diesel::sql_query("SELECT clock_timestamp() AS now")
-            .get_result::<ServerNowRow>(self.conn)
-            .await?
-            .now)
     }
 
     async fn account_risk_allows_identity_creation(
@@ -1883,7 +1878,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
         self.lock_lease_quota(&input.account_subject, input.audience_id.as_str())
             .await?;
-        let server_now = self.server_now().await?;
+        let server_now = Timestamp::now();
         let existing_lease = self
             .lease_for_account(
                 Uuid::from(input.local_account_id),
@@ -2108,7 +2103,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let Some(lease) = lease else {
             return Ok(IdentityBindingChallengeIssue::LeaseMismatch);
         };
-        let server_now = self.server_now().await?;
+        let server_now = Timestamp::now();
         let issued_at = arkret_canonical::normalize_timestamp_canonical(server_now);
         if grant.local_account_id != input.local_account_id
             || grant.audience_id != input.audience_id.as_str()
@@ -2529,7 +2524,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let Some(grant) = current.map(handoff_from_row).transpose()? else {
             return Ok(IdentityAbandonmentCommit::AuthenticationRequired);
         };
-        let now = self.server_now().await?;
+        let now = Timestamp::now();
         if grant.local_account_id != input.local_account_id
             || grant.audience_id != input.audience_id.as_str()
             || grant.cnf_jkt != input.holder_jkt
@@ -2713,7 +2708,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         else {
             return Ok(IdentityCreationRegistrationAdmission::ExecutionAuthorityInvalid);
         };
-        let now = self.server_now().await?;
+        let now = Timestamp::now();
         if current_grant.local_account_id != grant.local_account_id
             || current_grant.audience_id != grant.audience_id
             || current_grant.cnf_jkt != grant.cnf_jkt
@@ -2780,12 +2775,14 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let replay_grant = diesel::sql_query(
             "SELECT consumed_at IS NULL AS present FROM account_handoff_grants
              WHERE id=$1 AND local_account_id=$2 AND audience_id=$3 AND cnf_jkt=$4
-             AND revoked_at IS NULL AND expires_at > clock_timestamp() FOR SHARE",
+             AND revoked_at IS NULL AND issued_at=$5 AND expires_at=$6 FOR SHARE",
         )
         .bind::<SqlUuid, _>(Uuid::from(grant.id))
         .bind::<SqlUuid, _>(Uuid::from(grant.local_account_id))
         .bind::<Text, _>(&grant.audience_id)
         .bind::<Text, _>(&grant.cnf_jkt)
+        .bind::<Timestamptz, _>(grant.issued_at)
+        .bind::<Timestamptz, _>(grant.expires_at)
         .get_result::<ExistsRow>(self.conn)
         .await
         .optional()?;
@@ -2801,7 +2798,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         else {
             return Ok(IdentityCreationRegisterReplay::Pending);
         };
-        if grant.expires_at <= self.server_now().await? {
+        let cut = Timestamp::now();
+        if cut < grant.issued_at || grant.expires_at <= cut {
             return Ok(IdentityCreationRegisterReplay::Unauthorized);
         }
         if lease.state != IdentityCreationLeaseState::Completed {
@@ -2860,7 +2858,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         if lease.lease_id != context.lease.lease_id
             || lease.fence != context.lease.fence
             || lease.holder_jkt != context.grant.cnf_jkt
-            || (!frozen_registration(&lease) && lease.expires_at <= self.server_now().await?)
+            || (!frozen_registration(&lease) && lease.expires_at <= Timestamp::now())
             || context.challenge.request_digest != *request_digest
             || lease.reserved_identity.as_ref().is_none_or(|reserved| {
                 reserved.registration_anchor_digest != context.challenge.registration_anchor_digest
@@ -2894,13 +2892,16 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         {
             return Ok(IdentityCreationRegisterReserve::Stale);
         }
+        // Grant, lease and challenge are now locked. Sample the issuer
+        // ledger exactly once for all authority predicates in this write.
+        let cut = Timestamp::now();
         let updated = diesel::sql_query(
             "UPDATE identity_creation_leases SET register_handoff_grant_id = $1, \
              register_challenge_id = $2, register_request_digest = $3, updated_at = $4 \
              WHERE local_account_id = $5 AND audience_id = $6 AND lease_id = $7 AND fence = $8 \
-             AND holder_jkt = $9 AND state = 'reserved' AND expires_at > clock_timestamp() \
+             AND holder_jkt = $9 AND state = 'reserved' AND expires_at > $10 \
              AND register_handoff_grant_id IS NULL AND register_challenge_id IS NULL \
-             AND register_request_digest IS NULL AND register_outcome IS NULL AND EXISTS (SELECT 1 FROM account_handoff_grants WHERE id = $1 AND expires_at > clock_timestamp() AND revoked_at IS NULL AND consumed_at IS NULL)",
+             AND register_request_digest IS NULL AND register_outcome IS NULL AND EXISTS (SELECT 1 FROM account_handoff_grants WHERE id = $1 AND expires_at > $10 AND revoked_at IS NULL AND consumed_at IS NULL)",
         )
         .bind::<SqlUuid, _>(Uuid::from(context.grant.id))
         .bind::<Text, _>(&context.challenge.challenge_id)
@@ -2911,6 +2912,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .bind::<Text, _>(&context.lease.lease_id)
         .bind::<BigInt, _>(i64::try_from(context.lease.fence)?)
         .bind::<Text, _>(&context.grant.cnf_jkt)
+        .bind::<Timestamptz,_>(cut)
         .execute(self.conn)
         .await?;
         Ok(if updated == 1 {

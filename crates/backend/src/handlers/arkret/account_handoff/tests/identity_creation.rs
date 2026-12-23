@@ -558,7 +558,7 @@ fn registration_device_gate_outcome(
         "device_generation_ref": 1,
         "action_class": request["action_class"].clone(),
         "intent_digest": request["intent_digest"].clone(),
-        "decision": "allow",
+        "decision":"allow","delegation_depth":0,
         "linearization_seq": 1,
         "linearized_at": linearized_at,
         "expires_at": linearized_at + jiff::SignedDuration::from_secs(30),

@@ -37,6 +37,7 @@ impl AgentSessionRealmPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct EffectiveAgentSessionScope {
+    pub(super) issuer_window: Option<(arkret_canonical::Timestamp, arkret_canonical::Timestamp)>,
     pub(super) granted_scope: Vec<String>,
     pub(super) realm_ids: Vec<String>,
     pub(super) strand_ids: Vec<String>,
@@ -257,7 +258,30 @@ pub(super) fn qualify_station_content_scope(
     {
         return Err(AgentAuthRejection::PolicyUnavailable);
     }
+    // Reduce the authenticated exact response to an issuer interval only
+    // after binding its key, scope, authority and ledger reservation.
+    let issuer_window = request
+        .issuance_budget
+        .as_ref()
+        .map(|budget| {
+            if !outcome.admits_issuance_at(request, budget.checked_at) {
+                return Err(AgentAuthRejection::PolicyUnavailable);
+            }
+            use arkret_deployment_contracts::agent_session_authority::AgentIssuanceBudgetResult;
+            let end = match outcome.budget_result {
+                AgentIssuanceBudgetResult::Bounded { recompute_at } => {
+                    recompute_at.min(budget.expires_at)
+                }
+                AgentIssuanceBudgetResult::NotApplicable => budget.expires_at,
+                AgentIssuanceBudgetResult::MissingEvidence => {
+                    return Err(AgentAuthRejection::PolicyUnavailable);
+                }
+            };
+            Ok((budget.checked_at, end))
+        })
+        .transpose()?;
     Ok(EffectiveAgentSessionScope {
+        issuer_window,
         granted_scope: outcome.granted_scope,
         realm_ids: outcome.realm_ids.iter().map(ToString::to_string).collect(),
         strand_ids: outcome.strand_ids.iter().map(ToString::to_string).collect(),
@@ -281,7 +305,8 @@ pub(crate) async fn revalidate_content_session_scope(
     details: &serde_json::Map<String, Value>,
     intent_digest: arkret_identifiers::Hash,
     issuance_budget: Option<AgentIssuanceBudget>,
-) -> Result<(), AgentAuthRejection> {
+) -> Result<Option<(arkret_canonical::Timestamp, arkret_canonical::Timestamp)>, AgentAuthRejection>
+{
     let resources:arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope=
         serde_json::from_value(serde_json::json!({
             "realm_ids":details.get("realm_ids").ok_or(AgentAuthRejection::ProofInvalid)?,
@@ -293,7 +318,7 @@ pub(crate) async fn revalidate_content_session_scope(
             .iter()
             .all(|scope| service_surface_scope_token(scope))
         {
-            Ok(())
+            Ok(None)
         } else {
             Err(AgentAuthRejection::CapabilityDenied)
         };
@@ -314,7 +339,7 @@ pub(crate) async fn revalidate_content_session_scope(
         return Err(AgentAuthRejection::CapabilityDenied);
     }
     // Retain the predecessor's exact claims; current supply is only a gate.
-    Ok(())
+    Ok(current.issuer_window)
 }
 
 pub(super) fn intersect_agent_session_scope(
@@ -475,6 +500,7 @@ pub(super) fn intersect_agent_session_scope(
     };
 
     Ok(EffectiveAgentSessionScope {
+        issuer_window: None,
         granted_scope,
         realm_ids,
         strand_ids,

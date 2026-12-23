@@ -89,7 +89,7 @@ async fn current_observation(
         "account_id":account,"device_id":binding.device_id,
         "authorization_event_id":binding.authorization_event_id,
         "device_generation_ref":binding.device_generation,
-        "action_class":action,"intent_digest":intent,"decision":"allow",
+        "action_class":action,"intent_digest":intent,"decision":"allow","delegation_depth":0,
         "linearization_seq":1,"linearized_at":clock.now(),
         "expires_at":clock.now()+jiff::SignedDuration::from_secs(30),"accepted_commit_id":commit,
     });
@@ -112,7 +112,7 @@ async fn current_observation(
         Some(binding),
         None,
         intent,
-        clock.now(),
+        clock,
     )
     .await
     .unwrap()

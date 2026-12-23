@@ -94,8 +94,9 @@ pub(crate) async fn acquire_private_current_device_admission(
     expected_binding: Option<&SessionGrantDeviceBinding>,
     accepted_device_possession_proof: Option<arkret_wire::AcceptedDevicePossessionProof>,
     intent_digest: Hash,
-    now: Timestamp,
+    clock: &dyn coauth_data::Clock,
 ) -> Result<CurrentDeviceAdmission, ArkretRouteError> {
+    let now = clock.now();
     let config = depot.arkret_config()?;
     // Human PCR governance is permanently bound to this full Account Station.
     // Endpoint and key deployment changes cannot introduce another governor.
@@ -147,6 +148,7 @@ pub(crate) async fn acquire_private_current_device_admission(
         account_id.station_id.clone(),
     )
     .map_err(map_peer_gate_error)?;
+    let started = std::time::Instant::now();
     let outcome: PrivateCurrentDeviceResponse = channel
         .post_private_json(
             "private_current_device_check",
@@ -156,7 +158,30 @@ pub(crate) async fn acquire_private_current_device_admission(
         )
         .await
         .map_err(map_peer_gate_error)?;
-    validate_private_response(&channel, &request, &outcome, now).map_err(gate_protocol_error)?;
+    let received = clock.now();
+    if received < now {
+        return Err(gate_protocol_error("current device clock moved backwards"));
+    }
+    validate_private_response(&channel, &request, &outcome, received)
+        .map_err(gate_protocol_error)?;
+    let elapsed = std::time::Instant::now()
+        .checked_duration_since(started)
+        .ok_or_else(|| gate_protocol_error("invalid elapsed time"))?;
+    let remaining = arkret_wire::private_current_device_remaining_ms(
+        outcome.linearized_at,
+        outcome.expires_at,
+        received,
+        elapsed,
+        outcome.decision == PrivateCurrentDeviceDecision::Allow,
+        outcome.delegation_depth,
+        outcome.min_chain_cert_expires_at,
+    )
+    .ok_or_else(|| {
+        gate_protocol_error("current device response lost freshness or certificate coverage")
+    })?;
+    let deadline = received
+        .checked_add(jiff::SignedDuration::from_millis(remaining))
+        .ok_or_else(|| gate_protocol_error("current device deadline overflow"))?;
 
     match outcome.decision {
         PrivateCurrentDeviceDecision::Allow => Ok(CurrentDeviceAdmission {
@@ -171,7 +196,7 @@ pub(crate) async fn acquire_private_current_device_admission(
             },
             delegation_depth: outcome.delegation_depth,
             min_chain_cert_expires_at: outcome.min_chain_cert_expires_at,
-            expires_at: outcome.expires_at,
+            expires_at: deadline,
         }),
         PrivateCurrentDeviceDecision::AuthorityMismatch => Err(ArkretRouteError::coded(
             StatusCode::FORBIDDEN,
@@ -347,9 +372,11 @@ fn validate_private_response(
         return Err("private current-device allow changed the expected binding".to_owned());
     }
     if response.linearization_seq == 0
-        || response.expires_at <= response.linearized_at
-        || response.expires_at - response.linearized_at > jiff::SignedDuration::from_secs(30)
-        || now >= response.expires_at
+        || !arkret_wire::ProtocolTimeToleranceScenario::PrivateCurrentDevice.accepts_window(
+            response.linearized_at,
+            response.expires_at,
+            now,
+        )
     {
         return Err(
             "private current-device response is stale or has an invalid lifetime".to_owned(),

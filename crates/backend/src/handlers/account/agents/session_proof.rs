@@ -22,7 +22,7 @@ use crate::handlers::arkret::is_allowed_session_grant_audience;
 /// challenge stays in the replay table until `proof.expires_at + this` so a
 /// replay landing right after expiry is still rejected.
 const AGENT_PROOF_REPLAY_GRACE: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
-const AGENT_REFRESH_PROOF_MAX_WINDOW: jiff::SignedDuration = jiff::SignedDuration::from_mins(5);
+
 /// Rebuild the SDK refresh-intent digest from already-typed coordinates.
 ///
 /// The inputs stay in their protocol types the whole way: the SDK signature is
@@ -113,6 +113,7 @@ pub(crate) fn apply_agent_participation_overlay(
 
 /// Outcome of validating an `agent_key_proof` session-grant request.
 pub struct AgentSessionAuthorization {
+    pub(crate) issuer_window: Option<(arkret_canonical::Timestamp, arkret_canonical::Timestamp)>,
     /// Agent principal DID the proof authenticated.
     pub agent_id: arkret_identifiers::DidCoreId,
     /// Controller principal DID accountable for the agent. Lifecycle payloads
@@ -155,18 +156,13 @@ where
 
     let request_digest = &proof.request_canonical_digest;
     let proof_audience = &proof.audience_id;
-    let issued_at = proof.issued_at;
     let expires_at = proof.expires_at;
     let signature = Some(proof.signature.trim())
         .filter(|value| !value.is_empty())
         .ok_or(AgentAuthRejection::ProofInvalid)?;
     let verification_method = &proof.verification_method;
     let now = clock.now();
-    if expires_at <= issued_at
-        || expires_at - issued_at > AGENT_REFRESH_PROOF_MAX_WINDOW
-        || issued_at > now + jiff::SignedDuration::from_secs(30)
-        || now >= expires_at
-    {
+    if proof.validate_at(now).is_err() {
         return Err(AgentAuthRejection::ProofInvalid.into());
     }
     if proof_audience.as_str() != prior_claims.audience_id.as_str()
@@ -601,6 +597,7 @@ pub async fn validate_agent_session_proof(
     }
 
     Ok(AgentSessionAuthorization {
+        issuer_window: effective_scope.issuer_window,
         agent_id: body.principal_id.clone(),
         controller_principal_id,
         granted_scope: effective_scope.granted_scope,
@@ -761,7 +758,8 @@ fn validate_current_agent_key_binding(
     if payload.agent_id.as_str() != agent_id || payload.verification_method.as_str() != method {
         return Err(AgentAuthRejection::VerificationMethodPrincipalMismatch);
     }
-    if payload.issued_at > now
+    if !arkret_wire::ProtocolTimeToleranceScenario::AgentAuthorization
+        .accepts_at(payload.issued_at, now)
         || !payload.audience.iter().any(|value| value == audience)
         || retained.agent_id != agent_id
         || retained.verification_method != method
@@ -848,11 +846,19 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
             current_event,
         )
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
+    let commit = view.current_key_authorization.commit();
+    if !arkret_wire::ProtocolTimeToleranceScenario::AgentSigned
+        .accepts_at(commit.signature.created_at, now)
+        || !arkret_wire::ProtocolTimeToleranceScenario::AgentCommitted
+            .accepts_at(commit.committed_at, now)
+    {
+        return Err(AgentAuthRejection::ProofInvalid);
+    }
     let jwk = evidence.public_key_jwk.as_map();
     if evidence.signer_kind != arkret_models_identity::authenticated_signer_resolution_evidence::AuthenticatedSignerKind::Agent
         || evidence.subject_id.as_str() != authorization.agent_id
         || evidence.verification_method.as_str() != authorization.verification_method
-        || evidence.resolved_at > now
+        || !arkret_wire::ProtocolTimeToleranceScenario::AgentResolved.accepts_at(evidence.resolved_at, now)
         || jwk.get("kty").and_then(Value::as_str) != Some("OKP")
         || jwk.get("crv").and_then(Value::as_str) != Some("Ed25519")
         || jwk.get("x").and_then(Value::as_str) != Some(authorized_key.public_key.key.as_str())

@@ -85,7 +85,15 @@ pub fn validate_account_registration_control_proof(
     {
         return Err(DidBindingProofError::ChallengeMismatch("receiver binding"));
     }
-    if now < stored.issued_at || now >= stored.expires_at {
+    // The controller signs the request digest. Only its matching one-use
+    // challenge supplies times, so same-issuer activation is also strict.
+    if now < stored.issued_at
+        || !arkret_wire::ProtocolTimeToleranceScenario::AccountProof.accepts_window(
+            stored.issued_at,
+            stored.expires_at,
+            now,
+        )
+    {
         return Err(DidBindingProofError::Expired);
     }
     let Some(arkret_models_identity::IdentityMethodEvidence::DidWebvh {
@@ -449,6 +457,29 @@ mod tests {
             audience,
             trust_domain,
         )
+    }
+
+    #[test]
+    fn account_control_rejects_expired_or_oversized_challenge() {
+        let (proof, mut challenge, resolution, account_id, subject, audience, trust_domain) =
+            fixture_with_seed([7; 32]);
+        let end = challenge.input.expires_at;
+        for at in [end, challenge.input.issued_at] {
+            let result = validate_account_registration_control_proof(
+                &proof,
+                &challenge,
+                &resolution,
+                account_id,
+                &subject,
+                &audience,
+                "https://auth.example",
+                &trust_domain,
+                "dpop-thumbprint",
+                at,
+            );
+            assert!(matches!(result, Err(DidBindingProofError::Expired)));
+            challenge.input.expires_at += jiff::SignedDuration::from_millis(1);
+        }
     }
 
     #[test]

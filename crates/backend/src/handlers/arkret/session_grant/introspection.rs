@@ -298,6 +298,7 @@ pub(super) async fn inspect_input(
     let keyring = depot.keyring()?;
 
     let issuer_id = crate::services::station_trust::owning_station_id_for(&arkret_config);
+    let exact = matches!(&body, SessionGrantValidationInput::BySecret(_));
     let (grant, requested_audience, presented_proof) = match body {
         SessionGrantValidationInput::ById(body) => (
             repo.oauth_session_grant()
@@ -318,6 +319,7 @@ pub(super) async fn inspect_input(
     let Some(grant) = grant else {
         return Ok(SessionGrantValidationResponseBody {
             active: false,
+            evaluated_at: None,
             status: SessionGrantAdminIntrospectionStatus::NotFound,
             proof_required: false,
             one_time_use_consumed: false,
@@ -336,6 +338,7 @@ pub(super) async fn inspect_input(
     {
         return Ok(SessionGrantValidationResponseBody {
             active: false,
+            evaluated_at: None,
             status: SessionGrantAdminIntrospectionStatus::AudienceMismatch,
             proof_required: false,
             one_time_use_consumed: false,
@@ -370,10 +373,11 @@ pub(super) async fn inspect_input(
     } else {
         None
     };
+    let evaluated_at = clock.now();
     let mut status = introspection_status(
         &grant,
         user.as_ref(),
-        clock.now(),
+        evaluated_at,
         requested_audience.as_ref().map(DidCoreId::as_str),
         Some(&arkret_config),
     );
@@ -386,7 +390,7 @@ pub(super) async fn inspect_input(
     if status == SessionGrantAdminIntrospectionStatus::Active
         && let Some(proof) = presented_proof.as_ref()
     {
-        status = verify_session_grant_introspection_proof(&grant, proof, clock.now());
+        status = verify_session_grant_introspection_proof(&grant, proof, evaluated_at);
     }
     let mut active = status == SessionGrantAdminIntrospectionStatus::Active;
 
@@ -476,6 +480,7 @@ pub(super) async fn inspect_input(
 
     Ok(SessionGrantValidationResponseBody {
         active,
+        evaluated_at: (active && exact).then_some(evaluated_at),
         status,
         proof_required,
         one_time_use_consumed: false,

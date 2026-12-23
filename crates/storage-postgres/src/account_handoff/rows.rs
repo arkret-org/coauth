@@ -1,12 +1,6 @@
 use super::*;
 
 #[derive(QueryableByName)]
-pub(super) struct ServerNowRow {
-    #[diesel(sql_type = Timestamptz)]
-    pub(super) now: Timestamp,
-}
-
-#[derive(QueryableByName)]
 pub(super) struct AccountStatusRow {
     #[diesel(sql_type = Text)]
     pub(super) status: String,

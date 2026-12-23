@@ -147,7 +147,7 @@ pub(crate) async fn acquire_current_replay_authority(
                 Some(expected),
                 None,
                 intent_digest,
-                now,
+                &*crate::handlers::make_clock(),
             )
             .await?;
             valid_until = valid_until.min(current.expires_at());

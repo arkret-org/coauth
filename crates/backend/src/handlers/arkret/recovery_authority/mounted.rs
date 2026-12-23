@@ -194,6 +194,7 @@ async fn device_gate(
                 response["accepted_device_possession_proof_digest"] = json!(proof.proof_digest().unwrap());
             }
             if !revoked {
+                response["delegation_depth"] = json!(0);
                 response["authorization_event_id"] = json!(completion.device_authorization_event_ref.event_id);
                 response["device_generation_ref"] = json!(completion.new_device_generation);
                 response["accepted_commit_id"] = json!(completion.device_authorization_event_ref.commit_id);

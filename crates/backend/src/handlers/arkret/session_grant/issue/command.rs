@@ -519,7 +519,11 @@ fn validate_human_issue_proof_before_reservation(
 ) -> Result<(), ArkretRouteError> {
     let proof = &body.accepted_device_possession_proof;
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    if proof.issued_at > now + jiff::SignedDuration::from_mins(5) || proof.expires_at <= now {
+    if !arkret_wire::ProtocolTimeToleranceScenario::AcceptedDevicePossession.accepts_window(
+        proof.issued_at,
+        proof.expires_at,
+        now,
+    ) {
         return Err(ArkretRouteError::coded(
             StatusCode::UNAUTHORIZED,
             arkret_wire::ReasonCode::PROOF_INVALID,
@@ -662,7 +666,7 @@ async fn issue_account_handoff_session_grant(
             proof.clone(),
         )),
         proof.session_intent_digest.clone(),
-        now,
+        &*clock,
     )
     .await?;
     let admission_deadline = proof_expires_at
@@ -1322,6 +1326,9 @@ async fn issue_agent_key_proof_session_grant(
         "verification_method": body.proof.verification_method,
         "dpop_jti_digest": crate::services::dpop::dpop_jti_digest(&dpop_binding.jti),
     });
+    let admission_deadline = authorization
+        .issuer_window
+        .map_or(admission_deadline, |(_, end)| end.min(admission_deadline));
     let authorization_ref = format!("agent:{}", body.agent_key_authorization_ref);
     let committed = commit_session_grant_issuance(
         &mut repo,
@@ -1356,6 +1363,14 @@ async fn issue_agent_key_proof_session_grant(
             let checked_at = clock.now();
             let final_window = (|| {
                 require_current_authority_fresh(admission_deadline, checked_at)?;
+                if authorization
+                    .issuer_window
+                    .is_some_and(|(start, _)| checked_at < start)
+                {
+                    return Err(grant_proof_invalid(
+                        "issuer clock moved backwards during admission",
+                    ));
+                }
                 require_outer_dpop_fresh(dpop_binding.valid_through, checked_at)?;
 
                 Ok::<(), ArkretRouteError>(())

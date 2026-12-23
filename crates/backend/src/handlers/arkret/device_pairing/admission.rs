@@ -59,7 +59,7 @@ pub(super) async fn approve(
         Some(&authenticated.device_binding),
         None,
         intent_digest,
-        now,
+        &*crate::handlers::make_clock(),
     )
     .await?;
     if current_device.binding != authenticated.device_binding {

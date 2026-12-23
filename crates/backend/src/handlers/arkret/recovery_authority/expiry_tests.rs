@@ -782,6 +782,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                     "intent_digest": peer_request.accepted_device_possession_proof.session_intent_digest,
                     "accepted_device_possession_proof_digest": proof.proof_digest().unwrap(),
                     "decision": if allow { "allow" } else { decision },
+                    "delegation_depth": if allow { Some(0) } else { None },
                     "linearization_seq": 1,
                     "linearized_at": now,
                     "expires_at": now + jiff::SignedDuration::from_secs(30),
@@ -842,7 +843,7 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                         .accepted_device_possession_proof
                         .session_intent_digest
                         .clone(),
-                    next_clock.now(),
+                    &*next_clock,
                 )
                 .await
                 .map_err(recovery_completion_device_refusal)?;
@@ -974,7 +975,7 @@ async fn first_commit_waits_past_qualification(delta: jiff::SignedDuration) {
         "device_generation_ref":expected.device_generation,"action_class":"session_grant_issue_or_refresh",
         "intent_digest":request.accepted_device_possession_proof.session_intent_digest,
         "accepted_device_possession_proof_digest":proof.proof_digest().unwrap(),
-        "decision":"allow","linearization_seq":1,
+        "decision":"allow","delegation_depth":0,"linearization_seq":1,
         "accepted_commit_id":completion.device_authorization_event_ref.commit_id,
     });
     Mock::given(method("POST"))
@@ -1008,7 +1009,7 @@ async fn first_commit_waits_past_qualification(delta: jiff::SignedDuration) {
             .accepted_device_possession_proof
             .session_intent_digest
             .clone(),
-        clock.now(),
+        &*clock,
     )
     .await
     .unwrap();
@@ -1101,7 +1102,7 @@ async fn first_commit_waits_past_qualification(delta: jiff::SignedDuration) {
                 .accepted_device_possession_proof
                 .session_intent_digest
                 .clone(),
-            clock.now(),
+            &*clock,
         )
         .await
         .unwrap();
@@ -1337,7 +1338,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
             "account_id":request.accepted_device_possession_proof.account_id,"device_id":expected.device_id,
             "authorization_event_id":expected.authorization_event_id,"device_generation_ref":expected.device_generation,
             "action_class":"session_grant_issue_or_refresh","intent_digest":request.accepted_device_possession_proof.session_intent_digest,
-            "accepted_device_possession_proof_digest":proof.proof_digest().unwrap(),"decision":"allow","linearization_seq":1,
+            "accepted_device_possession_proof_digest":proof.proof_digest().unwrap(),"decision":"allow","delegation_depth":0,"linearization_seq":1,
             "linearized_at":clock.now(),"expires_at":clock.now()+jiff::SignedDuration::from_secs(30),
             "accepted_commit_id":completion.device_authorization_event_ref.commit_id,
         })))
@@ -1353,7 +1354,7 @@ async fn final_subject_wait_cannot_extend_outer_dpop_while_inner_and_device_are_
             .accepted_device_possession_proof
             .session_intent_digest
             .clone(),
-        clock.now(),
+        &*clock,
     )
     .await
     .unwrap();

@@ -177,7 +177,6 @@ pub async fn add_account_did(
     let http_client = depot.http_client()?;
     let did_resolver = depot.did_resolver_service()?;
     let binding_store = depot.verified_did_binding_store()?;
-    let now = clock.now();
     let resolver = resolver_descriptor(&arkret_config, did_resolver.as_ref());
     let events = did_binding_event_logs(&mut repo, id).await?;
     let current_bindings = apply_did_binding_events(
@@ -227,7 +226,7 @@ pub async fn add_account_did(
                 account.id,
                 &account_subject,
                 &body.control_proof.request_canonical_digest,
-                now,
+                clock.now(),
             )
             .await?
     };
@@ -246,6 +245,7 @@ pub async fn add_account_did(
             ));
         }
     };
+    let now = clock.now();
     if let Err(error) = validate_account_registration_control_proof(
         &body.control_proof,
         &challenge,
@@ -328,6 +328,13 @@ pub async fn add_account_did(
         &events,
         &resolver,
     );
+    let accepted_at = clock.now();
+    if accepted_at < now || accepted_at >= challenge.input.expires_at {
+        repo.cancel().await?;
+        return Err(AppError::conflict(
+            "control_proof_invalid: challenge no longer current at acceptance",
+        ));
+    }
     repo.save().await?;
 
     Ok(CreatedJson(AccountDidBindingsOutcome {

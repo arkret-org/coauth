@@ -555,7 +555,7 @@ pub async fn claim_device_pairing_code(
         Some(&authenticated.device_binding),
         None,
         intent_digest.clone(),
-        now,
+        &*crate::handlers::make_clock(),
     )
     .await?;
 

@@ -842,7 +842,7 @@ pub async fn account_register_endpoint(
         None,
         None,
         request_digest.clone(),
-        grant_at,
+        &*clock,
     )
     .await?;
     let admission_deadline = device_admission.expires_at().min(grant.expires_at);

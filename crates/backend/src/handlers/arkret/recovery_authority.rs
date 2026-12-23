@@ -302,7 +302,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
             .accepted_device_possession_proof
             .session_intent_digest
             .clone(),
-        clock.now(),
+        &*clock,
     )
     .await
     .map_err(recovery_completion_device_refusal)?;

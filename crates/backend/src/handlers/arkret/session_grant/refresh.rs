@@ -404,7 +404,11 @@ pub async fn refresh_session_grant(
     }
     if let SessionGrantRefreshRequestBody::Human(request) = &body {
         let proof = &request.accepted_device_possession_proof;
-        if proof.issued_at > now + jiff::SignedDuration::from_secs(30) || now >= proof.expires_at {
+        if !arkret_wire::ProtocolTimeToleranceScenario::AcceptedDevicePossession.accepts_window(
+            proof.issued_at,
+            proof.expires_at,
+            now,
+        ) {
             return Err(refresh_proof_invalid(
                 "accepted-device refresh proof is outside its first-admission validity window",
             ));
@@ -544,7 +548,7 @@ pub async fn refresh_session_grant(
                 expires_at: prior_grant.expires_at,
             },
         );
-        crate::handlers::account::agents::revalidate_content_session_scope(
+        let issuer_window = crate::handlers::account::agents::revalidate_content_session_scope(
             &http_client,
             &arkret_config,
             &authoritative_agent,
@@ -633,7 +637,8 @@ pub async fn refresh_session_grant(
         }
         let proof_expires_at = current_agent_key_expiry(&authoritative_agent)?
             .map_or(proof.expires_at, |expiry| expiry.min(proof.expires_at))
-            .min(authorization.expires_at.unwrap_or(proof.expires_at));
+            .min(authorization.expires_at.unwrap_or(proof.expires_at))
+            .min(issuer_window.map_or(prior_grant.expires_at, |(_, end)| end));
         let checkpoint = serde_json::json!({
             "kind": "agent_key_refresh",
             "agent_key_authorization_ref": authorization.authorized_event_id,
@@ -680,6 +685,11 @@ pub async fn refresh_session_grant(
             let checked_at = clock.now();
             let final_window = (|| {
                 require_current_authority_fresh(proof_expires_at, checked_at)?;
+                if issuer_window.is_some_and(|(start, _)| checked_at < start) {
+                    return Err(refresh_proof_invalid(
+                        "issuer clock moved backwards during rotation",
+                    ));
+                }
                 require_outer_dpop_fresh(dpop_valid_through, checked_at)?;
                 Ok::<(), ArkretRouteError>(())
             })();
@@ -860,7 +870,7 @@ pub async fn refresh_session_grant(
             proof.clone(),
         )),
         proof.session_intent_digest.clone(),
-        clock.now(),
+        &*clock,
     )
     .await?;
     let proof_expires_at = proof.expires_at.min(device_admission.expires_at());
