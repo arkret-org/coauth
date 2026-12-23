@@ -352,6 +352,9 @@ pub enum TrustVerificationError {
     /// verification.
     #[error("invalid station identity evidence: {0}")]
     InvalidEvidence(String),
+    /// Startup can retry without recording a trust failure.
+    #[error("Station signing history is not yet effective at the issuer clock")]
+    SigningNotReady,
     /// The observed service id does not equal the effective pin.
     #[error("observed service_id {observed} does not match the effective pin {expected}")]
     IdentityMismatch {
@@ -384,6 +387,8 @@ pub struct VerifiedStationIdentity {
     /// The exact current method document used to verify this resolution.
     /// Reusing it avoids mixing an older service pin with a second fetch.
     pub current_document: arkret_models_identity::W3cDidDocument,
+    /// First instant at which this verified head can sign new statements.
+    pub head_created_at: arkret_canonical::Timestamp,
     /// Stable service core id (the pin).
     pub service_id: DidCoreId,
     /// Service DID verified against its WebVH history.
@@ -395,6 +400,19 @@ pub struct VerifiedStationIdentity {
     pub version_id: String,
     /// Canonical endpoint the identity is bound to.
     pub canonical_endpoint: String,
+}
+
+impl VerifiedStationIdentity {
+    // A valid anchored head can lead this clock. Keep the stricter signing
+    // cut out of trust verification, including periodic pin revalidation.
+    fn require_signing_ready(&self) -> Result<(), TrustVerificationError> {
+        if !arkret_wire::ProtocolTimeToleranceScenario::DidRotation
+            .accepts_at(self.head_created_at, arkret_canonical::Timestamp::now())
+        {
+            return Err(TrustVerificationError::SigningNotReady);
+        }
+        Ok(())
+    }
 }
 
 async fn fetch_bounded(
@@ -653,6 +671,13 @@ pub async fn verify_station_identity(
         .map_err(|error| TrustVerificationError::EndpointBinding(error.to_string()))?;
 
     Ok(VerifiedStationIdentity {
+        head_created_at: verified_log
+            .entries
+            .last()
+            .ok_or_else(|| {
+                TrustVerificationError::InvalidEvidence("empty Station method history".into())
+            })?
+            .version_created_at,
         current_document: current.document,
         service_id,
         did: commitment.did,
@@ -883,6 +908,7 @@ async fn automatic_enroll(
         }
     };
 
+    verified.require_signing_ready()?;
     let mut repo = repository_factory.create().await?;
     let source = StationTrustSource::AutomaticVerified;
     let parameters = enrollment_params(server, &verified, source);
@@ -1297,6 +1323,7 @@ async fn preflight_server(
         )
     })?;
 
+    verified.require_signing_ready()?;
     let endpoint_changed = old_endpoint != canonical_endpoint;
     let mut repo = repository_factory.create().await?;
     let applied = if endpoint_changed {
