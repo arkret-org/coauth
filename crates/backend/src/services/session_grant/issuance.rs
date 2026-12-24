@@ -74,6 +74,7 @@ pub(crate) fn issue_session_grant_for_audience(
     scopes.sort_unstable();
     scopes.dedup();
     let metadata = SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: seed.grant_id.clone(),
         issuer_id: owning_station_id_for(config),
         account_id: input.account_id.clone(),
@@ -117,6 +118,7 @@ pub(crate) fn issue_recovery_session_grant_for_audience(
     scopes.sort_unstable();
     scopes.dedup();
     let metadata = SessionGrantMetadata {
+        principal_control_realm_id: Some(input.principal_control_realm_id),
         id: seed.grant_id.clone(),
         issuer_id: owning_station_id_for(config),
         account_id: input.account_id.clone(),
@@ -157,6 +159,7 @@ pub(crate) fn mint_agent_session_grant(
     }
     let scope: SessionGrantScope = serde_json::from_value(serde_json::Value::Object(scope))?;
     let metadata = SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: seed.grant_id.clone(),
         issuer_id: owning_station_id_for(config),
         account_id: arkret_wire::AccountId::new(input.agent_id.clone(), input.audience_id.clone()),

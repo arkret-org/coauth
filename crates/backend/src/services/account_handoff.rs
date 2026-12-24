@@ -348,10 +348,18 @@ pub(crate) fn creation_binding(
             },
         ),
         AccountHandoffCreation::Bound {
+            principal_control_realm_id,
             grant,
             principal_id,
             did,
-        } => (grant, AccountHandoffBinding::Bound { principal_id, did }),
+        } => (
+            grant,
+            AccountHandoffBinding::Bound {
+                principal_id,
+                did,
+                principal_control_realm_id,
+            },
+        ),
         AccountHandoffCreation::RateLimited { retry_after_ms, .. } => {
             return Err(ArkretRouteError::rate_limited(
                 format!("identity-creation lease is rate limited; retry after {retry_after_ms} ms"),

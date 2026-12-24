@@ -144,6 +144,7 @@ fn metadata(operation: &SessionGrantOperation) -> SessionGrantMetadata {
     .unwrap();
     let device = DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap();
     SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: operation.reserved_grant_id.clone().unwrap(),
         issuer_id: operation.issuer_id.clone(),
         account_id: arkret_wire::AccountId::new(issuer("principal"), issuer("station")),

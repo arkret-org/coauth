@@ -190,6 +190,7 @@ fn metadata_record_fixture(now: arkret_canonical::Timestamp, subject: &str) -> S
     .unwrap();
     let expires_at = now + SignedDuration::from_mins(5);
     let metadata = arkret_models_identity::SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: id.clone(),
         issuer_id: issuer.clone(),
         account_id: arkret_wire::AccountId::new(subject.clone(), audience.clone()),
@@ -580,6 +581,10 @@ fn recovery_session_grant_is_candidate_bound_short_lived_and_scope_closed() {
         &seed,
         &arkret_config,
         RecoveryGrantIssuance {
+            principal_control_realm_id: arkret_wire::RealmId::new(
+                "ak:realm:ARmJMvTcKFyiF-V_8oL4mIoHfnlqERCrcgNBONtY4HQD",
+            )
+            .unwrap(),
             session_public_key: holder_jwk,
             audience_id: arkret_identifiers::DidCoreId::new(audience).unwrap(),
             device_id: device_id.clone(),
@@ -630,6 +635,10 @@ fn recovery_session_grant_is_candidate_bound_short_lived_and_scope_closed() {
             &overlong_seed,
             &arkret_config,
             RecoveryGrantIssuance {
+                principal_control_realm_id: arkret_wire::RealmId::new(
+                    "ak:realm:ARmJMvTcKFyiF-V_8oL4mIoHfnlqERCrcgNBONtY4HQD"
+                )
+                .unwrap(),
                 session_public_key: test_session_public_jwk(&holder_key, "recovery-holder-key"),
                 audience_id: arkret_identifiers::DidCoreId::new(required_audience_for(
                     &url_builder,
@@ -808,6 +817,9 @@ fn recovery_candidate_introspection_uses_policy_without_activating_ordinary_gran
         device_id: candidate.metadata.device_id.clone().unwrap(),
     };
     candidate.metadata.device_binding = None;
+    candidate.metadata.principal_control_realm_id = Some(
+        arkret_wire::RealmId::new("ak:realm:ARmJMvTcKFyiF-V_8oL4mIoHfnlqERCrcgNBONtY4HQD").unwrap(),
+    );
     candidate.metadata.scopes = arkret_models_identity::RECOVERY_SESSION_GRANT_OPERATIONS
         .map(str::to_owned)
         .to_vec();

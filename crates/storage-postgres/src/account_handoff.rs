@@ -299,10 +299,16 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         &mut self,
         local_account_id: Uuid,
         audience_id: &str,
-    ) -> Result<Option<(arkret_identifiers::DidCoreId, arkret_identifiers::Did)>, DatabaseError>
-    {
+    ) -> Result<
+        Option<(
+            arkret_identifiers::DidCoreId,
+            arkret_identifiers::Did,
+            arkret_identifiers::RealmId,
+        )>,
+        DatabaseError,
+    > {
         let row = diesel::sql_query(
-            "SELECT owners.principal_id, bindings.verified_did \
+            "SELECT owners.principal_id, bindings.verified_did,bindings.principal_control_realm_id \
              FROM principal_did_bindings bindings \
              JOIN principal_did_owners owners ON owners.id = bindings.principal_did_owner_id \
              WHERE bindings.user_id = $1 AND bindings.audience_id = $2",
@@ -1686,7 +1692,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             return Ok(AccountHandoffCreation::ExpiredReplay);
         }
 
-        if let Some((principal_id, did)) = self
+        if let Some((principal_id, did, principal_control_realm_id)) = self
             .bound_principal(Uuid::from(input.local_account_id), &input.audience_id)
             .await?
         {
@@ -1700,6 +1706,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .is_some_and(|lease| lease.state == IdentityCreationLeaseState::AccountBound);
             if !incomplete_lease {
                 return Ok(AccountHandoffCreation::Bound {
+                    principal_control_realm_id,
                     grant,
                     principal_id,
                     did,
@@ -1731,7 +1738,15 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                     .reserved_identity
                     .as_ref()
                     .ok_or_else(DatabaseError::invalid_operation)?;
+                let (principal_id, did, principal_control_realm_id) = self
+                    .bound_principal(Uuid::from(grant.local_account_id), &grant.audience_id)
+                    .await?
+                    .ok_or_else(DatabaseError::invalid_operation)?;
+                if principal_id != reserved.principal_id || did != reserved.did {
+                    return Err(DatabaseError::invalid_operation());
+                }
                 return Ok(AccountHandoffCreation::Bound {
+                    principal_control_realm_id,
                     grant,
                     principal_id: reserved.principal_id.clone(),
                     did: reserved.did.clone(),
@@ -1866,11 +1881,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             )
             .await?;
         let Some(lease) = lease else {
-            return if let Some((principal_id, did)) = self
+            return if let Some((principal_id, did, principal_control_realm_id)) = self
                 .bound_principal(Uuid::from(grant.local_account_id), &grant.audience_id)
                 .await?
             {
                 Ok(AccountHandoffCreation::Bound {
+                    principal_control_realm_id,
                     grant: grant.clone(),
                     principal_id,
                     did,
@@ -1884,7 +1900,15 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .reserved_identity
                 .as_ref()
                 .ok_or_else(DatabaseError::invalid_operation)?;
+            let (principal_id, did, principal_control_realm_id) = self
+                .bound_principal(Uuid::from(grant.local_account_id), &grant.audience_id)
+                .await?
+                .ok_or_else(DatabaseError::invalid_operation)?;
+            if principal_id != reserved.principal_id || did != reserved.did {
+                return Err(DatabaseError::invalid_operation());
+            }
             return Ok(AccountHandoffCreation::Bound {
+                principal_control_realm_id,
                 grant: grant.clone(),
                 principal_id: reserved.principal_id.clone(),
                 did: reserved.did.clone(),

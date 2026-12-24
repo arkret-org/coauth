@@ -447,6 +447,7 @@ pub enum AccountHandoffCreation {
         expires_at: Timestamp,
     },
     Bound {
+        principal_control_realm_id: arkret_identifiers::RealmId,
         grant: AccountHandoffGrant,
         principal_id: arkret_identifiers::DidCoreId,
         did: arkret_identifiers::Did,

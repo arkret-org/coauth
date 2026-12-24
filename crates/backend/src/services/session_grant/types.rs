@@ -126,6 +126,7 @@ pub(crate) struct HumanGrantIssuance<'a> {
 }
 
 pub(crate) struct RecoveryGrantIssuance<'a> {
+    pub principal_control_realm_id: arkret_wire::RealmId,
     pub session_public_key: PublicJsonWebKey,
     pub audience_id: DidCoreId,
     pub device_id: DeviceId,

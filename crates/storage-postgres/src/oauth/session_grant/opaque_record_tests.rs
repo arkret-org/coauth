@@ -17,6 +17,7 @@ fn metadata() -> SessionGrantMetadata {
         .parse()
         .unwrap();
     SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: SessionGrantId::new_v7_at(1_794_657_600_000),
         issuer_id: "ak:did_core:web:issuer.example".parse().unwrap(),
         account_id: account.clone(),

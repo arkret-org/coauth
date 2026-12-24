@@ -145,6 +145,7 @@ async fn seed_first_attempt(
     let device = request.initial_session.device_id.clone();
     let key = request.initial_session.session_public_key.clone();
     let metadata = arkret_models_identity::SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: seed.grant_id.clone(),
         issuer_id: issuer.clone(),
         account_id: account.clone(),

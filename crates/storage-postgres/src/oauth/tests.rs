@@ -85,6 +85,7 @@ where
     scopes.sort_unstable();
     scopes.dedup();
     let mut metadata = SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: id.clone(),
         issuer_id: issuer.clone(),
         account_id: arkret_wire::AccountId::new(
@@ -317,6 +318,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
     );
     let local = LocalAccountId::new("exact-scope-test-account").unwrap();
     let mut metadata = SessionGrantMetadata {
+        principal_control_realm_id: None,
         id: SessionGrantId::new_v7_at(clock.now().as_millisecond().try_into().unwrap()),
         issuer_id: DidCoreId::new(TEST_SESSION_GRANT_ISSUER).unwrap(),
         account_id: account.clone(),

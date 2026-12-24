@@ -20,6 +20,8 @@ pub(super) struct ExistsRow {
 
 #[derive(QueryableByName)]
 pub(super) struct PrincipalRow {
+    #[diesel(sql_type=Text)]
+    pub(super) principal_control_realm_id: String,
     #[diesel(sql_type = Text)]
     pub(super) principal_id: arkret_identifiers::DidCoreId,
     #[diesel(sql_type = Text)]
@@ -28,10 +30,21 @@ pub(super) struct PrincipalRow {
 
 pub(super) fn principal_from_row(
     row: PrincipalRow,
-) -> Result<(arkret_identifiers::DidCoreId, arkret_identifiers::Did), DatabaseError> {
+) -> Result<
+    (
+        arkret_identifiers::DidCoreId,
+        arkret_identifiers::Did,
+        arkret_identifiers::RealmId,
+    ),
+    DatabaseError,
+> {
     let did = arkret_identifiers::Did::new(row.verified_did)?;
     ensure_did_projects_to_principal(&did, &row.principal_id)?;
-    Ok((row.principal_id, did))
+    Ok((
+        row.principal_id,
+        did,
+        arkret_identifiers::RealmId::new(row.principal_control_realm_id)?,
+    ))
 }
 
 pub(super) fn ensure_did_projects_to_principal(
