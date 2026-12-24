@@ -1,10 +1,11 @@
 use coauth_data::Ulid;
 use jiff::SignedDuration;
 
+use super::quota::lease_quota_advisory_key;
 use super::{
     ExistingDidBindingChallengeDisposition, PrincipalRow, classify_device_pairing_stage_replay,
-    classify_existing_did_binding_challenge, ensure_did_projects_to_principal,
-    lease_quota_advisory_key, principal_from_row, reserved_identity_matches_abandonment_checkpoint,
+    classify_existing_did_binding_challenge, ensure_did_projects_to_principal, principal_from_row,
+    reserved_identity_matches_abandonment_checkpoint,
 };
 
 #[test]

@@ -1261,6 +1261,59 @@ async fn registration_transcript_admission_rechecks_binding_and_terminal_state()
 }
 
 #[tokio::test]
+async fn concurrent_renewals_share_one_debit_until_exact_minute_boundary() {
+    let Some(pool) = crate::test_utils::setup_test_pool().await else {
+        return;
+    };
+    let now = arkret_canonical::normalize_timestamp_canonical(
+        coauth_data::clock::SystemClock::default().now(),
+    );
+    let attempt = async |tag, at| {
+        let mut conn = pool.get().await.unwrap();
+        conn.batch_execute("BEGIN").await.unwrap();
+        let mut storage = PgAccountHandoffRepository::new(&mut *conn);
+        let subject = hash('d');
+        let audience = "ak:did_core:webvh:zbudget";
+        storage.lock_lease_quota(&subject, audience).await.unwrap();
+        let decision = storage
+            .consume_holder_quota(
+                request(tag).uuid(),
+                &subject,
+                audience,
+                "holder",
+                "renewal",
+                at,
+            )
+            .await
+            .unwrap();
+        let debited = storage
+            .quota_event_exists(request(tag).uuid(), "renewal")
+            .await
+            .unwrap();
+        conn.batch_execute("COMMIT").await.unwrap();
+        (decision, debited)
+    };
+    let (left, right) = tokio::join!(attempt(101, now), attempt(102, now));
+    let (winner, blocked) = if left.0.is_none() {
+        (101, 102)
+    } else {
+        (102, 101)
+    };
+    let mut outcomes = [left, right];
+    outcomes.sort_unstable();
+    assert_eq!(outcomes, [(None, true), (Some(60_000), false)]);
+    assert_eq!(attempt(winner, now).await, (None, true));
+    assert_eq!(
+        attempt(blocked, now + SignedDuration::from_secs(59)).await,
+        (Some(1_000), false)
+    );
+    assert_eq!(
+        attempt(blocked, now + SignedDuration::from_secs(60)).await,
+        (None, true)
+    );
+}
+
+#[tokio::test]
 async fn challenge_hour_budget_uses_durable_holder_scope_and_exact_window_boundary() {
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
@@ -1292,6 +1345,27 @@ async fn challenge_hour_budget_uses_durable_holder_scope_and_exact_window_bounda
             None
         );
     }
+    // Both windows block at once. The hour must win and refusal must not debit.
+    assert_eq!(
+        storage
+            .consume_holder_quota(
+                request(199).uuid(),
+                &subject,
+                "ak:did_core:webvh:zbudget",
+                "holder",
+                "challenge_issuance",
+                now,
+            )
+            .await
+            .unwrap(),
+        Some(300_000)
+    );
+    assert!(
+        !storage
+            .quota_event_exists(request(199).uuid(), "challenge_issuance")
+            .await
+            .unwrap()
+    );
     // The minute expires first; the hour still blocks until the oldest event leaves.
     let retry = storage
         .consume_holder_quota(

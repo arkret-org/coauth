@@ -758,13 +758,14 @@ async fn test_user_email_repo_authentications() {
     );
 
     // Complete the authentication
+    let original_id = authentication.id;
     let authentication = repo
         .user_email()
         .complete_authentication_with_code(&clock, authentication, &code)
         .await
         .unwrap();
 
-    assert_eq!(authentication.id, authentication.id);
+    assert_eq!(authentication.id, original_id);
     assert_eq!(authentication.email, "alice@example.com");
     assert_eq!(authentication.user_session_id, Some(browser_session.id));
     assert_eq!(authentication.created_at, clock.now());
@@ -773,11 +774,11 @@ async fn test_user_email_repo_authentications() {
     // Check that we can find the completed authentication by its ID
     let lookup = repo
         .user_email()
-        .lookup_authentication(authentication.id)
+        .lookup_authentication(original_id)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(lookup.id, authentication.id);
+    assert_eq!(lookup.id, original_id);
     assert_eq!(lookup.email, "alice@example.com");
     assert_eq!(lookup.user_session_id, Some(browser_session.id));
     assert_eq!(lookup.created_at, clock.now());

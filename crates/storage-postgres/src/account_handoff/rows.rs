@@ -19,14 +19,6 @@ pub(super) struct ExistsRow {
 }
 
 #[derive(QueryableByName)]
-pub(super) struct RateWindowRow {
-    #[diesel(sql_type = BigInt)]
-    pub(super) count: i64,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    pub(super) oldest_at: Option<Timestamp>,
-}
-
-#[derive(QueryableByName)]
 pub(super) struct PrincipalRow {
     #[diesel(sql_type = Text)]
     pub(super) principal_id: arkret_identifiers::DidCoreId,
