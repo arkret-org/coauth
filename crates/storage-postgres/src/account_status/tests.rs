@@ -121,7 +121,7 @@ async fn gate_stable_absence_blocks_first_append_until_transaction_finishes() {
 #[tokio::test]
 async fn gate_exact_signed_replay_survives_new_status_head_and_changed_intent_refuses() {
     use arkret_models_identity::agent_signer_evidence::{
-        AgentAttestationProof, ControllerAccountEligibility, ControllerAccountGateAttestation,
+        AgentAttestationProof, ControllerAccountGateAttestation,
         ControllerAccountGateAttestationIssueResponseBody, ControllerAccountGateBasis,
         ControllerAccountStatus,
     };
@@ -152,24 +152,14 @@ async fn gate_exact_signed_replay_survives_new_status_head_and_changed_intent_re
         binding_revision: 1,
         binding_receipt_digest: hash(2),
     };
-    let basis_digest = Hash::new(
-        arkret_canonical::canonical_sha256(&serde_json::json!({
-            "principal_id":intent.principal_id,"accepted_id":intent.agent_authority_id,
-            "status":"active","basis":basis,
-        }))
-        .unwrap(),
-    )
-    .unwrap();
     let mut gate = ControllerAccountGateAttestation {
         schema: arkret_wire::NonEmptyString::new(
             SchemaId::CONTROLLER_ACCOUNT_GATE_ATTESTATION_V1.to_owned(),
         )
         .unwrap(),
         principal_id: intent.principal_id.clone(),
-        eligibility: ControllerAccountEligibility::Active,
         status: ControllerAccountStatus::Active,
         basis,
-        basis_digest,
         authority_id: intent.agent_authority_id.clone(),
         verification_method: DidUrl::new(
             "did:webvh:zrollbackauthority:auth.example#account-authority",

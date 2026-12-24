@@ -15,13 +15,11 @@ fn attestation() -> ControllerAccountGateAttestation {
         )
         .unwrap(),
         principal_id: DidCoreId::new("ak:did_core:web:controller.example").unwrap(),
-        eligibility: ControllerAccountEligibility::Active,
         status: ControllerAccountStatus::Active,
         basis: ControllerAccountGateBasis::AccountBindingDefault {
             binding_revision: 7,
             binding_receipt_digest: digest(0x11),
         },
-        basis_digest: digest(0x22),
         authority_id: DidCoreId::new("ak:did_core:web:authority.example").unwrap(),
         verification_method: DidUrl::new("did:web:authority.example#account-authority").unwrap(),
         issued_at: "2026-09-16T00:00:00.000Z".parse().unwrap(),
@@ -30,7 +28,6 @@ fn attestation() -> ControllerAccountGateAttestation {
             signature: NonEmptyString::new("A".repeat(86)).unwrap(),
         },
     };
-    gate.basis_digest = gate.expected_basis_digest().unwrap();
     gate
 }
 
@@ -114,7 +111,7 @@ fn gate_default_requires_exact_initial_binding_and_never_masks_a_successor() {
 }
 
 #[test]
-fn production_controller_gate_signer_uses_sdk_carrier_and_binds_basis_digest() {
+fn production_controller_gate_signer_uses_sdk_carrier_and_binds_basis() {
     let signing_key = sdk_signing_key_from_seed_bytes(&[41; 32]);
     let mut gate = attestation();
     sign_controller_gate_with_sdk(&mut gate, &signing_key).unwrap();
@@ -133,7 +130,10 @@ fn production_controller_gate_signer_uses_sdk_carrier_and_binds_basis_digest() {
     .unwrap();
 
     let mut tampered = gate;
-    tampered.basis_digest = digest(0x23);
+    tampered.basis = ControllerAccountGateBasis::AccountBindingDefault {
+        binding_revision: 2,
+        binding_receipt_digest: digest(0x23),
+    };
     assert!(
         verify_controller_account_gate_attestation(
             &tampered,

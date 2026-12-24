@@ -1,6 +1,6 @@
 //! Durable Account Authority controller-lifecycle gate issuance.
 use arkret_models_identity::agent_signer_evidence::{
-    AgentAttestationProof, ControllerAccountEligibility, ControllerAccountGateAttestation,
+    AgentAttestationProof, ControllerAccountGateAttestation,
     ControllerAccountGateAttestationIssueResponseBody, ControllerAccountGateBasis,
     ControllerAccountGateIssuanceInput, ControllerAccountStatus,
 };
@@ -174,7 +174,7 @@ pub async fn issue_controller_gate_attestation(
         }
     };
 
-    let (status, eligibility) = controller_status(user.status);
+    let status = controller_status(user.status);
     let authority_did =
         crate::services::station_trust::owning_station_did_for(&depot.arkret_config()?);
     let keyring = depot.keyring()?;
@@ -191,23 +191,14 @@ pub async fn issue_controller_gate_attestation(
     let signing_key_id =
         crate::services::peer_protocol_client::ACCOUNT_AUTHORITY_VERIFICATION_METHOD_FRAGMENT;
     let expires_at = now + GATE_TTL;
-    let basis_digest =
-        arkret_identifiers::Hash::new(arkret_canonical::canonical_sha256(&serde_json::json!({
-            "principal_id": &request.principal_id,
-            "accepted_id": &request.agent_authority_id,
-            "status": status,
-            "basis": &basis,
-        }))?)?;
     let mut attestation = ControllerAccountGateAttestation {
         schema: NonEmptyString::new(
             arkret_wire::SchemaId::CONTROLLER_ACCOUNT_GATE_ATTESTATION_V1.to_owned(),
         )
         .map_err(|error| ArkretRouteError::Internal(std::io::Error::other(error).into()))?,
         principal_id: request.principal_id.clone(),
-        eligibility,
         status,
         basis,
-        basis_digest,
         authority_id,
         verification_method: DidUrl::new(format!("{authority_did}#{signing_key_id}"))
             .map_err(|error| ArkretRouteError::Internal(std::io::Error::other(error).into()))?,
@@ -333,34 +324,14 @@ fn authenticate_internal_channel_caller(
     Ok(())
 }
 
-fn controller_status(
-    status: AccountStatus,
-) -> (ControllerAccountStatus, ControllerAccountEligibility) {
+fn controller_status(status: AccountStatus) -> ControllerAccountStatus {
     match status {
-        AccountStatus::Active => (
-            ControllerAccountStatus::Active,
-            ControllerAccountEligibility::Active,
-        ),
-        AccountStatus::SoftLoggedOut => (
-            ControllerAccountStatus::SoftLoggedOut,
-            ControllerAccountEligibility::Inactive,
-        ),
-        AccountStatus::Locked => (
-            ControllerAccountStatus::Locked,
-            ControllerAccountEligibility::Inactive,
-        ),
-        AccountStatus::Suspended => (
-            ControllerAccountStatus::Suspended,
-            ControllerAccountEligibility::Inactive,
-        ),
-        AccountStatus::Deactivated => (
-            ControllerAccountStatus::Deactivated,
-            ControllerAccountEligibility::Inactive,
-        ),
-        AccountStatus::ErasurePending => (
-            ControllerAccountStatus::ErasurePending,
-            ControllerAccountEligibility::Inactive,
-        ),
+        AccountStatus::Active => ControllerAccountStatus::Active,
+        AccountStatus::SoftLoggedOut => ControllerAccountStatus::SoftLoggedOut,
+        AccountStatus::Locked => ControllerAccountStatus::Locked,
+        AccountStatus::Suspended => ControllerAccountStatus::Suspended,
+        AccountStatus::Deactivated => ControllerAccountStatus::Deactivated,
+        AccountStatus::ErasurePending => ControllerAccountStatus::ErasurePending,
     }
 }
 

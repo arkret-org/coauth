@@ -142,7 +142,6 @@ fn pending_fixture(
             key.verifying_key().as_bytes(),
         ))
         .unwrap(),
-        key_digest: None,
     };
     let request_id = DevicePairingRequestId::new(
         "device_pairing_request:01999999-0000-7000-8000-000000000047".into(),

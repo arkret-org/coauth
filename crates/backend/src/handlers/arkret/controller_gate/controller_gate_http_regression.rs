@@ -140,10 +140,6 @@ async fn internal_gate_initial_binding_succeeds_strict_successor_refuses_and_ori
         &successor.controller_account_gate_attestation.basis,
         ControllerAccountGateBasis::AccountStatusRecord { .. }
     ));
-    assert_eq!(
-        successor.controller_account_gate_attestation.eligibility,
-        ControllerAccountEligibility::Inactive
-    );
     // A legacy record without its immutable original source is never
     // upgraded by today's resolver or by possession of the signing key.
     use diesel_async::RunQueryDsl as _;
@@ -338,14 +334,6 @@ async fn retained_original_successors_cover_six_statuses_and_resume_replays_exac
         assert_eq!(
             serde_json::to_value(outcome.controller_account_gate_attestation.status).unwrap(),
             serde_json::to_value(status).unwrap()
-        );
-        assert_eq!(
-            outcome.controller_account_gate_attestation.eligibility,
-            if status == AccountStatus::Active {
-                ControllerAccountEligibility::Active
-            } else {
-                ControllerAccountEligibility::Inactive
-            }
         );
         assert_eq!(
             matches!(

@@ -164,7 +164,7 @@ pub(super) async fn station_content_authority(
         agent_account_id: agent.clone(),
         controller_account_id: controller.clone(),
         agent_key_authorization_ref: source.event_id.clone(),
-        verification_method: payload.verification_method,
+        verification_method: payload.public_key.verification_method,
         intent_digest,
         issuance_budget,
         requested_scope: requested_scope.to_vec(),

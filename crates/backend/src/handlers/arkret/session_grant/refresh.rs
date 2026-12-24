@@ -187,7 +187,7 @@ pub async fn refresh_session_grant(
                 .session_intent_digest,
         ),
         SessionGrantRefreshRequestBody::Agent(request) => (
-            request.audience_id.as_ref(),
+            Some(&request.agent_session_refresh_proof.audience_id),
             &request.agent_session_refresh_proof.request_canonical_digest,
         ),
     };

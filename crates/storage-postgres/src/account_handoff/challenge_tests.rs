@@ -170,7 +170,6 @@ fn pairing_fixture(
             signing_key.verifying_key().as_bytes(),
         ))
         .unwrap(),
-        key_digest: None,
     };
     let request_id = DevicePairingRequestId::new(format!(
         "device_pairing_request:00000000-0000-7000-8000-{tag:012x}"

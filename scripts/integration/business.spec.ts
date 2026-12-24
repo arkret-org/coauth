@@ -156,7 +156,7 @@ function approvalProof(account: CoauthPasswordAccount, proposalId: string, accou
 test("S1 account → accepted PCR → signed Realm/Strand/Event → authenticated read", async ({ request, browser }) => {
   const account = await registerCoauthPasswordAccount(request, coauth, { handle: `int-s1-${randomUUID()}` });
   expect(account.pcrGenesisCommits).toHaveLength(2);
-  expect(account.principalRegistrationCheckpoint.binding_receipt).toMatchObject({ binding_state: "bound", principal_id: account.id });
+  expect(account.principalRegistrationCheckpoint.binding_receipt).toMatchObject({ principal_id: account.id });
   const session = await createDpopUserSessionForAccount(request, "integration-s1", account);
   expect(session, "accepted founding device session").toBeTruthy();
   const token = session!.grantJwt;

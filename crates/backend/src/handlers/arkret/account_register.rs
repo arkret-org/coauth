@@ -1,7 +1,7 @@
 //! Canonical account-first identity creation and binding.
 mod intent;
 use arkret_models_identity::{
-    AccountBindingKind, AccountBindingReceipt, AccountBindingState, AccountHandoffAllowedOperation,
+    AccountBindingKind, AccountBindingReceipt, AccountHandoffAllowedOperation,
     DidOperationSubmitResponseBody, DidOperationSubmitStatus, IdentityCreationLeaseState,
     IdentityCreationOperationStatus, STANDARD_INITIAL_SESSION_GRANT_OPERATIONS,
 };
@@ -683,7 +683,6 @@ pub async fn account_register_endpoint(
         _ => None,
     };
     let receipt = AccountBindingReceipt {
-        binding_state: AccountBindingState::Bound,
         binding_kind: intent.binding_kind,
         account_authority_id: owning_station_id_for(&depot.arkret_config()?),
         account_subject: context.challenge.account_subject.clone(),

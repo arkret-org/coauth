@@ -445,7 +445,7 @@ pub(super) async fn inspect_input(
                         view,
                         reference,
                         grant.subject_id.as_str(),
-                        current.verification_method.as_str(),
+                        current.public_key.verification_method.as_str(),
                     ),
                 )?
             {

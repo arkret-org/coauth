@@ -421,7 +421,6 @@ pub fn account_binding_receipt(
         .parse::<arkret_canonical::Timestamp>()
         .expect("fixture timestamp");
     let receipt = arkret_models_identity::AccountBindingReceipt {
-        binding_state: arkret_models_identity::AccountBindingState::Bound,
         binding_kind: arkret_models_identity::AccountBindingKind::IdentityCreation,
         account_authority_id: account_authority_core_id(account_authority_did),
         account_subject: arkret_identifiers::Hash::new(format!("sha256:{}", "1".repeat(64)))

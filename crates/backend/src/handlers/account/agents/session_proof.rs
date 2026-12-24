@@ -713,7 +713,7 @@ pub(crate) fn current_agent_authorization(
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
     if event.event_id.as_str() != authorization_ref
         || payload.agent_id.as_str() != agent_id
-        || payload.verification_method.as_str() != method
+        || payload.public_key.verification_method.as_str() != method
     {
         return Err(AgentAuthRejection::ProofInvalid);
     }
@@ -723,7 +723,7 @@ pub(crate) fn current_agent_authorization(
         authorized_event_id: event.event_id.to_string(),
         agent_id: payload.agent_id.to_string(),
         key_id: payload.key_id.to_string(),
-        verification_method: payload.verification_method.to_string(),
+        verification_method: payload.public_key.verification_method.to_string(),
         public_key,
         accountable_principal_id: payload.accountable_principal_id.clone(),
         audience: payload.audience.clone(),
@@ -755,7 +755,9 @@ fn validate_current_agent_key_binding(
     if payload.expires_at.is_some_and(|expiry| expiry <= now) {
         return Err(AgentAuthRejection::AgentKeyAuthorizationExpired);
     }
-    if payload.agent_id.as_str() != agent_id || payload.verification_method.as_str() != method {
+    if payload.agent_id.as_str() != agent_id
+        || payload.public_key.verification_method.as_str() != method
+    {
         return Err(AgentAuthRejection::VerificationMethodPrincipalMismatch);
     }
     if !arkret_wire::ProtocolTimeToleranceScenario::AgentAuthorization
