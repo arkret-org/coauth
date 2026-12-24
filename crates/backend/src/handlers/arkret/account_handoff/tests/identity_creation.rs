@@ -158,9 +158,6 @@ fn build_local_identity_creation_fixture(
             arkret_wire::NonEmptyString::new("pending".to_owned()).unwrap(),
         ),
         recovery_session_id: None,
-        applet_id: None,
-        expected_control_commit_id: None,
-        expected_device_commit_id: None,
     };
     let possession_sig = device_key
         .sign(
