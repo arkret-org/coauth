@@ -155,7 +155,7 @@ pub async fn create_device_pairing(
         .ok_or(ArkretRouteError::NotFound)?;
     let public_key = arkret_signatures::device_pairing::verify_device_pairing_originals(
         &body.target_proof, &body.candidate_pop, &binding.account_id, &gate_audience_uri,
-    ).map_err(|error| proof_invalid(format!("invalid pairing proofs: {error}")))?;
+    ).map_err(|error| ArkretRouteError::BadRequest(format!("invalid pairing proofs: {error}")))?;
     for _ in 0..8 {
         let device_pairing_request_id = DevicePairingRequestId::new(format!(
             "device_pairing_request:{}",
