@@ -14,7 +14,6 @@ use arkret_models_kernel::events_payloads::realm::{
     FoundingDeviceDescriptor, FoundingDeviceHpkeKeyAlgorithm, FoundingDeviceKeyAlgorithm,
     FoundingDeviceKeyPurpose, RealmCreatePayload, RealmGenesis, RealmPurpose,
 };
-use arkret_models_kernel::events_payloads::signature::SignatureMaterial;
 use base64ct::{Base64UrlUnpadded, Encoding as _};
 use ed25519_dalek::Signer as _;
 use rand_core::{OsRng, RngCore as _};
@@ -138,7 +137,7 @@ fn build_local_identity_creation_fixture(
         arkret_wire::Base64UrlString::new(arkret_canonical::base64url_encode(signature.to_bytes()))
             .unwrap(),
     ];
-    let mut authorize_payload = DeviceAuthorizePayload {
+    let authorize_payload = DeviceAuthorizePayload {
         account_generation_certificate: Some(cert),
         endpoint_capability_certificate: None,
         pairing_proof_context: None,
@@ -154,25 +153,9 @@ fn build_local_identity_creation_fixture(
         not_before: created_at,
         expires_at: None,
         authorization_binding_kind: DeviceAuthorizationBindingKind::RegistrationAnchor,
-        device_signature: SignatureMaterial::NonEmptyString(
-            arkret_wire::NonEmptyString::new("pending".to_owned()).unwrap(),
-        ),
+        device_signature: None,
         recovery_session_id: None,
     };
-    let possession_sig = device_key
-        .sign(
-            &authorize_payload
-                .device_possession_signature_input(&arkret_wire::AccountId::new(
-                    principal_id.clone(),
-                    station_id.clone(),
-                ))
-                .unwrap(),
-        )
-        .to_bytes();
-    authorize_payload.device_signature = SignatureMaterial::NonEmptyString(
-        arkret_wire::NonEmptyString::new(Base64UrlUnpadded::encode_string(&possession_sig))
-            .unwrap(),
-    );
 
     let authorize_payload_value = serde_json::to_value(&authorize_payload).unwrap();
     let descriptor = FoundingDeviceDescriptor {

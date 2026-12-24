@@ -324,17 +324,26 @@ fn validate_pairing_intent<'a>(
         gate_audience_uri: context.gate_audience_uri.clone(),
         client_nonce: context.client_nonce.clone(),
         issued_at: context.issued_at,
-        device_signature: payload.device_signature.clone(),
+        device_signature: payload
+            .device_signature
+            .clone()
+            .ok_or_else(|| proof_invalid("missing target proof"))?,
     };
     let stored_proof = record
         .target_proof
         .as_ref()
         .ok_or_else(|| proof_invalid("finalized pairing request has no target proof"))?;
     let key = arkret_signatures::device_pairing::verify_device_pairing_originals(
-        stored_proof, stored_pop, &authenticated.account_id, &record.gate_audience_uri,
-    ).map_err(|error| proof_invalid(format!("frozen pairing proofs are invalid: {error}")))?;
+        stored_proof,
+        stored_pop,
+        &authenticated.account_id,
+        &record.gate_audience_uri,
+    )
+    .map_err(|error| proof_invalid(format!("frozen pairing proofs are invalid: {error}")))?;
     if key != record.new_device_public_key {
-        return Err(proof_invalid("frozen challenge does not bind the original public key"));
+        return Err(proof_invalid(
+            "frozen challenge does not bind the original public key",
+        ));
     }
     if arkret_canonical::canonical_json_bytes(&target_proof)?
         != arkret_canonical::canonical_json_bytes(stored_proof)?
@@ -479,8 +488,6 @@ async fn resume_device_pairing_admission(
     let outcome = AccountDevicePairResponseBody {
         device_id: payload.device_id.clone(),
         authorized_event_ref: authorized_event_ref.clone(),
-        device_grant: None,
-        key_backup_hint: None,
     };
     let outcome_bytes = arkret_canonical::canonical_json_bytes(&outcome)?;
     let request_id = device_pairing_request_id_from_admission(&admission)?;
