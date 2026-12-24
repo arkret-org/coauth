@@ -40,7 +40,6 @@ struct PrivateCurrentEndpointBundleRequest {
 #[serde(rename_all = "snake_case")]
 enum PrivateCurrentDeviceDecision {
     Allow,
-    RevocationPending,
     Revoked,
     AuthorityMismatch,
     GenerationMismatch,
@@ -115,7 +114,7 @@ pub(crate) async fn acquire_private_current_device_admission(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::BAD_REQUEST,
-                arkret_wire::ErrorCode::AUDIENCE_UNKNOWN,
+                arkret_wire::ReasonCode::AUDIENCE_UNKNOWN,
                 "principal authority has no configured origin Station",
             )
         })?;
@@ -200,18 +199,13 @@ pub(crate) async fn acquire_private_current_device_admission(
         }),
         PrivateCurrentDeviceDecision::AuthorityMismatch => Err(ArkretRouteError::coded(
             StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::DEVICE_UNAUTHORIZED,
+            arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
             "device is not currently authorized for this principal",
-        )),
-        PrivateCurrentDeviceDecision::RevocationPending => Err(ArkretRouteError::coded(
-            StatusCode::CONFLICT,
-            arkret_wire::ErrorCode::DEVICE_REVOCATION_PENDING,
-            "device revocation is pending",
         )),
         PrivateCurrentDeviceDecision::Revoked
         | PrivateCurrentDeviceDecision::GenerationMismatch => Err(ArkretRouteError::coded(
             StatusCode::CONFLICT,
-            arkret_wire::ErrorCode::DEVICE_REVOKED,
+            arkret_wire::ReasonCode::DEVICE_REVOKED,
             "device authorization is revoked or generation-fenced",
         )),
     }
@@ -233,7 +227,7 @@ pub(crate) async fn acquire_private_current_endpoint_auth_bundle(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::BAD_REQUEST,
-                arkret_wire::ErrorCode::AUDIENCE_UNKNOWN,
+                arkret_wire::ReasonCode::AUDIENCE_UNKNOWN,
                 "principal authority has no configured origin Station",
             )
         })?;
@@ -293,7 +287,7 @@ fn map_peer_gate_error(error: PeerProtocolClientError) -> ArkretRouteError {
         PeerProtocolClientError::Status { .. } | PeerProtocolClientError::Http(_) => {
             ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+                arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
                 "origin Station device revocation gate is unavailable",
             )
         }
@@ -307,7 +301,7 @@ fn map_peer_gate_error(error: PeerProtocolClientError) -> ArkretRouteError {
         // call to reach the Station anyway.
         PeerProtocolClientError::InternalChannelNotConfigured(error) => ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
             format!("device revocation gate channel is unavailable: {error}"),
         ),
         other => ArkretRouteError::Internal(Box::new(other)),
@@ -544,7 +538,7 @@ mod tests {
             error,
             ArkretRouteError::Coded {
                 status: StatusCode::SERVICE_UNAVAILABLE,
-                code: arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+                code: arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
                 ..
             }
         ));

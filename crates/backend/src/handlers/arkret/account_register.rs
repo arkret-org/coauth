@@ -225,7 +225,7 @@ pub async fn account_register_endpoint(
             IdentityBindingChallengeIssue::RiskRejected => {
                 return Err(ArkretRouteError::coded(
                     StatusCode::FORBIDDEN,
-                    arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
+                    arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
                     "account is not active",
                 ));
             }
@@ -258,7 +258,7 @@ pub async fn account_register_endpoint(
         coauth_data::IdentityCreationRegistrationAdmission::AccountInactive => {
             return Err(ArkretRouteError::coded(
                 StatusCode::FORBIDDEN,
-                arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
+                arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
                 "account is not active",
             ));
         }
@@ -456,7 +456,7 @@ pub async fn account_register_endpoint(
                 .map_err(|error| {
                     ArkretRouteError::coded(
                         StatusCode::SERVICE_UNAVAILABLE,
-                        arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+                        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
                         format!("principal registry rejected identity creation: {error}"),
                     )
                 })?;
@@ -915,7 +915,7 @@ pub async fn account_register_endpoint(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "initial grant outcome is no longer available",
             ));
         }
@@ -1002,7 +1002,7 @@ pub async fn account_register_endpoint(
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "initial grant commit requires its original retained outcome",
             ));
         }
@@ -1239,7 +1239,7 @@ fn validate_initial_session_request(
 fn map_peer_error(error: PeerProtocolClientError) -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::SERVICE_UNAVAILABLE,
-        arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
         format!("Station PCR genesis submission failed: {error}"),
     )
 }

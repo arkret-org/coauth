@@ -1,9 +1,9 @@
-//! `ak.gate.account.security_rotation_approval.command.issue.v1`
-//! (`POST /_arkret/gate/account/security-rotation-approvals`).
+//! `ak.gate.account.device_revoke_approval.command.issue.v1`
+//! (`POST /_arkret/gate/account/device-revoke-approvals`).
 
 use arkret_identifiers::SessionGrantSecret;
 use arkret_models_crypto::security_transaction::{
-    SecurityRotationAaApproval, SecurityRotationApprovalRequestBody,
+    DeviceRevokeApproval, DeviceRevokeApprovalRequestBody,
 };
 use arkret_models_identity::{SessionGrantCredentialClass, SessionGrantHolderBinding};
 use arkret_wire::Base64UrlString;
@@ -23,10 +23,10 @@ use crate::services::dpop::{
     verified_proof_valid_through,
 };
 
-fn sign_security_rotation_approval(
-    mut approval: SecurityRotationAaApproval,
+fn sign_device_revoke_approval(
+    mut approval: DeviceRevokeApproval,
     signing_key: &ed25519_dalek::SigningKey,
-) -> Result<SecurityRotationAaApproval, String> {
+) -> Result<DeviceRevokeApproval, String> {
     let preimage = approval.signing_bytes().map_err(|e| e.to_string())?;
     let sig = signing_key.sign(&preimage);
     approval.signature = Base64UrlString::new(arkret_canonical::base64url_encode(sig.to_bytes()))
@@ -52,14 +52,14 @@ fn proof_invalid(message: impl Into<String>) -> ArkretRouteError {
 fn authentication_required() -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::UNAUTHORIZED,
-        arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
-        "fresh Account Authority authentication is required for security rotation approval",
+        arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED,
+        "fresh Account Authority authentication is required for device revoke approval",
     )
 }
 
 #[cfg_attr(feature = "openapi", salvo::oapi::endpoint(request_body = crate::salvo_utils::OpenApiObject))]
 #[cfg_attr(not(feature = "openapi"), salvo::handler)]
-pub async fn issue_security_rotation_approval(
+pub async fn issue_device_revoke_approval(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
@@ -70,15 +70,15 @@ pub async fn issue_security_rotation_approval(
     let proof =
         dpop_header_from_request(req).ok_or_else(|| proof_invalid("DPoP proof required"))?;
     let htu = dpop_htu(&depot.url_builder()?.http_base(), req);
-    let body: SecurityRotationApprovalRequestBody = req.parse_json().await.map_err(|_| {
-        ArkretRouteError::BadRequest("invalid security rotation approval request".into())
+    let body: DeviceRevokeApprovalRequestBody = req.parse_json().await.map_err(|_| {
+        ArkretRouteError::BadRequest("invalid device revoke approval request".into())
     })?;
     let clock = crate::handlers::make_clock();
-    body.validate(clock.now()).map_err(|error| {
+    body.account_id.validate().map_err(|error| {
         ArkretRouteError::coded(
             StatusCode::UNPROCESSABLE_ENTITY,
             arkret_wire::ErrorCode::SCHEMA_VIOLATION,
-            error,
+            error.to_string(),
         )
     })?;
 
@@ -107,9 +107,10 @@ pub async fn issue_security_rotation_approval(
         .ok_or_else(|| {
             proof_invalid("an owning-Station standard Human Device SessionGrant is required")
         })?;
-    if body.account_id() != &metadata.account_id || body.authorizing_device_id() != device_id {
+    if body.account_id != metadata.account_id || &body.authorizing_device_id != device_id
+        || metadata.device_binding.as_ref().is_none_or(|binding| binding.device_id != *device_id || binding.device_generation != body.device_generation) {
         return Err(proof_invalid(
-            "security rotation approval target does not match the authenticated Account and Device",
+            "device revoke approval target does not match the authenticated Account and Device",
         ));
     }
 
@@ -152,7 +153,7 @@ pub async fn issue_security_rotation_approval(
         )
         .await?
         .filter(|binding| binding.user_id == user.id && binding.account_id == metadata.account_id)
-        .ok_or_else(|| proof_invalid("security rotation target is outside the exact Account"))?;
+        .ok_or_else(|| proof_invalid("device revoke target is outside the exact Account"))?;
 
     let keyring = depot.keyring()?;
     let prepared = issuer_context
@@ -198,24 +199,17 @@ pub async fn issue_security_rotation_approval(
         return Err(authentication_required());
     }
 
-    let request_intent_digest = body
-        .derive_request_intent_digest(&issuer)
-        .map_err(|error| ArkretRouteError::Internal(error.into()))?;
     let verification_method = prepared.verification_method().clone();
     let signing_seed = keyring
         .account_authority_seed()
         .map_err(|error| ArkretRouteError::Internal(Box::new(error)))?;
-    let approval = SecurityRotationAaApproval {
+    let approval = DeviceRevokeApproval {
         issuer_id: issuer.clone(),
         station_id: metadata.account_id.station_id.clone(),
         account_id: metadata.account_id.clone(),
         authorizing_device_id: device_id.clone(),
-        device_generation: body.device_generation(),
-        transaction_id: body.transaction_id().clone(),
-        prepared_plan_digest: body.prepared_plan_digest().clone(),
-        request_intent_digest,
-        purpose: body.purpose(),
-        execution_window_expires_at: body.execution_window_expires_at(),
+        device_generation: body.device_generation,
+        revoke_event_id: body.revoke_event_id,
         issued_at: now,
         expires_at,
         verification_method,
@@ -225,7 +219,7 @@ pub async fn issue_security_rotation_approval(
     issuer_context
         .ensure_current_authority(&issuer)
         .map_err(|error| ArkretRouteError::Internal(error.into()))?;
-    let approval = sign_security_rotation_approval(
+    let approval = sign_device_revoke_approval(
         approval,
         &ed25519_dalek::SigningKey::from_bytes(&signing_seed),
     )
@@ -235,116 +229,33 @@ pub async fn issue_security_rotation_approval(
     Ok(ArkretCanonicalJson(bytes))
 }
 
+
 #[cfg(test)]
 mod tests {
-    use arkret_identifiers::{DeviceId, DidCoreId, Hash, TransactionId};
-    use arkret_models_crypto::{
-        SecurityRotationAaApprovalPurpose, SecurityRotationContinuationBasis,
-    };
-    use arkret_wire::AccountId;
-    use ed25519_dalek::Verifier as _;
-    use jiff::SignedDuration;
-
     use super::*;
-
-    fn sample_hash(byte: char) -> Hash {
-        Hash::new(format!("sha256:{}", byte.to_string().repeat(64))).unwrap()
-    }
-
-    fn sample_account_id() -> AccountId {
-        AccountId::new(
-            DidCoreId::new("ak:did_core:webvh:z6mkprincipal").unwrap(),
-            DidCoreId::new("ak:did_core:webvh:z6mkstation").unwrap(),
-        )
-    }
-
-    fn sample_device_id() -> DeviceId {
-        DeviceId::new("ak:device:01964137-0000-7000-8000-000000000001").unwrap()
-    }
-
-    fn sample_tx_id() -> TransactionId {
-        TransactionId::new("ak:transaction:01964137-0000-7000-8000-000000000002").unwrap()
-    }
+    use ed25519_dalek::Verifier as _;
 
     #[test]
-    fn security_rotation_approval_create_and_continue_sign_and_verify() {
-        let now =
-            arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-        let issuer = DidCoreId::new("ak:did_core:webvh:z6mkstation").unwrap();
-        let signing_key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
-        let verifying_key = signing_key.verifying_key();
-
-        let create_req = SecurityRotationApprovalRequestBody::Create {
-            account_id: sample_account_id(),
-            authorizing_device_id: sample_device_id(),
-            device_generation: 3,
-            transaction_id: sample_tx_id(),
-            prepared_plan_digest: sample_hash('a'),
-            request_intent_digest: sample_hash('b'),
+    fn approval_signature_binds_the_generation() {
+        let mut approval = DeviceRevokeApproval {
+            issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:aa.example").unwrap(),
+            station_id: arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+            account_id: arkret_wire::AccountId::new(
+                arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
+                arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap()),
+            authorizing_device_id: arkret_wire::DeviceId::new("ak:device:01964137-0000-7000-8000-00000000000a").unwrap(),
+            device_generation: 1,
+            revoke_event_id: arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [7; 32]),
+            issued_at: arkret_canonical::Timestamp::from_millisecond(1000).unwrap(),
+            expires_at: arkret_canonical::Timestamp::from_millisecond(120000).unwrap(),
+            verification_method: arkret_wire::DidUrl::new("did:web:aa.example#authority").unwrap(),
+            signature: Base64UrlString::new("A".repeat(86)).unwrap(),
         };
-        create_req.validate(now).unwrap();
-        let create_digest = create_req.derive_request_intent_digest(&issuer).unwrap();
-        assert_eq!(create_digest, sample_hash('b'));
-
-        let continue_req = SecurityRotationApprovalRequestBody::ContinueIrreversiblePrefix {
-            account_id: sample_account_id(),
-            authorizing_device_id: sample_device_id(),
-            device_generation: 3,
-            transaction_id: sample_tx_id(),
-            prepared_plan_digest: sample_hash('a'),
-            continuation_basis: SecurityRotationContinuationBasis {
-                transaction_request_digest: sample_hash('c'),
-                prepared_plan_digest: sample_hash('a'),
-                accepted_steps_digest: sample_hash('d'),
-                accepted_step_count: 2,
-                previous_window_expires_at: now - SignedDuration::from_secs(10),
-                remaining_work_commitment: sample_hash('e'),
-            },
-            execution_window_expires_at: now + SignedDuration::from_mins(10),
-        };
-        continue_req.validate(now).unwrap();
-        let continue_digest = continue_req.derive_request_intent_digest(&issuer).unwrap();
-        assert!(continue_digest.as_str().starts_with("sha256:"));
-
-        let approval = sign_security_rotation_approval(
-            SecurityRotationAaApproval {
-                issuer_id: issuer,
-                station_id: sample_account_id().station_id,
-                account_id: sample_account_id(),
-                authorizing_device_id: sample_device_id(),
-                device_generation: 3,
-                transaction_id: sample_tx_id(),
-                prepared_plan_digest: sample_hash('a'),
-                request_intent_digest: continue_digest,
-                execution_window_expires_at: continue_req.execution_window_expires_at(),
-                purpose:
-                    SecurityRotationAaApprovalPurpose::SecurityRotationContinueIrreversiblePrefix,
-                issued_at: now,
-                expires_at: now + SignedDuration::from_mins(5),
-                verification_method: arkret_wire::DidUrl::new(
-                    "did:webvh:z6mkstation:auth.example#account-authority",
-                )
-                .unwrap(),
-                signature: Base64UrlString::new("A".repeat(86)).unwrap(),
-            },
-            &signing_key,
-        )
-        .unwrap();
-
-        continue_req.validate_response(&approval).unwrap();
-        let mut changed = approval.clone();
-        changed.execution_window_expires_at = Some(now + SignedDuration::from_mins(9));
-        assert!(continue_req.validate_response(&changed).is_err());
-        let encoded = serde_json::to_value(&approval).unwrap();
-        assert_eq!(
-            encoded["rotation_kind"],
-            "security_rotation_continue_irreversible_prefix"
-        );
-        assert!(encoded.get("purpose").is_none());
-        let preimage = approval.signing_bytes().unwrap();
-        assert!(preimage.starts_with(b"ak.security_rotation_aa_approval.v1\n"));
-        let raw_sig = arkret_canonical::base64url_decode(approval.signature.as_str()).unwrap();
-        let sig = ed25519_dalek::Signature::from_slice(&raw_sig).unwrap();
-        verifying_key.verify(&preimage, &sig).unwrap();
+        let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
+        approval = sign_device_revoke_approval(approval, &key).unwrap();
+        let sig = key.sign(&approval.signing_bytes().unwrap());
+        assert_eq!(arkret_canonical::base64url_encode(sig.to_bytes()), approval.signature.as_str());
+        approval.device_generation += 1;
+        assert!(key.verifying_key().verify(&approval.signing_bytes().unwrap(), &sig).is_err());
     }
 }

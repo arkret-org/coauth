@@ -51,6 +51,7 @@ async fn allowed_methods_follow_actual_routes_without_a_path_registry() {
     let problem = response.take_json::<serde_json::Value>().await.unwrap();
     assert_eq!(
         problem["type"],
-        "https://arkret.org/problems/method_not_allowed"
+        "https://arkret.org/problems/invalid_request"
     );
+        assert_eq!(problem["reason_code"],"method_not_allowed");
 }

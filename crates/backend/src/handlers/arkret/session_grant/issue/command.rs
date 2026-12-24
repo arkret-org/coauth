@@ -217,7 +217,7 @@ async fn reserve_issue_operation(
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "session-grant operation outcome is indeterminate; one-shot proof will not be consumed again",
             ))
         }
@@ -228,7 +228,7 @@ async fn reserve_issue_operation(
             repo.save().await?;
             Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "session-grant operation replay material is unavailable",
             ))
         }
@@ -251,7 +251,7 @@ async fn retained_issue_outcome(
     let grant_id = operation.result_grant_id.as_ref().ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "committed issue operation has no result grant identity",
         )
     })?;
@@ -262,7 +262,7 @@ async fn retained_issue_outcome(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "committed issue operation result grant is no longer provable",
             )
         })?;
@@ -282,7 +282,7 @@ async fn retained_issue_outcome(
     let outcome = operation.canonical_outcome.ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "committed session-grant operation has no retained canonical outcome",
         )
     })?;
@@ -381,7 +381,7 @@ fn require_recovery_candidate_policy(
             if status
                 == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending
             {
-                arkret_wire::ErrorCode::ACCOUNT_ERASED
+                arkret_wire::ReasonCode::ACCOUNT_ERASED
             } else {
                 arkret_wire::ErrorCode::FAILED_PRECONDITION
             },
@@ -439,7 +439,7 @@ async fn validate_recovery_handoff_request_before_reservation(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::NOT_FOUND,
-                arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+                arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
                 "recovery request principal is not bound to the authenticated account",
             )
         })?;
@@ -619,7 +619,7 @@ async fn issue_account_handoff_session_grant(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::NOT_FOUND,
-                arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+                arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
                 "principal binding is missing",
             )
         })?;
@@ -801,7 +801,7 @@ async fn issue_account_handoff_session_grant(
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "replayed handoff issuance has no canonical outcome",
                 )
             })?;
@@ -823,7 +823,7 @@ async fn issue_account_handoff_session_grant(
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "handoff session issuance outcome is indeterminate",
             ))
         }
@@ -885,7 +885,7 @@ async fn issue_recovery_session_grant(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::NOT_FOUND,
-                arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+                arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
                 "principal binding is missing",
             )
         })?;
@@ -1038,7 +1038,7 @@ async fn issue_recovery_session_grant(
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "replayed recovery issuance has no canonical outcome",
                 )
             })?;
@@ -1060,7 +1060,7 @@ async fn issue_recovery_session_grant(
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "recovery grant issuance outcome is indeterminate",
             ))
         }
@@ -1169,7 +1169,7 @@ async fn issue_agent_key_proof_session_grant(
     if operation.state != coauth_data::SessionGrantOperationState::Reserved {
         return Err(ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "agent operation is no longer available for issuance",
         ));
     }
@@ -1392,7 +1392,7 @@ async fn issue_agent_key_proof_session_grant(
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "replayed agent operation has no canonical outcome",
                 )
             })?;
@@ -1413,7 +1413,7 @@ async fn issue_agent_key_proof_session_grant(
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "agent issuance outcome is indeterminate",
             ))
         }

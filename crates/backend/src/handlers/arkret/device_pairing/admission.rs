@@ -65,7 +65,7 @@ pub(super) async fn approve(
     if current_device.binding != authenticated.device_binding {
         return Err(ArkretRouteError::coded(
             StatusCode::CONFLICT,
-            arkret_wire::ErrorCode::DEVICE_REVOKED,
+            arkret_wire::ReasonCode::DEVICE_REVOKED,
             "device pairing approver is no longer the current accepted device",
         ));
     }

@@ -114,7 +114,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
     {
         return Err(ArkretRouteError::coded(
             StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
+            arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
             "deployment policy denies recovery reactivation",
         ));
     }
@@ -482,7 +482,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
             if !depot.arkret_config()?.allow_recovery_reactivation {
                 return Err(ArkretRouteError::coded(
                     StatusCode::FORBIDDEN,
-                    arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
+                    arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
                     "deployment policy denies recovery reactivation",
                 ));
             }
@@ -491,7 +491,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
                 repo.cancel().await?;
                 return Err(ArkretRouteError::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+                    arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
                     "account became deactivated during qualification; retry the identical completion request",
                 ));
             };
@@ -528,7 +528,7 @@ pub async fn issue_recovery_completion_grant_endpoint(
         AccountStatus::ErasurePending => {
             return Err(ArkretRouteError::coded(
                 StatusCode::CONFLICT,
-                arkret_wire::ErrorCode::ACCOUNT_ERASED,
+                arkret_wire::ReasonCode::ACCOUNT_ERASED,
                 "hard-erasure state cannot be reactivated",
             ));
         }
@@ -692,7 +692,7 @@ async fn reject_stale_first_attempt(
         CompletionAttempt::ExpiredUnaccepted => Err(expired_unaccepted_completion()),
         CompletionAttempt::Unaccepted => Err(ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
             "current-device observation expired before first acceptance; retry the identical completion request",
         )),
     }
@@ -733,13 +733,9 @@ async fn fetch_station_completion(
             return failed_precondition("original Station has no visible immutable completion at this authenticated read cut; preserve the frozen Recovery intent");
         }
         ArkretRouteError::coded(StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE, format!("original Station completion is unavailable: {error}"))
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE, format!("original Station completion is unavailable: {error}"))
     })?;
-    let SecurityTransaction::Recovery(completed) = result else {
-        return Err(failed_precondition(
-            "security transaction is not immutable completed Recovery",
-        ));
-    };
+    let SecurityTransaction::Recovery(completed) = result;
     completed
         .validate_structural()
         .map_err(|error| failed_precondition(error.to_string()))?;
@@ -1157,7 +1153,7 @@ fn validate_replay_deadline(
     if now >= qualification_deadline {
         return Err(ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
             "current-device replay observation expired; retry the identical completion request",
         ));
     }
@@ -1258,7 +1254,7 @@ async fn inspect_completion_attempt(
 fn expired_unaccepted_completion() -> ArkretRouteError {
     ArkretRouteError::CodedDetailed {
         status: StatusCode::UNAUTHORIZED,
-        code: arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+        code: arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED,
         message: "no accepted completion exists at the serialized business key and the original PoP expired".into(),
         details: vec![("reason_code", serde_json::to_value(arkret_wire::ReasonCode::ProofInvalid)
             .expect("typed reason code serializes"))],
@@ -1308,7 +1304,7 @@ fn duplicate_conflict(message: impl Into<String>) -> ArkretRouteError {
 fn indeterminate_replay() -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::SERVICE_UNAVAILABLE,
-        arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
         "recovery completion issuance is fenced without an exact replayable outcome",
     )
 }
@@ -1319,11 +1315,11 @@ fn indeterminate_replay() -> ArkretRouteError {
 fn recovery_completion_device_refusal(error: ArkretRouteError) -> ArkretRouteError {
     match error {
         ArkretRouteError::Coded {
-            code: arkret_wire::ErrorCode::DEVICE_UNAUTHORIZED,
+            code: arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
             ..
         } => ArkretRouteError::coded(
             StatusCode::CONFLICT,
-            arkret_wire::ErrorCode::DEVICE_GENERATION_FENCED,
+            arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED,
             "accepted recovery replacement is no longer current",
         ),
         other => other,
@@ -1338,14 +1334,14 @@ mod tests {
     fn accepted_replacement_without_a_current_binding_is_generation_fenced() {
         let error = recovery_completion_device_refusal(ArkretRouteError::coded(
             StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::DEVICE_UNAUTHORIZED,
+            arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
             "no current binding",
         ));
         assert!(matches!(
             error,
             ArkretRouteError::Coded {
                 status: StatusCode::CONFLICT,
-                code: arkret_wire::ErrorCode::DEVICE_GENERATION_FENCED,
+                code: arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED,
                 ..
             }
         ));
@@ -1355,14 +1351,14 @@ mod tests {
     fn unavailable_current_binding_does_not_become_a_device_refusal() {
         let error = recovery_completion_device_refusal(ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
             "native gate unavailable",
         ));
         assert!(matches!(
             error,
             ArkretRouteError::Coded {
                 status: StatusCode::SERVICE_UNAVAILABLE,
-                code: arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+                code: arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
                 ..
             }
         ));

@@ -197,7 +197,7 @@ pub(crate) async fn arkret_operation_binding_middleware(
         return;
     }
     let status = StatusCode::NOT_FOUND;
-    let code = arkret_wire::ErrorCode::UNRECOGNIZED_ENDPOINT;
+    let code = arkret_wire::ReasonCode::UNRECOGNIZED_ENDPOINT;
     let message = "no Arkret operation is bound to this method and path";
     let request_id = depot.get::<String>("arkret_request_id").ok().cloned();
     let mut envelope = arkret_wire::Problem::from_code(code, message);

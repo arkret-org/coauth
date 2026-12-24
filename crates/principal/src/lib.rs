@@ -39,9 +39,8 @@ impl PublicationRejection {
             ErrorCode::FailedPrecondition => {
                 Self::from_reason(problem.extensions.get("reason_code")?.as_str()?)
             }
-            ErrorCode::JsonInvalid
+            ErrorCode::InvalidRequest
             | ErrorCode::SchemaViolation
-            | ErrorCode::ParamInvalid
             | ErrorCode::DuplicateConflict
             | ErrorCode::CapabilityDenied => Some(Self::InvalidRequest),
             _ => None,

@@ -1211,7 +1211,7 @@ async fn session_grant_http_list_and_filter_work() {
         .await;
     response.assert_status(StatusCode::BAD_REQUEST);
     let body: arkret_wire::problem_details::Problem = response.json();
-    assert_eq!(body.code(), "json_invalid");
+    assert_eq!(body.diagnostic_code(), "json_invalid");
     assert_eq!(body.detail, "invalid browser_session_id");
 }
 
@@ -2087,7 +2087,6 @@ fn issue_handle_claim_emits_canonical_handle_and_aliases() {
             .signature
             .as_deref()
             .is_some_and(|sig| !sig.is_empty())
-            && proof.jws.is_none()
     }));
     assert!(matches!(
         material.payload.claim.claim,

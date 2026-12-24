@@ -53,15 +53,12 @@ impl From<SessionGrant> for SessionGrantRecord {
 
 /// HTTP status the Spec registry assigns `code` in a given entry context.
 ///
-/// `error-code-registry.json` carries `http_status_by_context` for the account
-/// lifecycle codes: the same code is `401` when an already-issued session
-/// touches a protected resource and `403` when new session issuance or refresh
-/// is denied by policy. Resolving through the generated table keeps that split
-/// where the Spec defines it instead of duplicating it per call site.
+/// Preserve the registered reason, including any context-specific override.
 pub(crate) fn account_lifecycle_status(
-    code: arkret_wire::ErrorCode,
+    reason: &str,
     context: arkret_wire::ErrorStatusContext,
 ) -> StatusCode {
-    StatusCode::from_u16(code.http_status_in(context))
-        .expect("registry http statuses are valid HTTP status codes")
+    let status = arkret_wire::error_codes::problem_status_in(reason, context)
+        .expect("account lifecycle reasons are registered");
+    StatusCode::from_u16(status).expect("registry HTTP statuses are valid")
 }

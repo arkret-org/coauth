@@ -171,7 +171,7 @@ pub async fn revoke_session_grant(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "admin revoke outcome is indeterminate",
             ));
         }
@@ -179,7 +179,7 @@ pub async fn revoke_session_grant(
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "admin revoke authorization is incomplete",
             ));
         }
@@ -206,7 +206,7 @@ pub async fn revoke_session_grant(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "admin revoke commit is indeterminate",
             ));
         }

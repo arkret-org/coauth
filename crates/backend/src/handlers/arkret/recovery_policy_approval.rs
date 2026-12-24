@@ -31,7 +31,7 @@ fn proof_invalid(message: impl Into<String>) -> ArkretRouteError {
 fn authentication_required() -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::UNAUTHORIZED,
-        arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+        arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED,
         "fresh Account Authority authentication is required for recovery policy publication",
     )
 }

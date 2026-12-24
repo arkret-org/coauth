@@ -149,7 +149,7 @@ pub(crate) fn authorized_checkpoint(
     attempt.authorization_checkpoint.clone().ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "authorized account handoff attempt has no durable checkpoint",
         )
     })
@@ -202,10 +202,10 @@ pub(crate) async fn finalize_handoff_creation(
         arkret_config.allow_restricted_recovery_candidates,
     ) {
         let code = match user.status {
-            AccountStatus::Deactivated => arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
-            AccountStatus::Locked => arkret_wire::ErrorCode::ACCOUNT_LOCKED,
-            AccountStatus::Suspended => arkret_wire::ErrorCode::ACCOUNT_SUSPENDED,
-            AccountStatus::ErasurePending => arkret_wire::ErrorCode::ACCOUNT_ERASED,
+            AccountStatus::Deactivated => arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
+            AccountStatus::Locked => arkret_wire::ReasonCode::ACCOUNT_LOCKED,
+            AccountStatus::Suspended => arkret_wire::ReasonCode::ACCOUNT_SUSPENDED,
+            AccountStatus::ErasurePending => arkret_wire::ReasonCode::ACCOUNT_ERASED,
             _ => arkret_wire::ErrorCode::FAILED_PRECONDITION,
         };
         return Err(ArkretRouteError::coded(
@@ -301,7 +301,7 @@ pub(crate) fn duplicate_handoff_conflict() -> ArkretRouteError {
 pub(crate) fn indeterminate_handoff_replay() -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::SERVICE_UNAVAILABLE,
-        arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
         "account handoff creation is fenced but no exact recoverable outcome is available",
     )
 }
@@ -362,7 +362,7 @@ pub(crate) fn creation_binding(
         AccountHandoffCreation::RiskRejected { .. } => {
             return Err(ArkretRouteError::coded(
                 StatusCode::FORBIDDEN,
-                arkret_wire::ErrorCode::POLICY_DENIED,
+                arkret_wire::ReasonCode::POLICY_DENIED,
                 "account risk state does not permit identity creation",
             ));
         }

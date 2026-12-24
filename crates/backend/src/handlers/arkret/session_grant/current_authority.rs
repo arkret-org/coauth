@@ -27,7 +27,7 @@ pub(crate) fn require_current_authority_fresh(
     if now >= deadline {
         return Err(ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
             "current qualification expired before outcome delivery; retry the identical request",
         ));
     }

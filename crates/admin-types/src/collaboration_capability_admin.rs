@@ -123,7 +123,7 @@ mod tests {
         assert_eq!(search_policy.risk_tier, CapabilityRiskTier::High);
         assert_eq!(
             search_policy.target_event_kinds,
-            vec!["ak.realm.search_policy"]
+            vec!["ak.realm.settings.update"]
         );
         assert_eq!(
             search_policy.profile.as_deref(),

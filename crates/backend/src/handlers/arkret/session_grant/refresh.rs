@@ -41,7 +41,7 @@ fn require_bound_device_id<'a>(
     DeviceId::new(presented.to_owned()).map_err(|error| {
         ArkretRouteError::coded(
             StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::PARAM_INVALID,
+            arkret_wire::ReasonCode::PARAM_INVALID,
             format!("device_id is not a protocol device identifier: {error}"),
         )
     })?;
@@ -82,7 +82,7 @@ fn validate_human_refresh_before_reservation(
     if proof.audience_id != prior_grant.audience_id {
         return Err(ArkretRouteError::coded(
             StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::AUDIENCE_MISMATCH,
+            arkret_wire::ReasonCode::AUDIENCE_MISMATCH,
             "accepted-device refresh proof audience_id must match the session grant audience_id",
         ));
     }
@@ -147,7 +147,7 @@ pub async fn refresh_session_grant(
         // an auth failure, not a malformed body.
         ArkretRouteError::coded(
             StatusCode::UNAUTHORIZED,
-            arkret_wire::ErrorCode::DID_PROOF_REQUIRED,
+            arkret_wire::ReasonCode::DID_PROOF_REQUIRED,
             "session-grant grant-binding DPoP proof required",
         )
     })?;
@@ -206,7 +206,7 @@ pub async fn refresh_session_grant(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::NOT_FOUND,
-                arkret_wire::ErrorCode::SESSION_GRANT_NOT_FOUND,
+                arkret_wire::ReasonCode::SESSION_GRANT_NOT_FOUND,
                 "presented opaque session grant was not found",
             )
         })?;
@@ -279,7 +279,7 @@ pub async fn refresh_session_grant(
     {
         return Err(ArkretRouteError::coded(
             StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::AUDIENCE_MISMATCH,
+            arkret_wire::ReasonCode::AUDIENCE_MISMATCH,
             "session-grant rotation MUST NOT change the bound audience_id",
         ));
     }
@@ -377,7 +377,7 @@ pub async fn refresh_session_grant(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "refresh replay material is unavailable",
             ));
         }
@@ -385,7 +385,7 @@ pub async fn refresh_session_grant(
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "refresh authorization checkpoint is incomplete",
             ));
         }
@@ -714,7 +714,7 @@ pub async fn refresh_session_grant(
                 .ok_or_else(|| {
                     ArkretRouteError::coded(
                         StatusCode::SERVICE_UNAVAILABLE,
-                        arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                         "agent refresh replay has no canonical outcome",
                     )
                 }),
@@ -734,7 +734,7 @@ pub async fn refresh_session_grant(
             )),
             LedgerRefreshOutcome::Indeterminate(_) => Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "agent refresh outcome is indeterminate",
             )),
         };
@@ -748,7 +748,7 @@ pub async fn refresh_session_grant(
     let browser_session_id = prior_grant.browser_session_id.ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::UNAUTHORIZED,
-            arkret_wire::ErrorCode::SESSION_GRANT_NOT_FOUND,
+            arkret_wire::ReasonCode::SESSION_GRANT_NOT_FOUND,
             "session-grant refresh requires a browser-bound session grant",
         )
     })?;
@@ -772,7 +772,7 @@ pub async fn refresh_session_grant(
         repo.cancel().await?;
         return Err(ArkretRouteError::coded(
             StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::SESSION_LOGGED_OUT,
+            arkret_wire::ReasonCode::SESSION_LOGGED_OUT,
             "underlying browser session is logged out; rotation chain cannot be resumed",
         ));
     }
@@ -782,23 +782,23 @@ pub async fn refresh_session_grant(
     // which code the current account status maps to.
     let lifecycle_code = match browser_session.user.status {
         arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
-            Some(arkret_wire::ErrorCode::AccountLocked)
+            Some(arkret_wire::ReasonCode::ACCOUNT_LOCKED)
         }
         arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
-            Some(arkret_wire::ErrorCode::AccountSuspended)
+            Some(arkret_wire::ReasonCode::ACCOUNT_SUSPENDED)
         }
         arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
-            Some(arkret_wire::ErrorCode::AccountDeactivated)
+            Some(arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED)
         }
         arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
-            Some(arkret_wire::ErrorCode::AccountErased)
+            Some(arkret_wire::ReasonCode::ACCOUNT_ERASED)
         }
         arkret_models_kernel::objects::account_status::AccountStatus::Active => None,
         arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::BAD_REQUEST,
-                arkret_wire::ErrorCode::SESSION_LOGGED_OUT,
+                arkret_wire::ReasonCode::SESSION_LOGGED_OUT,
                 "soft-logged-out account must re-authenticate through AccountHandoff issuance",
             ));
         }
@@ -810,7 +810,7 @@ pub async fn refresh_session_grant(
                 code,
                 arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh,
             ),
-            code.as_str(),
+            code,
             "account status forbids session-grant refresh",
         ));
     }
@@ -856,7 +856,7 @@ pub async fn refresh_session_grant(
     let expected_device_binding = prior_payload.device_binding.as_ref().ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::CONFLICT,
-            arkret_wire::ErrorCode::DEVICE_REVOKED,
+            arkret_wire::ReasonCode::DEVICE_REVOKED,
             "human session-grant predecessor has no accepted-device binding",
         )
     })?;
@@ -878,7 +878,7 @@ pub async fn refresh_session_grant(
     if &device_binding != expected_device_binding {
         return Err(ArkretRouteError::coded(
             StatusCode::CONFLICT,
-            arkret_wire::ErrorCode::DEVICE_REVOKED,
+            arkret_wire::ReasonCode::DEVICE_REVOKED,
             "device authorization generation changed before refresh",
         ));
     }
@@ -1003,7 +1003,7 @@ pub async fn refresh_session_grant(
             .ok_or_else(|| {
                 ArkretRouteError::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "refresh replay has no canonical outcome",
                 )
             }),
@@ -1025,7 +1025,7 @@ pub async fn refresh_session_grant(
         )),
         LedgerRefreshOutcome::Indeterminate(_) => Err(ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "refresh outcome is indeterminate",
         )),
     }
@@ -1040,7 +1040,7 @@ async fn deliver_refresh_replay(
     let grant_id = operation.result_grant_id.as_ref().ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "refresh replay has no durable successor",
         )
     })?;
@@ -1052,7 +1052,7 @@ async fn deliver_refresh_replay(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "refresh replay successor is unavailable",
             )
         })?;
@@ -1082,7 +1082,7 @@ async fn deliver_refresh_replay(
     let bytes = operation.canonical_outcome.ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "refresh replay has no canonical outcome",
         )
     })?;

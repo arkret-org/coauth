@@ -51,7 +51,7 @@ fn only_the_locked_expiry_problem_combination_permits_pending_pop_renewal() {
             ..
         } => {
             assert_eq!(status, StatusCode::UNAUTHORIZED);
-            assert_eq!(code, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
+            assert_eq!(code, arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED);
             assert_eq!(
                 details,
                 vec![("reason_code", serde_json::json!("proof_invalid"))]
@@ -61,7 +61,7 @@ fn only_the_locked_expiry_problem_combination_permits_pending_pop_renewal() {
     }
     let ordinary = ArkretRouteError::coded(
         StatusCode::UNAUTHORIZED,
-        arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+        arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED,
         "fresh authentication required",
     );
     assert!(matches!(ordinary, ArkretRouteError::Coded { .. }));
@@ -696,14 +696,15 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
     let factory = coauth_storage_postgres::PgRepositoryFactory::new((*pool).clone())
         .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[0x42; 32]));
     for (case, decision, expected_code) in [
-        (1, "revoked", arkret_wire::ErrorCode::DEVICE_REVOKED),
+        (1, "revoked", arkret_wire::ReasonCode::DEVICE_REVOKED),
         (
             2,
             "generation_mismatch",
-            arkret_wire::ErrorCode::DEVICE_REVOKED,
+            arkret_wire::ReasonCode::DEVICE_REVOKED,
         ),
         (3, "allow", arkret_wire::ErrorCode::SIGNATURE_INVALID),
         (4, "allow", arkret_wire::ErrorCode::UNAUTHENTICATED),
+        (5, "allow", arkret_wire::ErrorCode::FAILED_PRECONDITION),
     ] {
         let (request, completion) = fixture();
         let issuer = fixture_issuer();
@@ -772,6 +773,11 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                     serde_json::to_value(&proof).unwrap()
                 );
                 let allow = peer_decision.load(Ordering::SeqCst) == 0 || decision == "allow";
+                if matches!(case, 3 | 4) {
+                    // The RPC waits before linearization. Its response is fresh
+                    // while the original proof or handoff has already expired.
+                    peer_clock.advance(jiff::SignedDuration::from_mins(6));
+                }
                 let now = peer_clock.now();
                 let mut response = serde_json::json!({
                     "account_id": peer_request.accepted_device_possession_proof.account_id,
@@ -793,9 +799,9 @@ async fn replacement_and_first_proof_are_admitted_after_business_lock_and_rpc_wa
                     response["device_generation_ref"] = serde_json::Value::Null;
                     response["accepted_commit_id"] = serde_json::Value::Null;
                 }
-                if decision == "allow" {
-                    // The one RPC was requested while the original proof was
-                    // fresh. Its return cannot extend that first-use window.
+                if case == 5 {
+                    // Delaying the reply after linearization instead invalidates
+                    // the current-device observation itself.
                     peer_clock.advance(jiff::SignedDuration::from_mins(6));
                 }
                 ResponseTemplate::new(200).set_body_json(response)

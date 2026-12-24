@@ -222,21 +222,18 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
         .unwrap();
     repo.save().await.unwrap();
 
-    // A previously accepted external DID with an independent lifecycle key.
-    // Reuse the SDK's signed method-document builder; this creates no Applet,
-    // Realm Actor or runtime, and does not exercise fresh account registration.
+    // A previously accepted principal with an independent WebVH root.
     let endpoint = "https://registration.example/".parse().unwrap();
-    let lifecycle_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(&[81; 32]);
-    let archive_key = arkret_crypto::hpke::generate_x25519_keypair().unwrap();
-    let inception = arkret_signatures::webvh::prepare_realm_actor_inception(
-        &arkret_signatures::webvh::RealmActorInceptionInput {
+    let inception = arkret_signatures::webvh::prepare_principal_inception(
+        &arkret_signatures::webvh::PrincipalInceptionInput {
+            provider_endpoint: &endpoint,
+            also_known_as: &[],
+            witness_policy: None,
             principal_endpoint: &endpoint,
             local_id: "revoke-sdk",
             version_created_at: arkret_canonical::Timestamp::now(),
             root_seed: &[82; 32],
             next_root_public_key_multibase: "z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG",
-            controller_public_key: &lifecycle_key.verifying_key().to_bytes(),
-            content_backup_public_key: archive_key.public_key(),
         },
     )
     .unwrap();
@@ -326,8 +323,8 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
             .await
             .unwrap_err(),
         404,
-        "session_grant_not_found",
-        None,
+        "not_found",
+        Some("session_grant_not_found"),
     );
     assert_eq!(footprint(&pool).await, before);
     assert!(active(&state, &foreign.grant_id).await);

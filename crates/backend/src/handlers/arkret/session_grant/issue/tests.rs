@@ -53,14 +53,15 @@ fn oidc_exchange_binding_errors_surface_as_proof_invalid() {
     });
 
     match err {
-        ArkretRouteError::Coded {
+        ArkretRouteError::CodedDetailed {
             status,
             code,
-            message,
+            details,
+            ..
         } => {
             assert_eq!(status, StatusCode::UNAUTHORIZED);
-            assert_eq!(code, arkret_wire::ReasonCode::PROOF_INVALID);
-            assert!(message.contains("reason_code=invalid_authorization_code"));
+            assert_eq!(code, arkret_wire::ErrorCode::SIGNATURE_INVALID);
+            assert_eq!(details, vec![("reason_code", serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID))]);
         }
         other => panic!("expected coded error, got {other:?}"),
     }
@@ -98,7 +99,7 @@ fn missing_principal_binding_is_exact_principal_unknown_not_found() {
                 message,
             } => {
                 assert_eq!(status, StatusCode::NOT_FOUND);
-                assert_eq!(code, arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN);
+                assert_eq!(code, arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN);
                 assert_eq!(message, "principal_unknown");
             }
             other => panic!("expected coded principal_unknown error, got {other:?}"),
@@ -112,22 +113,22 @@ fn issuance_lifecycle_errors_use_context_specific_statuses() {
         (
             "account_locked",
             StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::ACCOUNT_LOCKED,
+            arkret_wire::ReasonCode::ACCOUNT_LOCKED,
         ),
         (
             "account_suspended",
             StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::ACCOUNT_SUSPENDED,
+            arkret_wire::ReasonCode::ACCOUNT_SUSPENDED,
         ),
         (
             "account_deactivated",
             StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
+            arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
         ),
         (
             "account_erased",
             StatusCode::UNAUTHORIZED,
-            arkret_wire::ErrorCode::ACCOUNT_ERASED,
+            arkret_wire::ReasonCode::ACCOUNT_ERASED,
         ),
     ] {
         let error = map_oidc_exchange_error(OidcExchangeError {
@@ -145,7 +146,7 @@ fn agent_key_proof_session_grant_requires_dpop_header_binding() {
     assert_coded(
         err,
         StatusCode::UNAUTHORIZED,
-        arkret_wire::ErrorCode::DID_PROOF_REQUIRED,
+        arkret_wire::ReasonCode::DID_PROOF_REQUIRED,
     );
 }
 

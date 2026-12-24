@@ -253,7 +253,7 @@ async fn without_deployment_policy_every_request_is_reauthentication_required() 
     )
     .await
     .unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
+    assert_coded(&error, arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED);
     assert_zero_writes(&state, &user, body.request_id.as_str()).await;
 }
 
@@ -279,11 +279,11 @@ async fn stale_or_absent_authentication_is_reauthentication_required() {
     let error = call(&state, &config, &user, stale, &body)
         .await
         .unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
+    assert_coded(&error, arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED);
     assert_zero_writes(&state, &user, body.request_id.as_str()).await;
 
     let error = call(&state, &config, &user, None, &body).await.unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
+    assert_coded(&error, arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED);
     assert_zero_writes(&state, &user, body.request_id.as_str()).await;
 }
 
@@ -362,7 +362,7 @@ async fn acceptance_retains_original_bytes_and_terminal_record_fences_exact_repl
     )
     .await
     .unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
+    assert_coded(&error, arkret_wire::ReasonCode::ACCOUNT_ERASED);
     // A stale captured Active user cannot bypass the current issuer gate.
     let error = call(
         &state,
@@ -373,7 +373,7 @@ async fn acceptance_retains_original_bytes_and_terminal_record_fences_exact_repl
     )
     .await
     .unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
+    assert_coded(&error, arkret_wire::ReasonCode::ACCOUNT_ERASED);
     let mut repo = state.repository().await.unwrap();
     let retained = repo
         .user_erasure_request()
@@ -409,7 +409,7 @@ async fn acceptance_retains_original_bytes_and_terminal_record_fences_exact_repl
     )
     .await
     .unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
+    assert_coded(&error, arkret_wire::ReasonCode::ACCOUNT_ERASED);
 }
 
 #[tokio::test]
@@ -497,7 +497,7 @@ async fn two_requests_for_one_account_can_issue_only_one_record() {
         match result {
             Ok(_) => assert!(row.unwrap().record_issued_at.is_some()),
             Err(error) => {
-                assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
+                assert_coded(&error, arkret_wire::ReasonCode::ACCOUNT_ERASED);
                 assert!(row.is_none());
             }
         }
@@ -560,7 +560,7 @@ async fn observed_intent_then_final_current_read_fences_overlapping_terminal_com
         )
         .await
         .unwrap_err();
-        assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_ERASED);
+        assert_coded(&error, arkret_wire::ReasonCode::ACCOUNT_ERASED);
     }
     let retained = earlier_transaction
         .user_erasure_request()
@@ -638,7 +638,7 @@ async fn active_unissued_intent_exact_replay_keeps_its_original_bytes() {
         let refused = call(&state, &fresh_config(&state), &user, authentication, &body)
             .await
             .unwrap_err();
-        assert_coded(&refused, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
+        assert_coded(&refused, arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED);
     }
     let refused = call(
         &state,
@@ -649,7 +649,7 @@ async fn active_unissued_intent_exact_replay_keeps_its_original_bytes() {
     )
     .await
     .unwrap_err();
-    assert_coded(&refused, arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED);
+    assert_coded(&refused, arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED);
     let mut repo = state.repository().await.unwrap();
     let retained = repo
         .user_erasure_request()
@@ -772,7 +772,7 @@ async fn entry_conditions_follow_the_section_8_1_matrix() {
     )
     .await
     .unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_LOCKED);
+    assert_coded(&error, arkret_wire::ReasonCode::ACCOUNT_LOCKED);
     assert_zero_writes(&state, &locked, body.request_id.as_str()).await;
 
     // deactivated: refused with account_deactivated.
@@ -788,7 +788,7 @@ async fn entry_conditions_follow_the_section_8_1_matrix() {
     )
     .await
     .unwrap_err();
-    assert_coded(&error, arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED);
+    assert_coded(&error, arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED);
     assert_zero_writes(&state, &deactivated, body.request_id.as_str()).await;
 }
 

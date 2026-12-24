@@ -116,7 +116,7 @@ async fn terminate_auth_side_session_by_session_grant(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "auth-session logout replay is indeterminate",
             ));
         }
@@ -124,7 +124,7 @@ async fn terminate_auth_side_session_by_session_grant(
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "auth-session logout authorization is incomplete",
             ));
         }
@@ -151,7 +151,7 @@ async fn terminate_auth_side_session_by_session_grant(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "auth-session logout commit is indeterminate",
             ));
         }

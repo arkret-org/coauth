@@ -204,7 +204,7 @@ pub async fn create_account_handoff(
     if authenticated.audience != proof.audience_id.as_str() {
         return Err(ArkretRouteError::coded(
             StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::AUDIENCE_MISMATCH,
+            arkret_wire::ReasonCode::AUDIENCE_MISMATCH,
             "authenticated handoff audience does not match the request proof",
         ));
     }
@@ -386,7 +386,7 @@ async fn create_local_account_handoff(
         repo.cancel().await.ok();
         return Err(ArkretRouteError::coded(
             StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::AUDIENCE_MISMATCH,
+            arkret_wire::ReasonCode::AUDIENCE_MISMATCH,
             "authenticated handoff audience does not match the request proof",
         ));
     }

@@ -74,7 +74,7 @@ impl AgentAuthRejection {
             Self::AccountabilityGrantMissing => arkret_wire::ErrorCode::FAILED_PRECONDITION,
             Self::CapabilityDenied => arkret_wire::ErrorCode::CAPABILITY_DENIED,
             Self::PolicyViolation => arkret_wire::ErrorCode::CAPABILITY_DENIED,
-            Self::PolicyUnavailable => arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+            Self::PolicyUnavailable => arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
         }
     }
 

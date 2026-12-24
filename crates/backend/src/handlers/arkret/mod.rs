@@ -22,7 +22,7 @@ mod handle_claim;
 mod identity;
 mod recovery_authority;
 mod recovery_policy_approval;
-mod security_rotation_approval;
+mod device_revoke_approval;
 mod session_grant;
 mod test_chaos;
 
@@ -40,7 +40,7 @@ pub use handle_claim::*;
 pub use identity::*;
 pub use recovery_authority::*;
 pub use recovery_policy_approval::*;
-pub use security_rotation_approval::*;
+pub use device_revoke_approval::*;
 pub use session_grant::*;
 
 #[cfg(test)]
@@ -232,14 +232,14 @@ impl From<crate::AppError> for ArkretRouteError {
         }
         match status {
             StatusCode::BAD_REQUEST => {
-                Self::coded(status, arkret_wire::ErrorCode::PARAM_INVALID, message)
+                Self::coded(status, arkret_wire::ReasonCode::PARAM_INVALID, message)
             }
             StatusCode::UNAUTHORIZED => Self::Unauthorized(message),
             StatusCode::FORBIDDEN => Self::Forbidden(message),
             StatusCode::NOT_FOUND => {
                 Self::coded(status, arkret_wire::ErrorCode::NOT_FOUND, message)
             }
-            StatusCode::CONFLICT => Self::coded(status, arkret_wire::ErrorCode::CONFLICT, message),
+            StatusCode::CONFLICT => Self::coded(status, arkret_wire::ReasonCode::CONFLICT, message),
             StatusCode::GONE | StatusCode::PRECONDITION_FAILED => {
                 Self::coded(status, arkret_wire::ErrorCode::FAILED_PRECONDITION, message)
             }
@@ -250,7 +250,7 @@ impl From<crate::AppError> for ArkretRouteError {
                 Self::coded(status, arkret_wire::ErrorCode::RATE_LIMITED, message)
             }
             StatusCode::NOT_IMPLEMENTED => {
-                Self::coded(status, arkret_wire::ErrorCode::UNSUPPORTED_FEATURE, message)
+                Self::coded(status, arkret_wire::ReasonCode::UNSUPPORTED_FEATURE, message)
             }
             StatusCode::INTERNAL_SERVER_ERROR => Self::Internal(Box::new(value)),
             _ => Self::coded(status, arkret_wire::ErrorCode::INTERNAL_ERROR, message),
@@ -537,7 +537,7 @@ impl Scribe for ArkretRouteError {
             ),
             Self::BadRequest(message) => (
                 StatusCode::BAD_REQUEST,
-                Problem::from_code(arkret_wire::ErrorCode::JSON_INVALID, message),
+                Problem::from_code(arkret_wire::ReasonCode::JSON_INVALID, message),
             ),
             Self::Coded {
                 status,
@@ -570,7 +570,7 @@ impl Scribe for ArkretRouteError {
             ),
             Self::SessionGrantReplayExpired(details) => {
                 let mut envelope = Problem::from_code(
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_EXPIRED,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
                     "session grant exact replay has expired",
                 );
                 if let serde_json::Value::Object(values) =
@@ -584,7 +584,7 @@ impl Scribe for ArkretRouteError {
             }
             Self::SessionGrantReplayTerminal(details) => {
                 let mut envelope = Problem::from_code(
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_TERMINAL,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
                     "session grant exact replay is terminal",
                 );
                 if let serde_json::Value::Object(values) =
@@ -1029,7 +1029,7 @@ pub async fn debug_issue_dpop_grant(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::PRECONDITION_FAILED,
-                arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+                arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
                 "principal_unknown",
             )
         })?;
@@ -1094,7 +1094,7 @@ pub async fn debug_issue_dpop_grant(
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "cotest grant replay has no canonical outcome",
                 )
             })?;
@@ -1113,7 +1113,7 @@ pub async fn debug_issue_dpop_grant(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "cotest grant outcome is indeterminate",
             ));
         }
@@ -1121,7 +1121,7 @@ pub async fn debug_issue_dpop_grant(
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "cotest grant operation is incomplete",
             ));
         }
@@ -1208,7 +1208,7 @@ pub async fn debug_issue_dpop_grant(
             operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
                     StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "cotest grant commit replay has no canonical outcome",
                 )
             })?
@@ -1217,7 +1217,7 @@ pub async fn debug_issue_dpop_grant(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ErrorCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "cotest grant commit is indeterminate",
             ));
         }

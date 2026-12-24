@@ -407,7 +407,7 @@ pub(crate) async fn accept_erasure_request(
         .ok_or_else(|| {
             ArkretRouteError::coded(
                 StatusCode::PRECONDITION_FAILED,
-                arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+                arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
                 "principal_unknown",
             )
         })?;
@@ -587,7 +587,7 @@ fn require_erasure_freshness(
     if !fresh {
         return Err(ArkretRouteError::coded(
             StatusCode::UNAUTHORIZED,
-            arkret_wire::ErrorCode::REAUTHENTICATION_REQUIRED,
+            arkret_wire::ReasonCode::REAUTHENTICATION_REQUIRED,
             "this high-risk action requires fresh authentication",
         ));
     }
@@ -626,21 +626,21 @@ fn require_erasure_entry_status(user: &User) -> Result<(), ArkretRouteError> {
         AccountStatus::Locked => {
             return Err(ArkretRouteError::coded(
                 StatusCode::UNAUTHORIZED,
-                arkret_wire::ErrorCode::ACCOUNT_LOCKED,
+                arkret_wire::ReasonCode::ACCOUNT_LOCKED,
                 "account is locked",
             ));
         }
         AccountStatus::Deactivated => {
             return Err(ArkretRouteError::coded(
                 StatusCode::UNAUTHORIZED,
-                arkret_wire::ErrorCode::ACCOUNT_DEACTIVATED,
+                arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED,
                 "account is deactivated",
             ));
         }
         AccountStatus::ErasurePending => {
             return Err(ArkretRouteError::coded(
                 StatusCode::UNAUTHORIZED,
-                arkret_wire::ErrorCode::ACCOUNT_ERASED,
+                arkret_wire::ReasonCode::ACCOUNT_ERASED,
                 "account erasure is already pending",
             ));
         }

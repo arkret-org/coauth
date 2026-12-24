@@ -116,7 +116,7 @@ fn require_agent_key_proof_dpop_binding(
     let binding = binding.ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::UNAUTHORIZED,
-            arkret_wire::ErrorCode::DID_PROOF_REQUIRED,
+            arkret_wire::ReasonCode::DID_PROOF_REQUIRED,
             "agent_key_proof session grant requires a grant-binding DPoP proof",
         )
     })?;
@@ -182,7 +182,7 @@ fn require_principal_id(raw_body: &serde_json::Value) -> Result<(), ArkretRouteE
     {
         return Err(ArkretRouteError::coded(
             StatusCode::NOT_FOUND,
-            arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+            arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
             "principal_unknown",
         ));
     }
@@ -193,7 +193,7 @@ fn map_session_grant_material_error(error: SessionGrantError) -> ArkretRouteErro
     match error {
         SessionGrantError::PrincipalUnknown => ArkretRouteError::coded(
             StatusCode::NOT_FOUND,
-            arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+            arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
             "principal_unknown",
         ),
         other => ArkretRouteError::Internal(Box::new(other)),
@@ -211,13 +211,10 @@ pub(crate) fn map_oidc_exchange_error(
     let (status, code) = match error.code {
         arkret_wire::ReasonCode::PROOF_INVALID
         | "invalid_authorization_code"
-        | "invalid_client" => (
-            StatusCode::UNAUTHORIZED,
-            arkret_wire::ReasonCode::PROOF_INVALID,
-        ),
+        | "invalid_client" => return super::super::account_handoff::proof_invalid(error.message),
         "invalid_audience" => (
             StatusCode::BAD_REQUEST,
-            arkret_wire::ErrorCode::AUDIENCE_MISMATCH,
+            arkret_wire::ReasonCode::AUDIENCE_MISMATCH,
         ),
         "invalid_request" => (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -233,30 +230,22 @@ pub(crate) fn map_oidc_exchange_error(
         ),
         "principal_unknown" => (
             StatusCode::NOT_FOUND,
-            arkret_wire::ErrorCode::PRINCIPAL_UNKNOWN,
+            arkret_wire::ReasonCode::PRINCIPAL_UNKNOWN,
         ),
-        code @ (arkret_wire::ErrorCode::DEVICE_REVOCATION_PENDING
-        | arkret_wire::ErrorCode::DEVICE_REVOKED) => (StatusCode::CONFLICT, code),
+        code @ arkret_wire::ReasonCode::DEVICE_REVOKED => (StatusCode::CONFLICT, code),
         // Account lifecycle statuses are context-dependent: the Spec registry
         // splits them per entry point, and issuance is the
         // `session_issuance_or_refresh` context. Read the split from the
         // generated table rather than restating it here.
         "account_locked" | "account_suspended" | "account_deactivated" | "account_erased" => {
-            let code = arkret_wire::ErrorCode::from_wire(error.code)
-                .expect("account lifecycle codes are registered");
-            (
-                super::account_lifecycle_status(
-                    code,
-                    arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh,
-                ),
-                code.as_str(),
-            )
+            (super::account_lifecycle_status(error.code,
+                arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh), error.code)
         }
         "account_unavailable" | "principal_account_registration_failed" => (
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ErrorCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
         ),
-        "session_grant_denied" => (StatusCode::FORBIDDEN, arkret_wire::ErrorCode::POLICY_DENIED),
+        "session_grant_denied" => (StatusCode::FORBIDDEN, arkret_wire::ReasonCode::POLICY_DENIED),
         _ => (
             StatusCode::UNPROCESSABLE_ENTITY,
             arkret_wire::ErrorCode::SCHEMA_VIOLATION,

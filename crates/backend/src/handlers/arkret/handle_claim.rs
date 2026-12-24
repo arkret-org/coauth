@@ -213,7 +213,6 @@ fn handle_claim_proof(
         audience: audience.map(|value| Audience::Single(value.to_owned())),
         proof_purpose: Some(proof_purpose),
         signature: None,
-        jws: None,
     };
     proof.signature = Some(arkret_signatures::sign_native_ed25519(
         signing_key,

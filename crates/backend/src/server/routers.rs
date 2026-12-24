@@ -219,9 +219,9 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
                 .post(arkret::issue_recovery_policy_approval),
         )
         .push(
-            Router::with_path("gate/account/security-rotation-approvals")
+            Router::with_path("gate/account/device-revoke-approvals")
                 .options(oidc_preflight_handler)
-                .post(arkret::issue_security_rotation_approval),
+                .post(arkret::issue_device_revoke_approval),
         )
         .push(
             Router::with_path("gate/account/session-grants/revoke")
@@ -556,7 +556,7 @@ fn render_arkret_route_miss(res: &mut Response, allowed: Option<&str>) {
             res,
             StatusCode::METHOD_NOT_ALLOWED,
             arkret_wire::Problem::from_code(
-                arkret_wire::ErrorCode::METHOD_NOT_ALLOWED,
+                arkret_wire::ReasonCode::METHOD_NOT_ALLOWED,
                 "method not allowed",
             )
             .with_instance(&request_id),
@@ -566,7 +566,7 @@ fn render_arkret_route_miss(res: &mut Response, allowed: Option<&str>) {
             res,
             StatusCode::NOT_FOUND,
             arkret_wire::Problem::from_code(
-                arkret_wire::ErrorCode::UNRECOGNIZED_ENDPOINT,
+                arkret_wire::ReasonCode::UNRECOGNIZED_ENDPOINT,
                 "unrecognized Arkret endpoint",
             )
             .with_instance(&request_id),
