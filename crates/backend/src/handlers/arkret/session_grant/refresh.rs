@@ -23,11 +23,7 @@ use crate::services::session_grant::{
 };
 
 fn refresh_proof_invalid(message: impl Into<String>) -> ArkretRouteError {
-    ArkretRouteError::coded(
-        StatusCode::UNAUTHORIZED,
-        arkret_wire::ReasonCode::PROOF_INVALID,
-        format!("reason_code=proof_invalid; {}", message.into()),
-    )
+    super::super::account_handoff::proof_invalid(message)
 }
 
 fn require_bound_device_id<'a>(

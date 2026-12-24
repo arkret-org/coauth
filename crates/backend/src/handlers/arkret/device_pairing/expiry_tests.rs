@@ -149,7 +149,6 @@ fn pending_fixture(
     )
     .unwrap();
     let stage_outcome = DevicePairingCreateResponseBody {
-        state: arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim,
         device_pairing_request_id: request_id.clone(),
         pairing_code: DevicePairingCode::new("AAAAAA47".into()).unwrap(),
         gate_audience_uri: "https://account.example".into(),
@@ -204,13 +203,8 @@ fn pending_fixture(
     )
     .unwrap();
     let stage_request = DevicePairingCreateRequestBody {
-        device_id: proof.device_id.clone(),
-        hpke_key: proof.hpke_key.clone(),
-        algorithms: proof.algorithms.clone(),
         target_proof: proof.clone(),
         candidate_pop: candidate_pop.clone(),
-        new_device_public_key: public_key.clone(),
-        client_nonce: DevicePairingNonce::new("AAAAAAAAAAAAAAAAAAAAAA").unwrap(),
         display_name: None,
         device_metadata: None,
     };
@@ -226,7 +220,7 @@ fn pending_fixture(
             device_pairing_request_id: request_id,
             pairing_code: stage_outcome.pairing_code,
             new_device_public_key: public_key,
-            client_nonce: stage_request.client_nonce,
+            client_nonce: stage_request.target_proof.client_nonce,
             display_name: None,
             device_metadata: None,
             gate_audience_uri: stage_outcome.gate_audience_uri,

@@ -111,8 +111,8 @@ repository_impl! {
             now: Timestamp,
         ) -> Result<Option<AccountHandoffGrant>, Self::Error>;
 
-        /// Insert a newly minted, account-less device-pairing stage. The
-        /// Station-provided internal idempotency key and canonical request
+        /// Reserve a private row inside authenticated creation. Do not commit
+        /// a reservation by itself. The holder-scoped key and canonical request
         /// digest live on this same pending row: equal key + digest replays
         /// the exact response bytes, while equal key + different digest
         /// conflicts without creating a second pairing ledger. A request id
@@ -191,10 +191,9 @@ repository_impl! {
             now: Timestamp,
         ) -> Result<DevicePairingFailureRecord, Self::Error>;
 
-        /// Atomically commit staged -> ready_for_claim, replay the exact prior
-        /// outcome, or reject a conflicting/not-found request.  The backend
-        /// serializes by AccountId and expires every other unaccepted
-        /// ready_for_claim row for that account in the same transaction.
+        /// Complete authenticated creation under the AccountId lock and
+        /// expire previous unclaimed records in the same transaction.
+        /// An exact replay returns the retained outcome without a transition.
         async fn finalize_device_pairing(&mut self, input: DevicePairingFinalizeInput<'_>) -> Result<DevicePairingFinalizeCommit, Self::Error>;
 
         /// Install or recover the Authority-owned private pairing journal.

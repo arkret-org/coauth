@@ -87,8 +87,8 @@ pub(super) async fn approve(
             ok
         }
     } else {
+        // A direct QR approval is only valid before a claim was recorded.
         record.claimed_by_device_id.is_none()
-            || record.claimed_by_device_id.as_ref() == Some(&authenticated.device_id)
     };
     if !claim_ok {
         let mut repo = depot.repo().await?;
@@ -222,19 +222,6 @@ fn validate_pairing_intent<'a>(
     {
         return Err(ArkretRouteError::NotFound);
     }
-    if record.new_device_public_key != body.new_device_public_key
-        || record
-            .display_name
-            .as_ref()
-            .map(arkret_wire::NonEmptyString::as_str)
-            != body.display_name.as_deref()
-        || arkret_canonical::canonical_json_bytes(&record.device_metadata)?
-            != arkret_canonical::canonical_json_bytes(&body.device_metadata)?
-    {
-        return Err(proof_invalid(
-            "pair request does not reproduce the staged device material",
-        ));
-    }
     body.authorize_event.validate().map_err(|error| {
         proof_invalid(format!("authorize Event submission is invalid: {error}"))
     })?;
@@ -303,8 +290,6 @@ fn validate_pairing_intent<'a>(
                 "device certificate acceptance window is invalid: {error}"
             ))
         })?;
-    arkret_signatures::device_pairing::verify_device_pairing_candidate_pop(stored_pop)
-        .map_err(|error| proof_invalid(format!("frozen candidate PoP is invalid: {error}")))?;
     let proposal = arkret_signatures::endpoint_auth::candidate::EndpointCapabilityProposal {
         account_id: signed.account_id.clone(),
         device_generation: signed.device_generation,
@@ -345,11 +330,17 @@ fn validate_pairing_intent<'a>(
         .target_proof
         .as_ref()
         .ok_or_else(|| proof_invalid("finalized pairing request has no target proof"))?;
+    let key = arkret_signatures::device_pairing::verify_device_pairing_originals(
+        stored_proof, stored_pop, &authenticated.account_id, &record.gate_audience_uri,
+    ).map_err(|error| proof_invalid(format!("frozen pairing proofs are invalid: {error}")))?;
+    if key != record.new_device_public_key {
+        return Err(proof_invalid("frozen challenge does not bind the original public key"));
+    }
     if arkret_canonical::canonical_json_bytes(&target_proof)?
         != arkret_canonical::canonical_json_bytes(stored_proof)?
     {
         return Err(proof_invalid(
-            "authorize Event target proof is not byte-equivalent to finalize",
+            "authorize Event target proof differs from the creation original",
         ));
     }
     let challenge = ServerDevicePairingChallenge {

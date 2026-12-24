@@ -153,17 +153,9 @@ pub async fn create_device_pairing(
         .get_for_user_and_audience(&user, &handoff.audience_id)
         .await?
         .ok_or(ArkretRouteError::NotFound)?;
-    if body.target_proof.account_id != binding.account_id
-        || body.target_proof.device_id != body.device_id
-        || body.target_proof.hpke_key != body.hpke_key
-        || body.target_proof.algorithms != body.algorithms
-        || body.target_proof.client_nonce != body.client_nonce
-        || body.target_proof.gate_audience_uri != gate_audience_uri
-    {
-        return Err(proof_invalid(
-            "pairing proof differs from the authenticated creation request",
-        ));
-    }
+    let public_key = arkret_signatures::device_pairing::verify_device_pairing_originals(
+        &body.target_proof, &body.candidate_pop, &binding.account_id, &gate_audience_uri,
+    ).map_err(|error| proof_invalid(format!("invalid pairing proofs: {error}")))?;
     for _ in 0..8 {
         let device_pairing_request_id = DevicePairingRequestId::new(format!(
             "device_pairing_request:{}",
@@ -172,7 +164,6 @@ pub async fn create_device_pairing(
         let pairing_code = mint_pairing_code(&mut *rng);
         let server_nonce = mint_nonce(&mut *rng);
         let outcome = DevicePairingCreateResponseBody {
-            state: DevicePairingState::ReadyForClaim,
             device_pairing_request_id: device_pairing_request_id.clone(),
             pairing_code: pairing_code.clone(),
             gate_audience_uri: gate_audience_uri.clone(),
@@ -189,8 +180,8 @@ pub async fn create_device_pairing(
                 stage_outcome: bytes.clone(),
                 device_pairing_request_id,
                 pairing_code,
-                new_device_public_key: body.new_device_public_key.clone(),
-                client_nonce: body.client_nonce.clone(),
+                new_device_public_key: public_key.clone(),
+                client_nonce: body.target_proof.client_nonce.clone(),
                 display_name: body.display_name.clone(),
                 device_metadata: body.device_metadata.clone(),
                 gate_audience_uri: gate_audience_uri.clone(),
@@ -522,6 +513,9 @@ pub async fn claim_device_pairing_code(
         authenticate_current_device(req, depot, "device pairing code claim").await?;
     use coauth_data::account_handoff::PairingClaimLookup;
     let key = exchange_key(req)?;
+    arkret_wire::RequestId::new(key.clone()).map_err(|_| {
+        ArkretRouteError::BadRequest("claim Idempotency-Key must be a RequestId".to_owned())
+    })?;
     let requester = extract_bound_activity_tracker(req, depot).requester_fingerprint();
     depot
         .limiter()?
@@ -657,8 +651,13 @@ pub async fn claim_device_pairing_code(
     .is_ok()
         && candidate_pop.account_id == authenticated.account_id
         && candidate_pop.device_generation == current_device.binding.device_generation
-        && arkret_signatures::device_pairing::verify_device_pairing_candidate_pop(&candidate_pop)
-            .is_ok();
+        && arkret_signatures::device_pairing::verify_device_pairing_originals(
+            &target_proof,
+            &candidate_pop,
+            &authenticated.account_id,
+            &record.gate_audience_uri,
+        )
+        .is_ok_and(|key| key == record.new_device_public_key);
     if !proofs_valid {
         if replay {
             repo.cancel().await?;

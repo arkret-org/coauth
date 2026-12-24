@@ -270,10 +270,24 @@ fn map_peer_gate_error(error: PeerProtocolClientError) -> ArkretRouteError {
             problem: Some(problem),
         } if (400..500).contains(&status) => {
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_REQUEST);
-            let code = arkret_wire::ErrorCode::from_wire(problem.code()).map_or(
+            // Preserve a Station's typed admission refusal only when its base
+            // Problem and transport status match the registered reason.
+            let code = [
+                arkret_wire::ReasonCode::DEVICE_REVOKED,
+                arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED,
+                arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
+            ]
+            .into_iter()
+            .find(|reason| {
+                problem.diagnostic_code() == *reason
+                    && problem.status == status.as_u16()
+                    && arkret_wire::error_codes::problem_projection(reason)
+                        .is_some_and(|(_, expected, _)| expected == problem.status)
+            })
+            .unwrap_or_else(|| problem.error_code().map_or(
                 arkret_wire::ErrorCode::SCHEMA_VIOLATION,
                 arkret_wire::ErrorCode::as_str,
-            );
+            ));
             ArkretRouteError::coded(status, code, problem.detail)
         }
         PeerProtocolClientError::Status { status, .. } if (400..500).contains(&status) => {
@@ -526,6 +540,24 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn peer_admission_preserves_registered_device_refusals() {
+        for reason in [
+            arkret_wire::ReasonCode::DEVICE_REVOKED,
+            arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED,
+            arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
+        ] {
+            let problem = arkret_wire::Problem::from_code(reason, "native device refusal");
+            let expected = problem.status;
+            let error = map_peer_gate_error(PeerProtocolClientError::Status {
+                status: expected,
+                problem: Some(Box::new(problem)),
+            });
+            assert!(matches!(error, ArkretRouteError::Coded { status, code, .. }
+                if status.as_u16() == expected && code == reason));
+        }
     }
 
     #[test]

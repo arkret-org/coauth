@@ -320,7 +320,6 @@ fn creation_to_outcome(
         preferred_locale,
         account_handoff_grant: grant.account_handoff_grant,
         expires_at: grant.expires_at,
-        allowed_operations: grant.allowed_operations,
         binding,
     };
     outcome.validate()?;

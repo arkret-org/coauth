@@ -13,6 +13,15 @@ fn assert_coded(error: ArkretRouteError, expected_code: &'static str) -> String 
     }
 }
 
+fn assert_invalid_proof(error: ArkretRouteError) {
+    let ArkretRouteError::CodedDetailed { status, code, details, .. } = error else {
+        panic!("expected a structured invalid-proof refusal");
+    };
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(code, arkret_wire::ErrorCode::SIGNATURE_INVALID);
+    assert_eq!(details, vec![("reason_code", serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID))]);
+}
+
 #[tokio::test]
 async fn refresh_router_rejects_ambiguous_transport_before_repository_access() {
     use salvo::test::TestClient;
@@ -59,7 +68,7 @@ fn human_refresh_requires_presented_device_id() {
     let err = require_bound_device_id(None, Some(DEVICE_ID))
         .expect_err("missing presented device_id must fail accepted-device proof validation");
 
-    assert_coded(err, arkret_wire::ReasonCode::PROOF_INVALID);
+    assert_invalid_proof(err);
 }
 
 #[test]
@@ -67,7 +76,7 @@ fn human_refresh_requires_persisted_session_grant_device() {
     let err = require_bound_device_id(Some(DEVICE_ID), None)
         .expect_err("a grant with no persisted device binding must not be recoverable");
 
-    assert_coded(err, arkret_wire::ReasonCode::PROOF_INVALID);
+    assert_invalid_proof(err);
 }
 
 #[test]
@@ -75,7 +84,7 @@ fn human_refresh_rejects_device_binding_mismatch() {
     let err = require_bound_device_id(Some(OTHER_DEVICE_ID), Some(DEVICE_ID))
         .expect_err("presented device_id must match the grant binding");
 
-    assert_coded(err, arkret_wire::ReasonCode::PROOF_INVALID);
+    assert_invalid_proof(err);
 }
 
 #[test]

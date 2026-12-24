@@ -181,7 +181,6 @@ fn pairing_fixture(
     let server_nonce = DevicePairingNonce::new("BBBBBBBBBBBBBBBBBBBBBB").unwrap();
     let expires_at = now + jiff::SignedDuration::from_mins(10);
     let stage_outcome = DevicePairingCreateResponseBody {
-        state: arkret_models_kernel::device_pairing::DevicePairingState::ReadyForClaim,
         device_pairing_request_id: request_id.clone(),
         pairing_code: pairing_code.clone(),
         gate_audience_uri: "https://account.example".to_owned(),
@@ -220,13 +219,8 @@ fn pairing_fixture(
     .unwrap();
     let candidate_pop = candidate_pop_for_proof(tag, now, &proof, &public_key);
     let stage_request = DevicePairingCreateRequestBody {
-        device_id: proof.device_id.clone(),
-        hpke_key: proof.hpke_key.clone(),
-        algorithms: proof.algorithms.clone(),
         target_proof: proof.clone(),
         candidate_pop,
-        new_device_public_key: public_key.clone(),
-        client_nonce: client_nonce.clone(),
         display_name: None,
         device_metadata: None,
     };

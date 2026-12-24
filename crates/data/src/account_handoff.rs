@@ -170,9 +170,8 @@ pub struct AccountHandoffGrant {
     pub consumed_at: Option<Timestamp>,
 }
 
-/// Durable, initially account-less device-pairing stage owned by the Account
-/// Authority.  The complete server challenge inputs are retained so finalize
-/// can reconstruct the protocol transcript without trusting request mirrors.
+/// The Account Authority retains the verified creation originals so approval
+/// can reconstruct the exact challenge without accepting request mirrors.
 #[derive(Clone, Debug)]
 pub struct DevicePairingPendingRecord {
     pub candidate_pop: Option<arkret_models_kernel::device_pairing::DevicePairingCandidatePop>,
@@ -182,7 +181,7 @@ pub struct DevicePairingPendingRecord {
     pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
     pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
-    pub device_metadata: Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
+    pub device_metadata: Option<arkret_models_kernel::device_pairing::DeviceMetadata>,
     pub gate_audience_uri: String,
     pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     /// Only an uncommitted insert lacks a public state.
@@ -268,7 +267,7 @@ pub struct NewDevicePairingPendingRecord {
     pub new_device_public_key: arkret_models_kernel::governance::agent_artifacts::PublicKey,
     pub client_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub display_name: Option<arkret_wire::NonEmptyString>,
-    pub device_metadata: Option<arkret_models_kernel::governance::agent_artifacts::DeviceMetadata>,
+    pub device_metadata: Option<arkret_models_kernel::device_pairing::DeviceMetadata>,
     pub gate_audience_uri: String,
     pub server_nonce: arkret_models_kernel::device_pairing::DevicePairingNonce,
     pub expires_at: Timestamp,
@@ -284,7 +283,7 @@ pub enum DevicePairingStageInsert {
     IdentifierCollision,
 }
 
-/// Atomic result of binding one staged pairing request to its exact AccountId.
+/// Atomic result of completing authenticated pairing creation.
 #[derive(Clone, Debug)]
 pub enum DevicePairingFinalizeCommit {
     Committed(Vec<u8>),
