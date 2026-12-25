@@ -82,7 +82,7 @@ fn parse_device_pairing_token(
 
 #[derive(serde::Serialize)]
 struct PairingAdmissionIntent<'a, T> {
-    operation_id: &'static str,
+    operation: &'static str,
     account_id: &'a arkret_wire::AccountId,
     device_id: &'a arkret_wire::DeviceId,
     request: &'a T,
@@ -158,7 +158,7 @@ pub async fn create_device_pairing(
     ).map_err(|error| ArkretRouteError::BadRequest(format!("invalid pairing proofs: {error}")))?;
     for _ in 0..8 {
         let device_pairing_request_id = DevicePairingRequestId::new(format!(
-            "device_pairing_request:{}",
+            "ak:device_pairing_request:{}",
             uuid::Uuid::now_v7()
         ))?;
         let pairing_code = mint_pairing_code(&mut *rng);
@@ -533,7 +533,7 @@ pub async fn claim_device_pairing_code(
 
     let intent_digest = Hash::new(arkret_canonical::canonical_sha256(
         &PairingAdmissionIntent {
-            operation_id:
+            operation:
                 arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_CLAIM_CODE_V1,
             account_id: &authenticated.account_id,
             device_id: &authenticated.device_id,

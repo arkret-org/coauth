@@ -579,7 +579,7 @@ mod tests {
                 .parse()
                 .unwrap()]),
             session_grant: material.session_grant,
-            session_id: material.session_id,
+            session_chain_handle: material.session_chain_handle,
             metadata: material.metadata,
             session_public_key: material.session_public_key,
             credential_class: material.credential_class,

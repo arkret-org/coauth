@@ -458,7 +458,7 @@ CREATE TABLE public.oauth_session_grant_operations (
     reserved_grant_id uuid,
     reserved_credential_digest bytea,
     reserved_session_grant text,
-    session_id text,
+    session_chain_handle text,
     grant_not_before timestamp with time zone,
     grant_expires_at timestamp with time zone,
     state text NOT NULL,
@@ -481,15 +481,15 @@ CREATE TABLE public.oauth_session_grant_operations (
     CONSTRAINT oauth_session_grant_operations_proof_kind_shape CHECK ((((operation_kind = 'issue'::text) AND (proof_kind IS NOT NULL)) OR ((operation_kind <> 'issue'::text) AND (proof_kind IS NULL)))),
     CONSTRAINT oauth_session_grant_operations_digest_length CHECK ((octet_length(canonical_intent_digest) = 32)),
     CONSTRAINT oauth_session_grant_operations_seed_shape CHECK (
-        (operation_kind = 'revoke' AND reserved_grant_id IS NULL AND reserved_credential_digest IS NULL AND reserved_session_grant IS NULL AND session_id IS NULL AND grant_not_before IS NULL AND grant_expires_at IS NULL)
+        (operation_kind = 'revoke' AND reserved_grant_id IS NULL AND reserved_credential_digest IS NULL AND reserved_session_grant IS NULL AND session_chain_handle IS NULL AND grant_not_before IS NULL AND grant_expires_at IS NULL)
         OR (operation_kind <> 'revoke' AND reserved_grant_id IS NOT NULL AND reserved_credential_digest IS NOT NULL
             AND octet_length(reserved_credential_digest) = 32
             AND substring(reserved_grant_id::text from 15 for 1) = '7'
             AND substring(reserved_grant_id::text from 20 for 1) IN ('8','9','a','b')
-            AND ((state = 'evicted' AND reserved_session_grant IS NULL AND session_id IS NULL AND grant_not_before IS NULL AND grant_expires_at IS NULL)
-            OR (state <> 'evicted' AND reserved_session_grant IS NOT NULL AND session_id IS NOT NULL AND grant_not_before IS NOT NULL AND grant_expires_at IS NOT NULL
+            AND ((state = 'evicted' AND reserved_session_grant IS NULL AND session_chain_handle IS NULL AND grant_not_before IS NULL AND grant_expires_at IS NULL)
+            OR (state <> 'evicted' AND reserved_session_grant IS NOT NULL AND session_chain_handle IS NOT NULL AND grant_not_before IS NOT NULL AND grant_expires_at IS NOT NULL
             AND reserved_session_grant ~ '^sg1:[A-Za-z0-9+/]+={0,2}$'
-            AND btrim(session_id) <> '' AND grant_expires_at > grant_not_before)))),
+            AND btrim(session_chain_handle) <> '' AND grant_expires_at > grant_not_before)))),
     CONSTRAINT oauth_session_grant_operations_outcome_digest_length CHECK (((outcome_digest IS NULL) OR (octet_length(outcome_digest) = 32))),
     CONSTRAINT oauth_session_grant_operations_record_id_shape CHECK (
         (target_session_grant_id IS NULL OR (substring(target_session_grant_id::text from 15 for 1) = '7' AND substring(target_session_grant_id::text from 20 for 1) IN ('8','9','a','b')))
@@ -514,7 +514,7 @@ CREATE TABLE public.oauth_session_grants (
     session_grant text NOT NULL,
     credential_digest bytea NOT NULL,
     canonical_metadata bytea NOT NULL,
-    session_id text NOT NULL,
+    session_chain_handle text NOT NULL,
     session_public_key text NOT NULL,
     credential_class text NOT NULL,
     expires_at timestamp with time zone NOT NULL,
@@ -525,7 +525,7 @@ CREATE TABLE public.oauth_session_grants (
     created_at timestamp with time zone NOT NULL
     ,CONSTRAINT oauth_session_grants_credential_digest_valid CHECK (octet_length(credential_digest) = 32)
     ,CONSTRAINT oauth_session_grants_secret_valid CHECK (session_grant ~ '^sg1:[A-Za-z0-9+/]+={0,2}$')
-    ,CONSTRAINT oauth_session_grants_session_id_nonempty CHECK ((btrim(session_id) <> ''::text))
+    ,CONSTRAINT oauth_session_grants_session_chain_handle_nonempty CHECK ((btrim(session_chain_handle) <> ''::text))
     ,CONSTRAINT oauth_session_grants_local_account_id_valid CHECK ((btrim(local_account_id) <> ''::text) AND (length(local_account_id) <= 255) AND (local_account_id !~ '^(ak|did):'::text))
     ,CONSTRAINT oauth_session_grants_lifecycle_valid CHECK ((lifecycle_state = ANY (ARRAY['active'::text, 'revoked'::text, 'superseded'::text])) AND (((lifecycle_state = 'active'::text) AND (revoked_at IS NULL) AND (superseded_at IS NULL) AND (successor_grant_id IS NULL)) OR ((lifecycle_state = 'revoked'::text) AND (revoked_at IS NOT NULL) AND (superseded_at IS NULL) AND (successor_grant_id IS NULL)) OR ((lifecycle_state = 'superseded'::text) AND (revoked_at IS NULL) AND (superseded_at IS NOT NULL) AND (successor_grant_id IS NOT NULL))))
     ,CONSTRAINT oauth_session_grants_successor_id_valid CHECK (successor_grant_id IS NULL OR (substring(successor_grant_id::text from 15 for 1) = '7' AND substring(successor_grant_id::text from 20 for 1) IN ('8','9','a','b')))
@@ -646,7 +646,7 @@ CREATE TABLE public.account_handoff_creation_attempts (
     CONSTRAINT account_handoff_creation_attempts_intent_digest_valid CHECK ((canonical_intent_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT account_handoff_creation_attempts_code_digest_valid CHECK ((authorization_code_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT account_handoff_creation_attempts_jti_digest_valid CHECK ((dpop_jti_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
-    CONSTRAINT account_handoff_creation_attempts_holder_jkt_valid CHECK ((holder_jkt ~ '^[A-Za-z0-9_-]{43}$'::text)),
+    CONSTRAINT account_handoff_creation_attempts_holder_jkt_valid CHECK ((holder_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text)),
     CONSTRAINT account_handoff_creation_attempts_state_closed CHECK ((state = ANY (ARRAY['reserved'::text, 'authorized'::text, 'committed'::text]))),
     CONSTRAINT account_handoff_creation_attempts_outcome_digest_valid CHECK (((outcome_digest IS NULL) OR (outcome_digest ~ '^sha256:[0-9a-f]{64}$'::text))),
     CONSTRAINT account_handoff_creation_attempts_state_shape CHECK (((state = 'reserved'::text AND authorization_checkpoint IS NULL AND canonical_outcome IS NULL AND outcome_digest IS NULL AND authorized_at IS NULL AND committed_at IS NULL) OR (state = 'authorized'::text AND authorization_checkpoint IS NOT NULL AND canonical_outcome IS NULL AND outcome_digest IS NULL AND authorized_at IS NOT NULL AND committed_at IS NULL) OR (state = 'committed'::text AND authorization_checkpoint IS NOT NULL AND canonical_outcome IS NOT NULL AND outcome_digest IS NOT NULL AND authorized_at IS NOT NULL AND committed_at IS NOT NULL))),
@@ -669,7 +669,7 @@ CREATE TABLE public.account_handoff_grants (
     consumed_at timestamp with time zone,
     CONSTRAINT account_handoff_grants_request_digest_valid CHECK ((request_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT account_handoff_grants_audience_id_nonempty CHECK ((btrim(audience_id) <> ''::text)),
-    CONSTRAINT account_handoff_grants_cnf_jkt_valid CHECK ((cnf_jkt ~ '^[A-Za-z0-9_-]{43}$'::text)),
+    CONSTRAINT account_handoff_grants_cnf_jkt_valid CHECK ((cnf_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text)),
     CONSTRAINT account_handoff_grants_allowed_operations_closed CHECK ((allowed_operations = ARRAY[
         'ak.gate.account.read.onboarding.v1'::text,
         'ak.gate.account.identity_creation.command.abandon.v1'::text,
@@ -728,7 +728,7 @@ CREATE TABLE public.device_pairing_pending (
     admission_completed_at timestamp with time zone,
     authorized_device_id text,
     authorized_event_ref jsonb,
-    CONSTRAINT device_pairing_request_id_valid CHECK (device_pairing_request_id ~ '^device_pairing_request:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
+    CONSTRAINT device_pairing_request_id_valid CHECK (device_pairing_request_id ~ '^ak:device_pairing_request:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
     CONSTRAINT device_pairing_stage_idempotency_key_valid CHECK (stage_idempotency_key ~ '^[A-Za-z0-9._~:-]{1,128}$'),
     CONSTRAINT device_pairing_stage_request_digest_valid CHECK (stage_request_digest ~ '^sha256:[0-9a-f]{64}$'),
     CONSTRAINT device_pairing_stage_outcome_nonempty CHECK (octet_length(stage_outcome) > 0),
@@ -811,7 +811,7 @@ CREATE TABLE public.identity_creation_leases (
     updated_at timestamp with time zone NOT NULL,
     CONSTRAINT identity_creation_leases_audience_id_nonempty CHECK ((btrim(audience_id) <> ''::text)),
     CONSTRAINT identity_creation_leases_lease_id_valid CHECK ((lease_id ~ '^[A-Za-z0-9_-]{22,128}$'::text)),
-    CONSTRAINT identity_creation_leases_holder_jkt_valid CHECK ((holder_jkt ~ '^[A-Za-z0-9_-]{43}$'::text)),
+    CONSTRAINT identity_creation_leases_holder_jkt_valid CHECK ((holder_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text)),
     CONSTRAINT identity_creation_leases_fence_positive CHECK ((fence >= 1)),
     CONSTRAINT identity_creation_leases_registration_anchor_digest_valid CHECK (((reserved_registration_anchor_digest IS NULL) OR (reserved_registration_anchor_digest ~ '^sha256:[0-9a-f]{64}$'::text))),
     CONSTRAINT identity_creation_leases_registration_evidence_object CHECK (((registration_did_evidence IS NULL) OR (jsonb_typeof(registration_did_evidence) = 'object'::text))),
@@ -900,7 +900,7 @@ CREATE TABLE public.identity_binding_challenges (
     CONSTRAINT identity_binding_challenges_initial_session_digest_valid CHECK ((initial_session_request_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT identity_binding_challenges_lease_id_valid CHECK ((lease_id ~ '^[A-Za-z0-9_-]{22,128}$'::text)),
     CONSTRAINT identity_binding_challenges_lease_fence_positive CHECK ((lease_fence >= 1)),
-    CONSTRAINT identity_binding_challenges_dpop_jkt_valid CHECK ((dpop_jkt ~ '^[A-Za-z0-9_-]{43}$'::text))
+    CONSTRAINT identity_binding_challenges_dpop_jkt_valid CHECK ((dpop_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text))
 );
 
 CREATE TABLE public.did_binding_challenges (
@@ -940,7 +940,7 @@ CREATE TABLE public.did_binding_challenges (
     CONSTRAINT did_binding_challenges_control_key_valid CHECK ((control_key_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT did_binding_challenges_challenge_id_valid CHECK ((challenge_id ~ '^[A-Za-z0-9_-]{22,128}$'::text)),
     CONSTRAINT did_binding_challenges_challenge_nonempty CHECK ((length(challenge) >= 22)),
-    CONSTRAINT did_binding_challenges_dpop_jkt_valid CHECK ((dpop_jkt ~ '^[A-Za-z0-9_-]{43}$'::text)),
+    CONSTRAINT did_binding_challenges_dpop_jkt_valid CHECK ((dpop_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text)),
     CONSTRAINT did_binding_challenges_expiry_valid CHECK ((expires_at > issued_at AND expires_at <= (issued_at + '00:05:00'::interval))),
     CONSTRAINT did_binding_challenges_register_complete CHECK (((register_request_digest IS NULL AND register_outcome IS NULL) OR (consumed_at IS NOT NULL AND register_request_digest ~ '^sha256:[0-9a-f]{64}$'::text AND jsonb_typeof(register_outcome) = 'object'::text)))
 );
@@ -951,7 +951,7 @@ CREATE TABLE public.identity_abandonments (
     request_digest text NOT NULL CHECK (request_digest ~ '^sha256:[0-9a-f]{64}$'),
     local_account_id uuid NOT NULL,
     audience_id text NOT NULL,
-    holder_jkt text NOT NULL CHECK (holder_jkt ~ '^[A-Za-z0-9_-]{43}$'),
+    holder_jkt text NOT NULL CHECK (holder_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'),
     outcome jsonb NOT NULL CHECK (jsonb_typeof(outcome) = 'object')
 );
 

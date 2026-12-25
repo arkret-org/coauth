@@ -144,7 +144,7 @@ fn pending_fixture(
         .unwrap(),
     };
     let request_id = DevicePairingRequestId::new(
-        "device_pairing_request:01999999-0000-7000-8000-000000000047".into(),
+        "ak:device_pairing_request:01999999-0000-7000-8000-000000000047".into(),
     )
     .unwrap();
     let stage_outcome = DevicePairingCreateResponseBody {
@@ -916,7 +916,7 @@ async fn claim_receipt_outlives_pending_row_and_never_resolves_a_recycled_code()
     )
     .bind::<diesel::sql_types::Text, _>(id.as_str())
     .bind::<diesel::sql_types::Text, _>(
-        "device_pairing_request:01999999-0000-7000-8000-000000000048",
+        "ak:device_pairing_request:01999999-0000-7000-8000-000000000048",
     )
     .execute(&mut conn)
     .await

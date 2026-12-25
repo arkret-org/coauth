@@ -66,19 +66,19 @@ fn minted_pairing_material_uses_the_closed_wire_alphabets() {
 #[test]
 fn pairing_token_accepts_only_canonical_closed_shape() {
     let canonical =
-        br#"{"c":"ABCDEFGH","r":"device_pairing_request:01999999-0000-7000-8000-00000000feed"}"#;
+        br#"{"c":"ABCDEFGH","r":"ak:device_pairing_request:01999999-0000-7000-8000-00000000feed"}"#;
     let token = Base64UrlUnpadded::encode_string(canonical);
     let (request_id, code) = parse_device_pairing_token(&token).expect("canonical token");
     assert_eq!(
         request_id.as_str(),
-        "device_pairing_request:01999999-0000-7000-8000-00000000feed"
+        "ak:device_pairing_request:01999999-0000-7000-8000-00000000feed"
     );
     assert_eq!(code.as_str(), "ABCDEFGH");
 
     let noncanonical =
-        br#"{"r":"device_pairing_request:01999999-0000-7000-8000-00000000feed", "c":"ABCDEFGH"}"#;
+        br#"{"r":"ak:device_pairing_request:01999999-0000-7000-8000-00000000feed", "c":"ABCDEFGH"}"#;
     assert!(parse_device_pairing_token(&Base64UrlUnpadded::encode_string(noncanonical)).is_err());
-    let extra = br#"{"c":"ABCDEFGH","r":"device_pairing_request:01999999-0000-7000-8000-00000000feed","x":1}"#;
+    let extra = br#"{"c":"ABCDEFGH","r":"ak:device_pairing_request:01999999-0000-7000-8000-00000000feed","x":1}"#;
     assert!(parse_device_pairing_token(&Base64UrlUnpadded::encode_string(extra)).is_err());
 }
 

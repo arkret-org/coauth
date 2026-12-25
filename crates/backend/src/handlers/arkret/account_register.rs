@@ -71,9 +71,9 @@ pub async fn account_register_endpoint(
         &body.published_identity,
         &body.proof,
     ) {
-        (Some(new), None, None) => (&new.identity_creation_lease_id, new.lease_fence),
+        (Some(new), None, None) => (&new.identity_creation_lease_handle, new.lease_fence),
         (None, Some(existing), Some(_)) => {
-            (&existing.identity_creation_lease_id, existing.lease_fence)
+            (&existing.identity_creation_lease_handle, existing.lease_fence)
         }
         _ => {
             return Err(schema_violation(
@@ -142,7 +142,7 @@ pub async fn account_register_endpoint(
         .account_handoff()
         .registration_context(
             &grant,
-            &intent.identity_creation_lease_id,
+            &intent.identity_creation_lease_handle,
             intent.lease_fence,
             registration_key,
         )
@@ -185,7 +185,7 @@ pub async fn account_register_endpoint(
             request_digest: request_digest.clone(),
             local_account_id: grant.local_account_id,
             audience_id: proof.audience_id.clone(),
-            lease_id: intent.identity_creation_lease_id.clone(),
+            lease_id: intent.identity_creation_lease_handle.clone(),
             lease_fence: intent.lease_fence,
             holder_jkt: grant.cnf_jkt.clone(),
             principal_registration_anchor: anchor.clone(),
@@ -245,7 +245,7 @@ pub async fn account_register_endpoint(
         repo.account_handoff()
             .registration_context(
                 &grant,
-                &intent.identity_creation_lease_id,
+                &intent.identity_creation_lease_handle,
                 intent.lease_fence,
                 registration_key,
             )
@@ -407,7 +407,7 @@ pub async fn account_register_endpoint(
                     .account_handoff()
                     .registration_context(
                         &grant,
-                        &intent.identity_creation_lease_id,
+                        &intent.identity_creation_lease_handle,
                         intent.lease_fence,
                         registration_key,
                     )
@@ -569,7 +569,7 @@ pub async fn account_register_endpoint(
 
     let pcr_request = PcrGenesisAdmissionInput {
         account_subject: intent.account_subject.clone(),
-        identity_creation_lease_id: intent.identity_creation_lease_id.clone(),
+        identity_creation_lease_handle: intent.identity_creation_lease_handle.clone(),
         lease_fence: intent.lease_fence,
         initial_session: intent.initial_session.clone(),
         account_authority_id: owning_station_id_for(&depot.arkret_config()?),
@@ -690,7 +690,7 @@ pub async fn account_register_endpoint(
         did: body.did.clone(),
         did_version_id: intent.did_version_id.clone(),
         control_key_digest: intent.control_key_digest.clone(),
-        identity_creation_lease_id: intent.identity_creation_lease_id.clone(),
+        identity_creation_lease_handle: intent.identity_creation_lease_handle.clone(),
         lease_fence: intent.lease_fence,
         operation_status,
         registration_anchor_digest: validated.registration_anchor_digest,
@@ -1097,7 +1097,7 @@ fn validate_registration_transcript(
         || challenge.realm_create_payload_digest != proof.realm_create_payload_digest
         || challenge.founding_authorize_payload_digest != proof.founding_authorize_payload_digest
         || challenge.initial_session_request_digest != proof.initial_session_request_digest
-        || challenge.lease_id != proof.identity_creation_lease_id
+        || challenge.lease_id != proof.identity_creation_lease_handle
         || challenge.lease_fence != proof.lease_fence
         || challenge.dpop_jkt != proof.dpop_jkt
         || challenge.audience_id != proof.audience_id
@@ -1391,7 +1391,7 @@ fn verify_founding_generation(
         algorithms: cert.anchor_algorithms,
     };
     let entry = arkret_wire::EndpointAuthBundleEntry {
-        endpoint_bundle_id: bundle.content_id()?,
+        endpoint_bundle_ref: bundle.content_id()?,
         bundle,
     };
     let pins = arkret_wire::EndpointAuthPins::default();

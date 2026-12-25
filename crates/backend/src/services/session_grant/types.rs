@@ -27,7 +27,7 @@ pub struct SessionGrantMaterial {
     pub audience_id: DidCoreId,
     pub scopes: Vec<String>,
     pub dpop_jkt: Option<String>,
-    pub session_id: String,
+    pub session_chain_handle: String,
 }
 
 /// Random values and the immutable window are allocated once in the existing reservation.
@@ -36,7 +36,7 @@ pub struct SessionGrantMaterial {
 pub(crate) struct SessionGrantIssuanceSeed {
     pub grant_id: SessionGrantId,
     pub session_grant: SessionGrantSecret,
-    pub session_id: String,
+    pub session_chain_handle: String,
     pub not_before: Timestamp,
     pub expires_at: Timestamp,
 }
@@ -45,7 +45,7 @@ impl SessionGrantIssuanceSeed {
     #[cfg(test)]
     pub(crate) fn allocate(
         rng: &mut (dyn rand_core::RngCore + Send),
-        session_id: impl Into<String>,
+        session_chain_handle: impl Into<String>,
         not_before: Timestamp,
         expires_at: Timestamp,
     ) -> Result<Self, arkret_wire::WireError> {
@@ -57,7 +57,7 @@ impl SessionGrantIssuanceSeed {
         Self::new(
             SessionGrantId::new_v7_at(unix_ms),
             SessionGrantSecret::from_bytes(secret),
-            session_id,
+            session_chain_handle,
             not_before,
             expires_at,
         )
@@ -66,16 +66,16 @@ impl SessionGrantIssuanceSeed {
     pub(crate) fn new(
         grant_id: SessionGrantId,
         session_grant: SessionGrantSecret,
-        session_id: impl Into<String>,
+        session_chain_handle: impl Into<String>,
         not_before: Timestamp,
         expires_at: Timestamp,
     ) -> Result<Self, arkret_wire::WireError> {
         let not_before = arkret_canonical::normalize_timestamp_canonical(not_before);
         let expires_at = arkret_canonical::normalize_timestamp_canonical(expires_at);
-        let session_id = session_id.into();
-        if session_id.trim().is_empty()
-            || session_id.starts_with("ak:")
-            || session_id.len() > 255
+        let session_chain_handle = session_chain_handle.into();
+        if session_chain_handle.trim().is_empty()
+            || session_chain_handle.starts_with("ak:")
+            || session_chain_handle.len() > 255
             || expires_at <= not_before
         {
             return Err(arkret_wire::WireError::Protocol(
@@ -85,7 +85,7 @@ impl SessionGrantIssuanceSeed {
         Ok(Self {
             grant_id,
             session_grant,
-            session_id,
+            session_chain_handle,
             not_before,
             expires_at,
         })
@@ -105,7 +105,7 @@ impl SessionGrantIssuanceSeed {
                 .reserved_session_grant
                 .clone()
                 .ok_or_else(missing)?,
-            operation.session_id.clone().ok_or_else(missing)?,
+            operation.session_chain_handle.clone().ok_or_else(missing)?,
             operation.grant_not_before.ok_or_else(missing)?,
             operation.grant_expires_at.ok_or_else(missing)?,
         )

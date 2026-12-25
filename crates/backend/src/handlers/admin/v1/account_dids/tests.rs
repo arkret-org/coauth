@@ -290,7 +290,7 @@ async fn exercise_handler(
         )
         .unwrap(),
         genesis_unit_kinds: arkret_models_identity::PCR_GENESIS_UNIT_KINDS,
-        identity_creation_lease_id: "genesis-lease-fence-0001".to_owned(),
+        identity_creation_lease_handle: "genesis-lease-fence-0001".to_owned(),
         lease_fence: 1,
         signature_algorithm: arkret_wire::DetachedSignatureAlgorithm::Ed25519,
     };

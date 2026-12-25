@@ -110,7 +110,7 @@ fn issued_agent_scope_details_are_consumed_without_losing_ceilings() {
         "session_anchor_at":"2026-10-12T12:00:00.000Z",
         "not_before":"2026-10-12T12:00:00.000Z",
         "expires_at":"2026-10-12T12:04:00.000Z",
-        "session_id":"native-agent-scope-test",
+        "session_chain_handle":"native-agent-scope-test",
         "revocation_ref":"org.arkret.coauth.session_grant:1",
         "session_public_key":r#"{"crv":"Ed25519","kty":"OKP","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#,
         "cnf_jkt":arkret_models_identity::CanonicalSessionPublicJwk::new(r#"{"crv":"Ed25519","kty":"OKP","x":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#).unwrap().thumbprint_sha256().unwrap(),
@@ -945,7 +945,7 @@ fn session_request_digest_ignores_signature_but_binds_scope() {
         proof: arkret_models_kernel::session_grants::AgentSessionGrantProof {
             holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
             issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
-            operation_id:
+            operation:
                 arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
             http_method: "POST".into(),
             canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
@@ -962,7 +962,7 @@ fn session_request_digest_ignores_signature_but_binds_scope() {
                 .unwrap(),
             issued_at: "2026-09-09T00:00:00.000Z".parse().unwrap(),
             expires_at: "2026-09-09T00:05:00.000Z".parse().unwrap(),
-            signature: "signature-a".to_owned(),
+            signature: "A".repeat(86),
             verification_method: arkret_wire::DidUrl::new("did:web:agent.example#runtime-key-1")
                 .unwrap(),
         },
@@ -972,7 +972,7 @@ fn session_request_digest_ignores_signature_but_binds_scope() {
     body.proof.request_canonical_digest = arkret_identifiers::Hash::new(digest.clone()).unwrap();
 
     let mut signature_changed = body.clone();
-    signature_changed.proof.signature = "signature-b".to_owned();
+    signature_changed.proof.signature = "Q".repeat(86);
     assert_eq!(
         canonical_session_grant_request_digest_without_signature(&signature_changed).unwrap(),
         digest

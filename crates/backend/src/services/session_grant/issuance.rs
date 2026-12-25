@@ -84,7 +84,7 @@ pub(crate) fn issue_session_grant_for_audience(
         session_anchor_at: seed.not_before,
         not_before: seed.not_before,
         expires_at: seed.expires_at,
-        session_id: seed.session_id.clone(),
+        session_chain_handle: seed.session_chain_handle.clone(),
         session_public_key: CanonicalSessionPublicJwk::new(serde_json::to_string(
             &input.session_public_key,
         )?)?,
@@ -128,7 +128,7 @@ pub(crate) fn issue_recovery_session_grant_for_audience(
         session_anchor_at: seed.not_before,
         not_before: seed.not_before,
         expires_at: seed.expires_at,
-        session_id: seed.session_id.clone(),
+        session_chain_handle: seed.session_chain_handle.clone(),
         session_public_key: CanonicalSessionPublicJwk::new(serde_json::to_string(
             &input.session_public_key,
         )?)?,
@@ -169,7 +169,7 @@ pub(crate) fn mint_agent_session_grant(
         session_anchor_at: seed.not_before,
         not_before: seed.not_before,
         expires_at: seed.expires_at,
-        session_id: seed.session_id.clone(),
+        session_chain_handle: seed.session_chain_handle.clone(),
         session_public_key: CanonicalSessionPublicJwk::new(input.session_public_key)?,
         cnf_jkt: input.dpop_jkt,
         credential_class: SessionGrantCredentialClass::Standard,
@@ -211,7 +211,7 @@ fn material(
         audience_id: metadata.audience_id.clone(),
         scopes: metadata.scopes.clone(),
         dpop_jkt: Some(metadata.cnf_jkt.clone()),
-        session_id: metadata.session_id.clone(),
+        session_chain_handle: metadata.session_chain_handle.clone(),
         metadata,
     })
 }

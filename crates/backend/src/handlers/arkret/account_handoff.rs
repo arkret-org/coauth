@@ -565,7 +565,7 @@ pub async fn abandon_identity_creation(
             local_account_id: grant.local_account_id,
             audience_id: audience,
             holder_jkt: grant.cnf_jkt,
-            lease_id: body.identity_creation_lease_id,
+            lease_id: body.identity_creation_lease_handle,
             lease_fence: body.lease_fence,
             principal_id: body.principal_id,
             did_version_id: body.did_version_id,

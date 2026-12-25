@@ -98,7 +98,7 @@ where
         session_anchor_at: not_before,
         not_before,
         expires_at,
-        session_id: "unallocated-test-template".into(),
+        session_chain_handle: "unallocated-test-template".into(),
         cnf_jkt: key.thumbprint_sha256().unwrap(),
         session_public_key: key,
         credential_class: SessionGrantCredentialClass::Standard,
@@ -143,7 +143,7 @@ where
     let id = operation.reserved_grant_id.clone().unwrap();
     let secret = operation.reserved_session_grant.clone().unwrap();
     metadata.id = id.clone();
-    metadata.session_id = operation.session_id.clone().unwrap();
+    metadata.session_chain_handle = operation.session_chain_handle.clone().unwrap();
     metadata.not_before = operation.grant_not_before.unwrap();
     metadata.expires_at = operation.grant_expires_at.unwrap();
     metadata.validate().unwrap();
@@ -183,7 +183,7 @@ where
                 scope: seed.scope,
                 session_grant: &secret,
                 metadata: &metadata,
-                session_id: &metadata.session_id,
+                session_chain_handle: &metadata.session_chain_handle,
                 session_public_key: metadata.session_public_key.as_str(),
                 credential_class: "standard",
                 not_before,
@@ -259,7 +259,7 @@ fn exact_scope_record<'a>(
             .collect(),
         session_grant: secret,
         metadata,
-        session_id: &metadata.session_id,
+        session_chain_handle: &metadata.session_chain_handle,
         session_public_key: metadata.session_public_key.as_str(),
         credential_class: "standard",
         not_before: metadata.not_before,
@@ -328,7 +328,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
         session_anchor_at: clock.now(),
         not_before: clock.now(),
         expires_at: clock.now() + SignedDuration::from_hours(1),
-        session_id: "exact-refresh-ceiling-chain".into(),
+        session_chain_handle: "exact-refresh-ceiling-chain".into(),
         cnf_jkt: holder.thumbprint_sha256().unwrap(),
         session_public_key: holder,
         credential_class: SessionGrantCredentialClass::Standard,
@@ -389,7 +389,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
         panic!("initial reservation required");
     };
     metadata.id = initial.reserved_grant_id.clone().unwrap();
-    metadata.session_id = initial.session_id.clone().unwrap();
+    metadata.session_chain_handle = initial.session_chain_handle.clone().unwrap();
     metadata.not_before = initial.grant_not_before.unwrap();
     metadata.expires_at = initial.grant_expires_at.unwrap();
     let old_secret = initial.reserved_session_grant.clone().unwrap();

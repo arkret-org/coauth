@@ -18,7 +18,7 @@ fn operation(
             SessionGrantSecret::from_bytes([42; 32]).as_str().as_bytes(),
         )),
         reserved_session_grant: Some(SessionGrantSecret::from_bytes([42; 32])),
-        session_id: Some("session-1".to_owned()),
+        session_chain_handle: Some("session-1".to_owned()),
         grant_not_before: Some(now - jiff::SignedDuration::from_secs(10).checked_mul(60).unwrap()),
         grant_expires_at: Some(now + jiff::SignedDuration::from_secs(50).checked_mul(60).unwrap()),
         proof_authorization_ref: Some(authorization.authorization_ref.to_owned()),

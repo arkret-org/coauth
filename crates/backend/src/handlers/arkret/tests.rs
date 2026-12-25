@@ -109,7 +109,7 @@ async fn human_approval_endpoint_renders_closed_claim_required_details() {
     assert_eq!(body["type"], "https://arkret.org/problems/claim_required");
     assert_eq!(body["detail"], "controller approval required");
     assert_eq!(body["reason_code"], "human_approval_required");
-    assert_eq!(body["approval_request_id"], "approval-opaque-01");
+    assert_eq!(body["approval_request_handle"], "approval-opaque-01");
     let serialized = body.to_string();
     for forbidden in ["captcha", "otp", "password", "redirect"] {
         assert!(!serialized.contains(forbidden));
@@ -200,7 +200,7 @@ fn metadata_record_fixture(now: arkret_canonical::Timestamp, subject: &str) -> S
         session_anchor_at: now,
         not_before: now,
         expires_at,
-        session_id: "test-session".into(),
+        session_chain_handle: "test-session".into(),
         cnf_jkt: public_key.thumbprint_sha256().unwrap(),
         session_public_key: public_key.clone(),
         credential_class: SessionGrantCredentialClass::Standard,
@@ -233,7 +233,7 @@ fn metadata_record_fixture(now: arkret_canonical::Timestamp, subject: &str) -> S
             .unwrap()]),
         session_grant: arkret_wire::SessionGrantSecret::from_bytes([0x11; 32]),
         metadata,
-        session_id: "test-session".into(),
+        session_chain_handle: "test-session".into(),
         session_public_key: public_key.as_str().to_owned(),
         credential_class: "standard".into(),
         created_at: now,
@@ -530,7 +530,7 @@ fn session_grant_is_opaque_for_the_bound_principal_id() {
         payload.scopes,
         vec!["ak.self.committed_event.stream.subscribe.v1", device_scope,]
     );
-    assert_eq!(payload.session_id, browser_session.id.to_string());
+    assert_eq!(payload.session_chain_handle, browser_session.id.to_string());
     assert_eq!(
         grant.device_id.as_deref(),
         Some("ak:device:01964137-0000-7000-8000-000000000001")

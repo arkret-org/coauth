@@ -15,7 +15,7 @@ use super::{
 pub(super) struct RegistrationIntent<'a> {
     pub binding_kind: AccountBindingKind,
     pub did: Did,
-    pub identity_creation_lease_id: String,
+    pub identity_creation_lease_handle: String,
     pub lease_fence: u64,
     pub principal_registration_anchor: &'a PrincipalRegistrationAnchor,
     pub registration_did_evidence_draft: &'a RegistrationDidEvidenceDraft,
@@ -49,7 +49,7 @@ impl<'a> RegistrationIntent<'a> {
                 Self {
                     binding_kind: AccountBindingKind::$kind,
                     did: proof.did.clone(),
-                    identity_creation_lease_id: proof.identity_creation_lease_id.clone(),
+                    identity_creation_lease_handle: proof.identity_creation_lease_handle.clone(),
                     lease_fence: proof.lease_fence,
                     principal_registration_anchor: &registration.principal_registration_anchor,
                     registration_did_evidence_draft: &registration.registration_did_evidence_draft,

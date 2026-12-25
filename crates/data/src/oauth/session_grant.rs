@@ -199,7 +199,7 @@ pub struct SessionGrantOperation {
     /// Non-secret issuer allocation fence; retained after replay material eviction.
     pub reserved_credential_digest: Option<[u8; 32]>,
     pub reserved_session_grant: Option<SessionGrantSecret>,
-    pub session_id: Option<String>,
+    pub session_chain_handle: Option<String>,
     pub grant_not_before: Option<Timestamp>,
     pub grant_expires_at: Option<Timestamp>,
     pub proof_authorization_ref: Option<String>,
@@ -241,7 +241,7 @@ pub struct SessionGrant {
     pub scope: Scope,
     pub session_grant: SessionGrantSecret,
     pub metadata: SessionGrantMetadata,
-    pub session_id: String,
+    pub session_chain_handle: String,
     pub session_public_key: String,
     pub credential_class: String,
     pub created_at: Timestamp,

@@ -264,9 +264,9 @@ pub struct RotateOrganizationControllerRequest {
 pub struct IssueOrganizationStatementRequest {
     /// Realm the statement is bound to.
     pub realm_id: String,
-    /// Stable id of this statement (audit identity). Generated when absent.
+    /// Stable handle of this statement (audit identity). Generated when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub statement_id: Option<String>,
+    pub statement_handle: Option<String>,
     #[cfg_attr(feature = "openapi", schemars(with = "String"))]
     #[cfg_attr(feature = "openapi", salvo(schema(value_type = String)))]
     pub relationship: RealmOrganizationRelationship,
@@ -288,10 +288,10 @@ pub struct IssueOrganizationStatementRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at: Option<arkret_canonical::Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub supersedes_statement_id: Option<String>,
+    pub supersedes_statement_handle: Option<String>,
     /// REQUIRED when `status == revoked`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub revokes_statement_id: Option<String>,
+    pub revokes_statement_handle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stream_commit_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

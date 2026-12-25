@@ -52,7 +52,7 @@ pub fn load_from_path(path: impl AsRef<Utf8Path>) -> Vec<VerifiedProfileArtifact
     for dropped in &report.dropped {
         tracing::warn!(
             target: "verified_profiles",
-            profile_id = %dropped.profile_id,
+            profile = %dropped.profile,
             reason = dropped.reason,
             "dropping invalid verified-profile entry"
         );
@@ -94,14 +94,14 @@ mod tests {
         std::fs::write(
             &path,
             br#"{"verified":[
-                {"profile_id":"station-profile","claim_kind":"conformance_verified","verification_run_id":"run","service_role":"station","artifact_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifact_ref":"file:///artifact","verifier_did":"did:web:cotest.example","verifier_id":"ak:did_core:web:cotest.example","signature":"signature","verified_at":"2026-05-20T00:00:00.000Z"},
-                {"profile_id":"push","claim_kind":"conformance_verified","verification_run_id":"run","service_role":"push_gateway","artifact_digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","artifact_ref":"file:///artifact","verifier_did":"did:web:cotest.example","verifier_id":"ak:did_core:web:cotest.example","signature":"signature","verified_at":"2026-05-20T00:00:00.000Z"}
+                {"profile":"station-profile","claim_kind":"conformance_verified","verification_run_handle":"run","service_role":"station","artifact_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","artifact_ref":"file:///artifact","verifier_did":"did:web:cotest.example","verifier_id":"ak:did_core:web:cotest.example","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","verified_at":"2026-05-20T00:00:00.000Z"},
+                {"profile":"push","claim_kind":"conformance_verified","verification_run_handle":"run","service_role":"push_gateway","artifact_digest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","artifact_ref":"file:///artifact","verifier_did":"did:web:cotest.example","verifier_id":"ak:did_core:web:cotest.example","signature":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","verified_at":"2026-05-20T00:00:00.000Z"}
             ]}"#,
         )
         .unwrap();
         let path = camino::Utf8PathBuf::from_path_buf(path).unwrap();
         let entries = load_from_path(path);
         assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].profile_id, "station-profile");
+        assert_eq!(entries[0].profile, "station-profile");
     }
 }

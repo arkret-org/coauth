@@ -424,7 +424,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
             else {
                 continue;
             };
-            if identity_creation_lease.identity_creation_lease_id != lease_id {
+            if identity_creation_lease.identity_creation_lease_handle != lease_id {
                 continue;
             }
             identity_creation_lease.reserved_identity = None;
@@ -3157,7 +3157,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .reserved_identity
             .as_ref()
             .is_none_or(|reserved| reserved.binding_kind != binding_receipt.binding_kind)
-            || binding_receipt.identity_creation_lease_id.as_str() != lease.lease_id.as_str()
+            || binding_receipt.identity_creation_lease_handle.as_str() != lease.lease_id.as_str()
             || binding_receipt.lease_fence != lease.fence
             || binding_receipt.registration_anchor_digest
                 != context.challenge.registration_anchor_digest

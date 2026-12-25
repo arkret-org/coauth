@@ -12,7 +12,7 @@ use super::{
 fn device_pairing_stage_idempotency_replays_only_equal_canonical_body_digest() {
     let digest = arkret_identifiers::Hash::new(format!("sha256:{}", "1".repeat(64))).unwrap();
     let other = arkret_identifiers::Hash::new(format!("sha256:{}", "2".repeat(64))).unwrap();
-    let outcome = br#"{"device_pairing_request_id":"device_pairing_request:01999999-0000-7000-8000-00000000feed"}"#;
+    let outcome = br#"{"device_pairing_request_id":"ak:device_pairing_request:01999999-0000-7000-8000-00000000feed"}"#;
 
     assert_eq!(
         classify_device_pairing_stage_replay(digest.as_str(), outcome, &digest),

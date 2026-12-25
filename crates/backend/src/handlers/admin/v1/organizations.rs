@@ -50,7 +50,7 @@ use crate::services::organization_bootstrap::{
 };
 use crate::services::organization_statement::{
     OrganizationStatementRequest, RepositoryDelegationResolver, issue_organization_statement,
-    offline_resolver, statement_id_or_generate,
+    offline_resolver, statement_handle_or_generate,
 };
 
 fn parse_organization_id(raw: &str) -> Result<DidCoreId, AppError> {
@@ -535,10 +535,10 @@ pub async fn issue_statement_handler(
         return Err(AppError::bad_request("control_scopes must be non-empty"));
     }
     if matches!(body.status, RealmOrganizationStatus::Revoked)
-        && body.revokes_statement_id.is_none()
+        && body.revokes_statement_handle.is_none()
     {
         return Err(AppError::bad_request(
-            "revoked statement requires revokes_statement_id",
+            "revoked statement requires revokes_statement_handle",
         ));
     }
     let stream_commit_ref = body
@@ -573,10 +573,10 @@ pub async fn issue_statement_handler(
         _ => organization_id.clone(),
     };
 
-    let statement_id = statement_id_or_generate(body.statement_id);
+    let statement_handle = statement_handle_or_generate(body.statement_handle);
 
     let request = OrganizationStatementRequest {
-        statement_id,
+        statement_handle,
         realm_id,
         organization_id,
         relationship: body.relationship,
@@ -585,8 +585,8 @@ pub async fn issue_statement_handler(
         issued_at: now,
         not_before: body.not_before,
         expires_at: body.expires_at,
-        supersedes_statement_id: body.supersedes_statement_id,
-        revokes_statement_id: body.revokes_statement_id,
+        supersedes_statement_handle: body.supersedes_statement_handle,
+        revokes_statement_handle: body.revokes_statement_handle,
         stream_commit_ref,
         organization_policy_ref: body.organization_policy_ref,
         issuer_id: issuer,

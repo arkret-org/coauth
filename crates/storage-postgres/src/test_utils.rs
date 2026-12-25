@@ -430,7 +430,7 @@ pub fn account_binding_receipt(
         did_version_id: version_id.to_owned(),
         control_key_digest: arkret_identifiers::Hash::new(format!("sha256:{}", "2".repeat(64)))
             .unwrap(),
-        identity_creation_lease_id: "test-identity-creation-lease".to_owned(),
+        identity_creation_lease_handle: "test-identity-creation-lease".to_owned(),
         lease_fence: 1,
         operation_status: arkret_models_identity::IdentityCreationOperationStatus::Accepted,
         registration_anchor_digest: arkret_identifiers::Hash::new(format!(

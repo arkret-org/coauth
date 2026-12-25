@@ -27,7 +27,7 @@ fn metadata() -> SessionGrantMetadata {
         session_anchor_at: "2026-11-14T12:00:00.000Z".parse().unwrap(),
         not_before: "2026-11-14T12:00:00.000Z".parse().unwrap(),
         expires_at: "2026-11-14T12:15:00.000Z".parse().unwrap(),
-        session_id: "opaque-record-test-chain".into(),
+        session_chain_handle: "opaque-record-test-chain".into(),
         cnf_jkt: public_key.thumbprint_sha256().unwrap(),
         session_public_key: public_key,
         credential_class: SessionGrantCredentialClass::Standard,
@@ -68,7 +68,7 @@ fn grant<'a>(
             .collect(),
         session_grant: secret,
         metadata,
-        session_id: &metadata.session_id,
+        session_chain_handle: &metadata.session_chain_handle,
         session_public_key: metadata.session_public_key.as_str(),
         credential_class: "standard",
         not_before: metadata.not_before,
@@ -93,7 +93,7 @@ fn operation(
             secret.as_str().as_bytes(),
         )),
         reserved_session_grant: Some(secret.clone()),
-        session_id: Some(metadata.session_id.clone()),
+        session_chain_handle: Some(metadata.session_chain_handle.clone()),
         grant_not_before: Some(metadata.not_before),
         grant_expires_at: Some(metadata.expires_at),
         proof_authorization_ref: None,
@@ -145,7 +145,7 @@ fn query_projections_cannot_replace_immutable_authorization_metadata() {
     changed.audience_id = &other;
     assert!(validate_grant_projection(&changed).is_err());
     let mut changed = grant(&metadata, &secret, &local);
-    changed.session_id = "other-chain";
+    changed.session_chain_handle = "other-chain";
     assert!(validate_grant_projection(&changed).is_err());
     let mut changed = grant(&metadata, &secret, &local);
     changed.scope = "ak.message.read".parse().unwrap();
@@ -172,7 +172,7 @@ fn refresh_preserves_one_holder_chain_and_the_exact_scope() {
         match change {
             0 => changed.id = old.id.clone(),
             1 => changed.issuer_id = "ak:did_core:web:another.example".parse().unwrap(),
-            2 => changed.session_id = "other-chain".into(),
+            2 => changed.session_chain_handle = "other-chain".into(),
             3 => changed.scopes.push("ak.message.write".into()),
             4 => {
                 changed.device_binding.as_mut().unwrap().device_generation += 1;

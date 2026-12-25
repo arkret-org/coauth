@@ -44,7 +44,7 @@ pub(super) async fn approve(
 
     let intent_digest = Hash::new(arkret_canonical::canonical_sha256(
         &PairingAdmissionIntent {
-            operation_id:
+            operation:
                 arkret_wire::ServiceOperationId::GATE_ACCOUNT_DEVICE_PAIRING_COMMAND_APPROVE_V1,
             account_id: &authenticated.account_id,
             device_id: &authenticated.device_id,

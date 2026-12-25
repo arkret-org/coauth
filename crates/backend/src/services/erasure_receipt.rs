@@ -143,7 +143,7 @@ mod tests {
     fn proof(verification_method: &str) -> ErasureReceiptProof {
         ErasureReceiptProof {
             verification_method: DidUrl::new(verification_method).expect("test DID URL"),
-            signature: "test-signature".to_owned(),
+            signature: "A".repeat(86),
         }
     }
 

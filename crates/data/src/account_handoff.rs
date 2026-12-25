@@ -384,7 +384,7 @@ pub struct IdentityCreationLeaseRecord {
 impl IdentityCreationLeaseRecord {
     pub fn wire_lease(&self) -> arkret_models_identity::IdentityCreationLease {
         arkret_models_identity::IdentityCreationLease {
-            identity_creation_lease_id: self.lease_id.clone(),
+            identity_creation_lease_handle: self.lease_id.clone(),
             fence: self.fence,
             state: self.state,
             expires_at: self.expires_at,

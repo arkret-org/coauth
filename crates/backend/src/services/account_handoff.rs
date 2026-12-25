@@ -400,7 +400,7 @@ pub(crate) fn account_subject(
         "local_account_id": local_account_id.to_string(),
     });
     Ok(arkret_identifiers::Hash::new(
-        arkret_canonical::domain_prefixed_canonical_sha256("ak.account-subject.v1", &value)?,
+        arkret_canonical::domain_prefixed_canonical_sha256("ak.account.subject.v1", &value)?,
     )?)
 }
 

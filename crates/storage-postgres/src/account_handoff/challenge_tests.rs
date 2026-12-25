@@ -37,7 +37,7 @@ async fn seed(
         audience_id: "ak:did_core:webvh:zchallengeStation".to_owned(),
         account_subject: hash('2'),
         risk_decision: IdentityCreationLeaseRiskDecision::Allowed,
-        cnf_jkt: "h".repeat(43),
+        cnf_jkt: "g".repeat(43),
         account_handoff_grant: "g".repeat(40),
         issued_at: now,
         expires_at: now + jiff::SignedDuration::from_secs(30),
@@ -172,7 +172,7 @@ fn pairing_fixture(
         .unwrap(),
     };
     let request_id = DevicePairingRequestId::new(format!(
-        "device_pairing_request:00000000-0000-7000-8000-{tag:012x}"
+        "ak:device_pairing_request:00000000-0000-7000-8000-{tag:012x}"
     ))
     .unwrap();
     let pairing_code = DevicePairingCode::new(format!("AAAAAA{:02}", tag + 22)).unwrap();
@@ -673,7 +673,7 @@ async fn pairing_failure_budget_is_durable_bounded_and_transactional() {
     repo.save().await.unwrap();
 
     let unknown = arkret_models_kernel::device_pairing::DevicePairingRequestId::new(
-        "device_pairing_request:00000000-0000-7000-8000-000000000099".to_owned(),
+        "ak:device_pairing_request:00000000-0000-7000-8000-000000000099".to_owned(),
     )
     .unwrap();
     let mut repo = factory.create().await.unwrap();

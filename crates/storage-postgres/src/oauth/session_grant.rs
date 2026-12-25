@@ -97,7 +97,7 @@ struct SessionGrantOperationRow {
     reserved_grant_id: Option<Uuid>,
     reserved_credential_digest: Option<Vec<u8>>,
     reserved_session_grant: Option<String>,
-    session_id: Option<String>,
+    session_chain_handle: Option<String>,
     grant_not_before: Option<Timestamp>,
     grant_expires_at: Option<Timestamp>,
     state: String,
@@ -292,7 +292,7 @@ impl TryFrom<SessionGrantOperationRow> for SessionGrantOperation {
                 .map(SessionGrantSecret::new)
                 .transpose()
                 .map_err(|error| inconsistent("reserved_session_grant", Box::new(error)))?,
-            session_id: value.session_id,
+            session_chain_handle: value.session_chain_handle,
             grant_not_before: value.grant_not_before,
             grant_expires_at: value.grant_expires_at,
             state,
@@ -325,7 +325,7 @@ struct NewSessionGrantOperationRow<'a> {
     reserved_grant_id: Option<Uuid>,
     reserved_credential_digest: Option<Vec<u8>>,
     reserved_session_grant: Option<String>,
-    session_id: Option<String>,
+    session_chain_handle: Option<String>,
     grant_not_before: Option<Timestamp>,
     grant_expires_at: Option<Timestamp>,
     state: &'static str,
@@ -350,7 +350,7 @@ struct SessionGrantLookup {
     session_grant: String,
     credential_digest: Vec<u8>,
     canonical_metadata: Vec<u8>,
-    session_id: String,
+    session_chain_handle: String,
     session_public_key: String,
     credential_class: String,
     expires_at: Timestamp,
@@ -469,7 +469,7 @@ impl TryFrom<SessionGrantLookup> for SessionGrant {
             scope,
             session_grant,
             metadata,
-            session_id: value.session_id,
+            session_chain_handle: value.session_chain_handle,
             session_public_key: value.session_public_key,
             credential_class: value.credential_class,
             created_at: value.created_at,
@@ -491,7 +491,7 @@ impl TryFrom<SessionGrantLookup> for SessionGrant {
             scope: grant.scope.clone(),
             session_grant: &grant.session_grant,
             metadata: &grant.metadata,
-            session_id: &grant.session_id,
+            session_chain_handle: &grant.session_chain_handle,
             session_public_key: &grant.session_public_key,
             credential_class: &grant.credential_class,
             not_before: grant.metadata.not_before,
@@ -523,7 +523,7 @@ struct NewSessionGrantRow<'a> {
     session_grant: String,
     credential_digest: Vec<u8>,
     canonical_metadata: Vec<u8>,
-    session_id: &'a str,
+    session_chain_handle: &'a str,
     session_public_key: &'a str,
     credential_class: &'a str,
     expires_at: Timestamp,
@@ -572,7 +572,10 @@ fn validate_grant_projection(grant: &NewSessionGrant<'_>) -> Result<(), Database
         ("scopes", metadata.scopes == scopes),
         ("not_before", metadata.not_before == grant.not_before),
         ("expires_at", metadata.expires_at == grant.expires_at),
-        ("session_id", metadata.session_id == grant.session_id),
+        (
+            "session_chain_handle",
+            metadata.session_chain_handle == grant.session_chain_handle,
+        ),
         ("class", class == grant.credential_class),
     ];
     if let Some((constraint, _)) = constraints.iter().find(|(_, valid)| !valid) {
@@ -597,7 +600,7 @@ fn validate_grant_material(
             ))
         || operation.reserved_session_grant.as_ref() != Some(grant.session_grant)
         || operation.issuer_id != *grant.issuer_id
-        || operation.session_id.as_deref() != Some(grant.session_id)
+        || operation.session_chain_handle.as_deref() != Some(grant.session_chain_handle)
         || operation.grant_not_before != Some(grant.not_before)
         || operation.grant_expires_at != Some(grant.expires_at)
         || (operation.operation.kind() == SessionGrantOperationKind::Issue
@@ -620,7 +623,7 @@ fn validate_refresh_chain(
     if old.issuer_id != new.issuer_id
         || old.account_id != new.account_id
         || old.audience_id != new.audience_id
-        || old.session_id != new.session_id
+        || old.session_chain_handle != new.session_chain_handle
         || old.session_anchor_at != new.session_anchor_at
         || old.session_public_key != new.session_public_key
         || old.cnf_jkt != new.cnf_jkt
@@ -694,7 +697,7 @@ fn new_grant_row<'a>(
         credential_digest: arkret_canonical::sha256_bytes(grant.session_grant.as_str().as_bytes())
             .to_vec(),
         canonical_metadata,
-        session_id: grant.session_id,
+        session_chain_handle: grant.session_chain_handle,
         session_public_key: grant.session_public_key,
         credential_class: grant.credential_class,
         expires_at: grant.expires_at,
@@ -721,7 +724,7 @@ fn owned_grant(
         scope: grant.scope,
         session_grant: grant.session_grant.clone(),
         metadata: grant.metadata.clone(),
-        session_id: grant.session_id.to_owned(),
+        session_chain_handle: grant.session_chain_handle.to_owned(),
         session_public_key: grant.session_public_key.to_owned(),
         credential_class: grant.credential_class.to_owned(),
         created_at,
@@ -836,7 +839,7 @@ async fn evict_operation(
             oauth_session_grant_operations::state.eq("evicted"),
             oauth_session_grant_operations::canonical_intent.eq(None::<Vec<u8>>),
             oauth_session_grant_operations::reserved_session_grant.eq(None::<String>),
-            oauth_session_grant_operations::session_id.eq(None::<String>),
+            oauth_session_grant_operations::session_chain_handle.eq(None::<String>),
             oauth_session_grant_operations::grant_not_before.eq(None::<Timestamp>),
             oauth_session_grant_operations::grant_expires_at.eq(None::<Timestamp>),
             oauth_session_grant_operations::proof_authorization_ref.eq(None::<String>),
@@ -1120,7 +1123,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         {
             return Err(DatabaseError::invalid_operation());
         }
-        let (operation_selector, inherited_session_id) = match &operation.operation {
+        let (operation_selector, inherited_session_chain_handle) = match &operation.operation {
             SessionGrantOperationDescriptor::Issue => {
                 if operation.target_session_grant_id.is_some() {
                     return Err(DatabaseError::invalid_operation());
@@ -1146,7 +1149,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 }
                 (
                     Some(serde_json::json!({"predecessor_grant_id":predecessor_grant_id})),
-                    Some(predecessor.session_id),
+                    Some(predecessor.session_chain_handle),
                 )
             }
             SessionGrantOperationDescriptor::Revoke { selector } => {
@@ -1165,7 +1168,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             now + jiff::SignedDuration::from_secs(MIN_SESSION_GRANT_OPERATION_RETENTION_SECONDS),
         );
         for _ in 0..MAX_SESSION_GRANT_ALLOCATION_ATTEMPTS {
-            let (reserved_grant_id, reserved_credential_digest, reserved_session_grant, session_id) =
+            let (
+                reserved_grant_id,
+                reserved_credential_digest,
+                reserved_session_grant,
+                session_chain_handle,
+            ) =
                 if grant_producing {
                     // ID and U use independent issuer entropy. Their sole
                     // uniqueness authority is this row's atomic insertion.
@@ -1181,7 +1189,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                         Some(digest),
                         Some(secret),
                         Some(
-                            inherited_session_id
+                            inherited_session_chain_handle
                                 .clone()
                                 .unwrap_or_else(|| format!("session-chain:{}", new_id(now, rng))),
                         ),
@@ -1212,7 +1220,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                             .seal(Uuid::from(id), "reserved", v.as_bytes())
                     })
                     .transpose()?,
-                session_id,
+                session_chain_handle,
                 grant_not_before: operation.grant_not_before,
                 grant_expires_at: operation.grant_expires_at,
                 state: "reserved",
@@ -1439,7 +1447,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .ok_or_else(DatabaseError::invalid_operation)?;
             if predecessor.issuer_id != *successor.issuer_id
                 || predecessor.subject_id != *successor.subject_id
-                || predecessor.session_id != successor.session_id
+                || predecessor.session_chain_handle != successor.session_chain_handle
             {
                 return Err(DatabaseError::invalid_operation());
             }

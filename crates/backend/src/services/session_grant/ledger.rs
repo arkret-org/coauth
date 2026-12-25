@@ -60,12 +60,12 @@ where
         .map_err(coauth_data::RepositoryError::from_error)?;
     material.grant_id = seed.grant_id.clone();
     material.session_grant = seed.session_grant;
-    material.session_id = seed.session_id.clone();
+    material.session_chain_handle = seed.session_chain_handle.clone();
     material.not_before_timestamp = seed.not_before;
     material.expires_at_timestamp = seed.expires_at;
     material.expires_at = arkret_canonical::format_timestamp_canonical(seed.expires_at);
     material.metadata.id = seed.grant_id;
-    material.metadata.session_id = seed.session_id;
+    material.metadata.session_chain_handle = seed.session_chain_handle;
     material.metadata.session_anchor_at = seed.not_before;
     material.metadata.not_before = seed.not_before;
     material.metadata.expires_at = seed.expires_at;
@@ -133,7 +133,7 @@ pub(crate) fn new_session_grant_record(
         audience_id: &material.audience_id,
         scope,
         session_grant: &material.session_grant,
-        session_id: &material.session_id,
+        session_chain_handle: &material.session_chain_handle,
         metadata: &material.metadata,
         session_public_key: &material.session_public_key,
         credential_class: &material.credential_class,

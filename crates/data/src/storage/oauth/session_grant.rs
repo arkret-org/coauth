@@ -144,8 +144,8 @@ pub struct NewSessionGrant<'a> {
     pub session_grant: &'a SessionGrantSecret,
     /// Sole authorization metadata source, with checked query projections.
     pub metadata: &'a SessionGrantMetadata,
-    /// Stable, independently allocated refresh-chain identifier.
-    pub session_id: &'a str,
+    /// Stable, independently allocated refresh-chain handle.
+    pub session_chain_handle: &'a str,
     /// Public key generated for this session grant.
     pub session_public_key: &'a str,
     /// Closed credential class (`standard`).

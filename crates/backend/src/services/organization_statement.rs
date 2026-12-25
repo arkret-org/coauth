@@ -63,7 +63,7 @@ pub enum OrganizationStatementError {
 /// sign.
 #[derive(Debug, Clone)]
 pub struct OrganizationStatementRequest {
-    pub statement_id: String,
+    pub statement_handle: String,
     pub realm_id: RealmId,
     pub organization_id: DidCoreId,
     pub relationship: RealmOrganizationRelationship,
@@ -72,8 +72,8 @@ pub struct OrganizationStatementRequest {
     pub issued_at: arkret_canonical::Timestamp,
     pub not_before: Option<arkret_canonical::Timestamp>,
     pub expires_at: Option<arkret_canonical::Timestamp>,
-    pub supersedes_statement_id: Option<String>,
-    pub revokes_statement_id: Option<String>,
+    pub supersedes_statement_handle: Option<String>,
+    pub revokes_statement_handle: Option<String>,
     pub stream_commit_ref: Option<arkret_identifiers::StreamCommitId>,
     pub organization_policy_ref: Option<String>,
     pub issuer_id: DidCoreId,
@@ -87,8 +87,8 @@ pub struct OrganizationStatementRequest {
     pub executed_by: Option<arkret_wire::ActorId>,
 }
 
-pub(crate) fn statement_id_or_generate(statement_id: Option<String>) -> String {
-    statement_id.unwrap_or_else(|| format!("org-stmt-{}", uuid::Uuid::now_v7()))
+pub(crate) fn statement_handle_or_generate(statement_handle: Option<String>) -> String {
+    statement_handle.unwrap_or_else(|| format!("org-stmt-{}", uuid::Uuid::now_v7()))
 }
 
 /// Issue a signed `ak.realm.organization` statement.
@@ -149,7 +149,7 @@ where
     // authorization.proof and authorization.signed_at, so signing over them and
     // writing the real proof back yields a verifiable statement.
     let mut payload = RealmOrganizationPayload {
-        statement_id: request.statement_id,
+        statement_handle: request.statement_handle,
         organization_id: request.organization_id,
         relationship: request.relationship,
         status: request.status,
@@ -157,8 +157,8 @@ where
         issued_at: request.issued_at,
         not_before: request.not_before,
         expires_at: request.expires_at,
-        supersedes_statement_id: request.supersedes_statement_id,
-        revokes_statement_id: request.revokes_statement_id,
+        supersedes_statement_handle: request.supersedes_statement_handle,
+        revokes_statement_handle: request.revokes_statement_handle,
         stream_commit_ref: request.stream_commit_ref,
         organization_policy_ref: request.organization_policy_ref,
         authorization: RealmOrganizationAuthorization {
@@ -303,7 +303,7 @@ mod tests {
 
     fn base_request() -> OrganizationStatementRequest {
         OrganizationStatementRequest {
-            statement_id: "org-stmt-1".to_owned(),
+            statement_handle: "org-stmt-1".to_owned(),
             realm_id: realm_id(),
             organization_id: organization_id(),
             relationship: RealmOrganizationRelationship::Owner,
@@ -312,8 +312,8 @@ mod tests {
             issued_at: now(),
             not_before: None,
             expires_at: None,
-            supersedes_statement_id: None,
-            revokes_statement_id: None,
+            supersedes_statement_handle: None,
+            revokes_statement_handle: None,
             stream_commit_ref: None,
             organization_policy_ref: None,
             issuer_id: organization_id(),
@@ -395,7 +395,7 @@ mod tests {
 
     #[tokio::test]
     async fn generated_and_supplied_statement_handles_reach_the_real_signer_unchanged() {
-        let generated = statement_id_or_generate(None);
+        let generated = statement_handle_or_generate(None);
         let uuid = generated.strip_prefix("org-stmt-").unwrap();
         assert_eq!(uuid::Uuid::parse_str(uuid).unwrap().get_version_num(), 7);
         for literal in [
@@ -405,7 +405,7 @@ mod tests {
             "界".repeat(256),
         ] {
             let mut request = base_request();
-            request.statement_id = statement_id_or_generate(Some(literal.clone()));
+            request.statement_handle = statement_handle_or_generate(Some(literal.clone()));
             let payload = issue_organization_statement(
                 &keyring(),
                 "did:web:coauth.example",
@@ -415,17 +415,17 @@ mod tests {
             )
             .await
             .unwrap();
-            assert_eq!(payload.statement_id, literal);
+            assert_eq!(payload.statement_handle, literal);
             let transcript: serde_json::Value = serde_json::from_slice(
                 &realm_organization_statement_signing_bytes(&base_request().realm_id, &payload)
                     .unwrap(),
             )
             .unwrap();
-            assert_eq!(transcript["statement_id"], literal);
+            assert_eq!(transcript["statement_handle"], literal);
         }
         for literal in [String::new(), "ak:orgstmt:old".into(), "界".repeat(257)] {
             let mut request = base_request();
-            request.statement_id = statement_id_or_generate(Some(literal));
+            request.statement_handle = statement_handle_or_generate(Some(literal));
             assert!(
                 issue_organization_statement(
                     &keyring(),

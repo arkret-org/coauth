@@ -285,7 +285,7 @@ fn realm_authority_handoff_request_body() -> AccountHandoffRequestBody {
 #[test]
 fn durable_handoff_intent_hashes_one_shot_secrets() {
     let body = realm_authority_handoff_request_body();
-    let bytes = redacted_handoff_intent(&body, &"H".repeat(43)).unwrap();
+    let bytes = redacted_handoff_intent(&body, &"I".repeat(43)).unwrap();
     let text = String::from_utf8(bytes).unwrap();
     for secret in [
         "private-challenge",
@@ -307,8 +307,8 @@ fn changing_one_shot_code_changes_the_durable_intent() {
     let mut second = first.clone();
     second.authorization_code = "different-authorization-code".to_owned();
     assert_ne!(
-        redacted_handoff_intent(&first, &"H".repeat(43)).unwrap(),
-        redacted_handoff_intent(&second, &"H".repeat(43)).unwrap()
+        redacted_handoff_intent(&first, &"I".repeat(43)).unwrap(),
+        redacted_handoff_intent(&second, &"I".repeat(43)).unwrap()
     );
 }
 

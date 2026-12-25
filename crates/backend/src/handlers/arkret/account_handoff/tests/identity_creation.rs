@@ -22,7 +22,7 @@ use sha2::Digest as _;
 use super::*;
 
 struct LocalIdentityCreationFixture {
-    identity_creation_lease_id: String,
+    identity_creation_lease_handle: String,
     lease_fence: u64,
     principal_registration_anchor: PrincipalRegistrationAnchor,
     pcr_genesis_unit: arkret_wire::PcrGenesisUnit,
@@ -255,7 +255,7 @@ fn build_local_identity_creation_fixture(
         arkret_wire::PcrGenesisUnit::new(create.into_event(), authorize.into_event(), initial)
             .unwrap();
     LocalIdentityCreationFixture {
-        identity_creation_lease_id: lease.identity_creation_lease_id.clone(),
+        identity_creation_lease_handle: lease.identity_creation_lease_handle.clone(),
         lease_fence: lease.fence,
         principal_registration_anchor,
         pcr_genesis_unit,
@@ -311,7 +311,7 @@ fn build_identity_creation_register_request(
             .unwrap(),
             initial_session_request_digest: initial_session.canonical_request_digest().unwrap(),
             genesis_unit_kinds: PCR_GENESIS_UNIT_KINDS,
-            identity_creation_lease_id: fixture.identity_creation_lease_id.clone(),
+            identity_creation_lease_handle: fixture.identity_creation_lease_handle.clone(),
             lease_fence: fixture.lease_fence,
             dpop_jkt: initial_session
                 .session_public_key
@@ -337,7 +337,7 @@ fn build_identity_creation_register_request(
         display_name: None,
         proof: None,
         identity_creation: Some(IdentityCreationRegistration {
-            identity_creation_lease_id: fixture.identity_creation_lease_id.clone(),
+            identity_creation_lease_handle: fixture.identity_creation_lease_handle.clone(),
             lease_fence: fixture.lease_fence,
             did: validated.did,
             principal_registration_anchor: principal_registration_anchor.clone(),
@@ -675,8 +675,8 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         panic!("same-holder reauthentication lost its lease")
     };
     assert_eq!(
-        renewed_lease.identity_creation_lease_id,
-        lease.identity_creation_lease_id
+        renewed_lease.identity_creation_lease_handle,
+        lease.identity_creation_lease_handle
     );
     assert_eq!(renewed_lease.fence, lease.fence);
     assert_eq!(reauthenticated.account_subject, handoff.account_subject);

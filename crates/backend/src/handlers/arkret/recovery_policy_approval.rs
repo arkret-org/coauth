@@ -179,7 +179,7 @@ pub async fn issue_recovery_policy_approval(
         .account_authority_seed()
         .map_err(|error| ArkretRouteError::Internal(Box::new(error)))?;
     let core = RecoveryPolicyApprovalCore {
-        approval_id: uuid::Uuid::now_v7(),
+        approval_nonce: uuid::Uuid::now_v7(),
         account_id: metadata.account_id.clone(),
         session_grant_ref: metadata.grant_ref(),
         device_id: device_id.clone(),
