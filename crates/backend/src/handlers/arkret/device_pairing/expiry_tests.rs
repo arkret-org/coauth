@@ -144,7 +144,7 @@ fn pending_fixture(
         .unwrap(),
     };
     let request_id = DevicePairingRequestId::new(
-        "ak:device_pairing_request:01999999-0000-7000-8000-000000000047".into(),
+        "ak:device_pairing_request:01999999-0000-7000-8000-000000000047",
     )
     .unwrap();
     let stage_outcome = DevicePairingCreateResponseBody {

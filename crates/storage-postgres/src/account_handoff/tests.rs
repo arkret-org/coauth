@@ -65,6 +65,8 @@ fn abandonment_checkpoint_matches_projected_principal_not_did() {
 #[test]
 fn account_handoff_bound_principal_row_rejects_cross_binding_mismatch() {
     let row = PrincipalRow {
+        principal_control_realm_id:
+            "ak:realm:ARELvWOpF6BRhrks3DlbQy-9XIE6aAQQumDQp7fA4Ap0".to_owned(),
         principal_id: arkret_identifiers::DidCoreId::new("ak:did_core:webvh:expected".to_owned())
             .unwrap(),
         verified_did: "did:webvh:other:principal.example".to_owned(),

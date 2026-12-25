@@ -1391,7 +1391,7 @@ fn verify_founding_generation(
         algorithms: cert.anchor_algorithms,
     };
     let entry = arkret_wire::EndpointAuthBundleEntry {
-        endpoint_bundle_ref: bundle.content_id()?,
+        endpoint_bundle_ref: bundle.content_ref()?,
         bundle,
     };
     let pins = arkret_wire::EndpointAuthPins::default();
