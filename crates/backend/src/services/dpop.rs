@@ -41,9 +41,15 @@ use jiff::SignedDuration;
 use thiserror::Error;
 use tokio::sync::Mutex;
 
-/// Accepted proof freshness and future-clock leeway (`ak.dpop.freshness.v1`).
+/// Accepted proof freshness (`ak.dpop.freshness.v1`) and future-clock leeway
+/// derived from the generated `Dpop` scenario clock tier.
 const MAX_PROOF_AGE: SignedDuration = SignedDuration::from_secs(30);
-const MAX_FUTURE_SKEW: SignedDuration = SignedDuration::from_secs(30);
+const MAX_FUTURE_SKEW: SignedDuration = SignedDuration::from_millis(
+    arkret_identifiers::clock_tier_descriptor(
+        arkret_identifiers::ProtocolTimeToleranceScenario::Dpop.clock_tier(),
+    )
+    .max_future_skew_ms,
+);
 
 /// Inclusive upper bound of the already verified proof's existing iat window.
 /// This is host-local timing evidence, never a token or a caller assertion.

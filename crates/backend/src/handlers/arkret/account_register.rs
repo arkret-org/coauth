@@ -454,13 +454,7 @@ pub async fn account_register_endpoint(
                     registration_did_operation,
                 )
                 .await
-                .map_err(|error| {
-                    ArkretRouteError::coded(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
-                        format!("principal registry rejected identity creation: {error}"),
-                    )
-                })?;
+                .map_err(map_did_operation_error)?;
                 outcome
                     .validate_accepted_for_request(registration_did_operation)
                     .map_err(|error| failed_precondition(error.to_string()))?;
@@ -1236,10 +1230,88 @@ fn validate_initial_session_request(
     Ok(())
 }
 
-fn map_peer_error(error: PeerProtocolClientError) -> ArkretRouteError {
+fn map_did_operation_error(error: coland_webvh::ColandWebvhError) -> ArkretRouteError {
+    if let coland_webvh::ColandWebvhError::SubmitRejected { status, ref body } = error {
+        let relation = arkret_wire::coordination_relation_descriptor(
+            arkret_wire::CoordinationRelation::AccountAuthorityDidInceptionPublish,
+        );
+        for rule in relation.error_translations {
+            if rule.sub_operation == "ak.root.identity.did_operation.command.submit.v1"
+                && rule.downstream_http_status == status
+                && (status == 429 || body.contains(rule.downstream_error_code))
+            {
+                let message = format!("principal registry rejected identity creation: {error}");
+                return match (rule.entry_http_status, rule.entry_error_code) {
+                    (409, arkret_wire::ErrorCode::DUPLICATE_CONFLICT) => {
+                        duplicate_conflict(message)
+                    }
+                    (429, arkret_wire::ErrorCode::RATE_LIMITED) => {
+                        ArkretRouteError::rate_limited(message, 1_000)
+                    }
+                    _ => ArkretRouteError::coded(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE,
+                        message,
+                    ),
+                };
+            }
+        }
+    }
     ArkretRouteError::coded(
         StatusCode::SERVICE_UNAVAILABLE,
-        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
+        arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE,
+        format!("principal registry rejected identity creation: {error}"),
+    )
+}
+
+fn map_peer_error(error: PeerProtocolClientError) -> ArkretRouteError {
+    if let PeerProtocolClientError::Status {
+        status,
+        problem: Some(ref problem),
+    } = error
+    {
+        let relation = arkret_wire::coordination_relation_descriptor(
+            arkret_wire::CoordinationRelation::AccountAuthorityPcrGenesisAdmission,
+        );
+        for rule in relation.error_translations {
+            if rule.sub_operation == "ak.peer.events.command.submit.v1"
+                && rule.downstream_http_status == status
+                && rule.downstream_error_code == problem.code()
+                && rule.downstream_reason_code.is_none_or(|reason| {
+                    problem
+                        .extensions
+                        .get("reason_code")
+                        .and_then(serde_json::Value::as_str)
+                        == Some(reason)
+                })
+            {
+                let message = format!("Station PCR genesis submission failed: {error}");
+                return match (
+                    rule.entry_http_status,
+                    rule.entry_error_code,
+                    rule.entry_reason_code,
+                ) {
+                    (409, code, Some(reason)) => ArkretRouteError::CodedDetailed {
+                        status: StatusCode::CONFLICT,
+                        code,
+                        message,
+                        details: vec![("reason_code", serde_json::Value::String(reason.into()))],
+                    },
+                    (409, arkret_wire::ErrorCode::DUPLICATE_CONFLICT, None) => {
+                        duplicate_conflict(message)
+                    }
+                    _ => ArkretRouteError::coded(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE,
+                        message,
+                    ),
+                };
+            }
+        }
+    }
+    ArkretRouteError::coded(
+        StatusCode::SERVICE_UNAVAILABLE,
+        arkret_wire::ErrorCode::TEMPORARILY_UNAVAILABLE,
         format!("Station PCR genesis submission failed: {error}"),
     )
 }
