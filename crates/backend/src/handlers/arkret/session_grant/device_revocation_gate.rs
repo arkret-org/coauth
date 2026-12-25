@@ -284,10 +284,12 @@ fn map_peer_gate_error(error: PeerProtocolClientError) -> ArkretRouteError {
                     && arkret_wire::error_codes::problem_projection(reason)
                         .is_some_and(|(_, expected, _)| expected == problem.status)
             })
-            .unwrap_or_else(|| problem.error_code().map_or(
-                arkret_wire::ErrorCode::SCHEMA_VIOLATION,
-                arkret_wire::ErrorCode::as_str,
-            ));
+            .unwrap_or_else(|| {
+                problem.error_code().map_or(
+                    arkret_wire::ErrorCode::SCHEMA_VIOLATION,
+                    arkret_wire::ErrorCode::as_str,
+                )
+            });
             ArkretRouteError::coded(status, code, problem.detail)
         }
         PeerProtocolClientError::Status { status, .. } if (400..500).contains(&status) => {

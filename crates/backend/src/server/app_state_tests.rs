@@ -228,7 +228,7 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
             problem["type"],
             "https://arkret.org/problems/invalid_request"
         );
-        assert_eq!(problem["reason_code"],"method_not_allowed");
+        assert_eq!(problem["reason_code"], "method_not_allowed");
 
         let preflight = TestClient::options(&handoff)
             .add_header("Origin", "https://client.example", true)
@@ -252,11 +252,8 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
                 .await;
             assert_eq!(response.status_code, Some(StatusCode::NOT_FOUND));
             let problem = response.take_json::<serde_json::Value>().await.unwrap();
-            assert_eq!(
-                problem["type"],
-                "https://arkret.org/problems/not_found"
-            );
-        assert_eq!(problem["reason_code"],"unrecognized_endpoint");
+            assert_eq!(problem["type"], "https://arkret.org/problems/not_found");
+            assert_eq!(problem["reason_code"], "unrecognized_endpoint");
         }
 
         let outside = TestClient::post(format!(

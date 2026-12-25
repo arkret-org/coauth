@@ -14,12 +14,24 @@ fn assert_coded(error: ArkretRouteError, expected_code: &'static str) -> String 
 }
 
 fn assert_invalid_proof(error: ArkretRouteError) {
-    let ArkretRouteError::CodedDetailed { status, code, details, .. } = error else {
+    let ArkretRouteError::CodedDetailed {
+        status,
+        code,
+        details,
+        ..
+    } = error
+    else {
         panic!("expected a structured invalid-proof refusal");
     };
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(code, arkret_wire::ErrorCode::SIGNATURE_INVALID);
-    assert_eq!(details, vec![("reason_code", serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID))]);
+    assert_eq!(
+        details,
+        vec![(
+            "reason_code",
+            serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID)
+        )]
+    );
 }
 
 #[tokio::test]

@@ -945,8 +945,8 @@ fn session_request_digest_ignores_signature_but_binds_scope() {
         proof: arkret_models_kernel::session_grants::AgentSessionGrantProof {
             holder_jkt: arkret_canonical::base64url_encode([2u8; 32]),
             issuer_id: arkret_wire::DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
-            operation:
-                arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1.into(),
+            operation: arkret_wire::ServiceOperationId::GATE_ACCOUNT_SESSION_GRANT_COMMAND_ISSUE_V1
+                .into(),
             http_method: "POST".into(),
             canonical_target_uri: "https://coland.example/_arkret/gate/account/session-grants"
                 .into(),

@@ -61,7 +61,13 @@ fn oidc_exchange_binding_errors_surface_as_proof_invalid() {
         } => {
             assert_eq!(status, StatusCode::UNAUTHORIZED);
             assert_eq!(code, arkret_wire::ErrorCode::SIGNATURE_INVALID);
-            assert_eq!(details, vec![("reason_code", serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID))]);
+            assert_eq!(
+                details,
+                vec![(
+                    "reason_code",
+                    serde_json::json!(arkret_wire::ReasonCode::PROOF_INVALID)
+                )]
+            );
         }
         other => panic!("expected coded error, got {other:?}"),
     }

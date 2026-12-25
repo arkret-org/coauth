@@ -932,7 +932,7 @@ async fn issue_recovery_session_grant(
         &issuance_seed,
         &depot.arkret_config()?,
         RecoveryGrantIssuance {
-            principal_control_realm_id:binding.principal_control_realm_id.clone(),
+            principal_control_realm_id: binding.principal_control_realm_id.clone(),
             session_public_key: crate::services::dpop::session_public_jwk(&dpop.public_jwk)?,
             audience_id: DidCoreId::new(handoff_audience.clone())?,
             device_id: body.device_id.clone(),

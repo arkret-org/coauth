@@ -1173,30 +1173,29 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 reserved_credential_digest,
                 reserved_session_grant,
                 session_chain_handle,
-            ) =
-                if grant_producing {
-                    // ID and U use independent issuer entropy. Their sole
-                    // uniqueness authority is this row's atomic insertion.
-                    let grant_id = SessionGrantId::try_from_uuid(Uuid::from(new_id(now, rng)))
-                        .map_err(DatabaseError::to_invalid_operation)?
-                        .uuid();
-                    let mut secret = [0_u8; 32];
-                    rng.fill_bytes(&mut secret);
-                    let secret = SessionGrantSecret::from_bytes(secret).into_string();
-                    let digest = arkret_canonical::sha256_bytes(secret.as_bytes()).to_vec();
-                    (
-                        Some(grant_id),
-                        Some(digest),
-                        Some(secret),
-                        Some(
-                            inherited_session_chain_handle
-                                .clone()
-                                .unwrap_or_else(|| format!("session-chain:{}", new_id(now, rng))),
-                        ),
-                    )
-                } else {
-                    (None, None, None, None)
-                };
+            ) = if grant_producing {
+                // ID and U use independent issuer entropy. Their sole
+                // uniqueness authority is this row's atomic insertion.
+                let grant_id = SessionGrantId::try_from_uuid(Uuid::from(new_id(now, rng)))
+                    .map_err(DatabaseError::to_invalid_operation)?
+                    .uuid();
+                let mut secret = [0_u8; 32];
+                rng.fill_bytes(&mut secret);
+                let secret = SessionGrantSecret::from_bytes(secret).into_string();
+                let digest = arkret_canonical::sha256_bytes(secret.as_bytes()).to_vec();
+                (
+                    Some(grant_id),
+                    Some(digest),
+                    Some(secret),
+                    Some(
+                        inherited_session_chain_handle
+                            .clone()
+                            .unwrap_or_else(|| format!("session-chain:{}", new_id(now, rng))),
+                    ),
+                )
+            } else {
+                (None, None, None, None)
+            };
             let id = new_id(now, rng);
             let row = NewSessionGrantOperationRow {
                 id: Uuid::from(id),

@@ -72,9 +72,10 @@ pub async fn account_register_endpoint(
         &body.proof,
     ) {
         (Some(new), None, None) => (&new.identity_creation_lease_handle, new.lease_fence),
-        (None, Some(existing), Some(_)) => {
-            (&existing.identity_creation_lease_handle, existing.lease_fence)
-        }
+        (None, Some(existing), Some(_)) => (
+            &existing.identity_creation_lease_handle,
+            existing.lease_fence,
+        ),
         _ => {
             return Err(schema_violation(
                 "expected one complete registration branch",

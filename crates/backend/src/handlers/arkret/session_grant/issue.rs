@@ -237,15 +237,21 @@ pub(crate) fn map_oidc_exchange_error(
         // splits them per entry point, and issuance is the
         // `session_issuance_or_refresh` context. Read the split from the
         // generated table rather than restating it here.
-        "account_locked" | "account_suspended" | "account_deactivated" | "account_erased" => {
-            (super::account_lifecycle_status(error.code,
-                arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh), error.code)
-        }
+        "account_locked" | "account_suspended" | "account_deactivated" | "account_erased" => (
+            super::account_lifecycle_status(
+                error.code,
+                arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh,
+            ),
+            error.code,
+        ),
         "account_unavailable" | "principal_account_registration_failed" => (
             StatusCode::SERVICE_UNAVAILABLE,
             arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
         ),
-        "session_grant_denied" => (StatusCode::FORBIDDEN, arkret_wire::ReasonCode::POLICY_DENIED),
+        "session_grant_denied" => (
+            StatusCode::FORBIDDEN,
+            arkret_wire::ReasonCode::POLICY_DENIED,
+        ),
         _ => (
             StatusCode::UNPROCESSABLE_ENTITY,
             arkret_wire::ErrorCode::SCHEMA_VIOLATION,

@@ -608,7 +608,10 @@ async fn local_handoff_mid_failure_leaves_no_durable_trace() {
     failed.assert_status(StatusCode::UNAUTHORIZED);
     let envelope: arkret_wire::problem_details::Problem = failed.json();
     assert_eq!(envelope.code(), arkret_wire::ErrorCode::SIGNATURE_INVALID);
-    assert_eq!(envelope.extensions["reason_code"],arkret_wire::ReasonCode::PROOF_INVALID);
+    assert_eq!(
+        envelope.extensions["reason_code"],
+        arkret_wire::ReasonCode::PROOF_INVALID
+    );
 
     assert_eq!(
         grant_stage_label(&state, seed.authorization_grant_id).await,
@@ -746,7 +749,10 @@ async fn local_handoff_binding_failures_match_self_call_baseline() {
     response.assert_status(StatusCode::UNAUTHORIZED);
     let envelope: arkret_wire::problem_details::Problem = response.json();
     assert_eq!(envelope.code(), arkret_wire::ErrorCode::SIGNATURE_INVALID);
-    assert_eq!(envelope.extensions["reason_code"],arkret_wire::ReasonCode::PROOF_INVALID);
+    assert_eq!(
+        envelope.extensions["reason_code"],
+        arkret_wire::ReasonCode::PROOF_INVALID
+    );
 
     // Callback state mismatch.
     let response = state
@@ -764,7 +770,10 @@ async fn local_handoff_binding_failures_match_self_call_baseline() {
     response.assert_status(StatusCode::UNAUTHORIZED);
     let envelope: arkret_wire::problem_details::Problem = response.json();
     assert_eq!(envelope.code(), arkret_wire::ErrorCode::SIGNATURE_INVALID);
-    assert_eq!(envelope.extensions["reason_code"],arkret_wire::ReasonCode::PROOF_INVALID);
+    assert_eq!(
+        envelope.extensions["reason_code"],
+        arkret_wire::ReasonCode::PROOF_INVALID
+    );
 
     // Unconfigured audience.
     let response = state
@@ -781,7 +790,10 @@ async fn local_handoff_binding_failures_match_self_call_baseline() {
         .await;
     response.assert_status(StatusCode::BAD_REQUEST);
     let envelope: arkret_wire::problem_details::Problem = response.json();
-    assert_eq!(envelope.diagnostic_code(), arkret_wire::ReasonCode::AUDIENCE_MISMATCH);
+    assert_eq!(
+        envelope.diagnostic_code(),
+        arkret_wire::ReasonCode::AUDIENCE_MISMATCH
+    );
 
     // Every rejection rolled back: the code is still consumable.
     assert_eq!(

@@ -53,5 +53,5 @@ async fn allowed_methods_follow_actual_routes_without_a_path_registry() {
         problem["type"],
         "https://arkret.org/problems/invalid_request"
     );
-        assert_eq!(problem["reason_code"],"method_not_allowed");
+    assert_eq!(problem["reason_code"], "method_not_allowed");
 }

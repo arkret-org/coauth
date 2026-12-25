@@ -15,6 +15,7 @@ mod account_status;
 pub(crate) mod canonical_response;
 mod controller_gate;
 mod device_pairing;
+mod device_revoke_approval;
 mod did_document;
 mod erasure_request;
 #[cfg(test)]
@@ -22,7 +23,6 @@ mod handle_claim;
 mod identity;
 mod recovery_authority;
 mod recovery_policy_approval;
-mod device_revoke_approval;
 mod session_grant;
 mod test_chaos;
 
@@ -33,6 +33,7 @@ pub use account_status::*;
 pub use canonical_response::ArkretCanonicalJson;
 pub use controller_gate::*;
 pub use device_pairing::*;
+pub use device_revoke_approval::*;
 pub use did_document::*;
 pub use erasure_request::*;
 #[cfg(test)]
@@ -40,7 +41,6 @@ pub use handle_claim::*;
 pub use identity::*;
 pub use recovery_authority::*;
 pub use recovery_policy_approval::*;
-pub use device_revoke_approval::*;
 pub use session_grant::*;
 
 #[cfg(test)]
@@ -249,9 +249,11 @@ impl From<crate::AppError> for ArkretRouteError {
             StatusCode::TOO_MANY_REQUESTS => {
                 Self::coded(status, arkret_wire::ErrorCode::RATE_LIMITED, message)
             }
-            StatusCode::NOT_IMPLEMENTED => {
-                Self::coded(status, arkret_wire::ReasonCode::UNSUPPORTED_FEATURE, message)
-            }
+            StatusCode::NOT_IMPLEMENTED => Self::coded(
+                status,
+                arkret_wire::ReasonCode::UNSUPPORTED_FEATURE,
+                message,
+            ),
             StatusCode::INTERNAL_SERVER_ERROR => Self::Internal(Box::new(value)),
             _ => Self::coded(status, arkret_wire::ErrorCode::INTERNAL_ERROR, message),
         }

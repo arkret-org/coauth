@@ -107,8 +107,12 @@ pub async fn issue_device_revoke_approval(
         .ok_or_else(|| {
             proof_invalid("an owning-Station standard Human Device SessionGrant is required")
         })?;
-    if body.account_id != metadata.account_id || &body.authorizing_device_id != device_id
-        || metadata.device_binding.as_ref().is_none_or(|binding| binding.device_id != *device_id || binding.device_generation != body.device_generation) {
+    if body.account_id != metadata.account_id
+        || &body.authorizing_device_id != device_id
+        || metadata.device_binding.as_ref().is_none_or(|binding| {
+            binding.device_id != *device_id || binding.device_generation != body.device_generation
+        })
+    {
         return Err(proof_invalid(
             "device revoke approval target does not match the authenticated Account and Device",
         ));
@@ -229,11 +233,11 @@ pub async fn issue_device_revoke_approval(
     Ok(ArkretCanonicalJson(bytes))
 }
 
-
 #[cfg(test)]
 mod tests {
-    use super::*;
     use ed25519_dalek::Verifier as _;
+
+    use super::*;
 
     #[test]
     fn approval_signature_binds_the_generation() {
@@ -242,10 +246,17 @@ mod tests {
             station_id: arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
             account_id: arkret_wire::AccountId::new(
                 arkret_wire::DidCoreId::new("ak:did_core:web:alice.example").unwrap(),
-                arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap()),
-            authorizing_device_id: arkret_wire::DeviceId::new("ak:device:01964137-0000-7000-8000-00000000000a").unwrap(),
+                arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+            ),
+            authorizing_device_id: arkret_wire::DeviceId::new(
+                "ak:device:01964137-0000-7000-8000-00000000000a",
+            )
+            .unwrap(),
             device_generation: 1,
-            revoke_event_id: arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [7; 32]),
+            revoke_event_id: arkret_wire::EventId::from_digest(
+                arkret_canonical::DigestSuite::Sha256,
+                [7; 32],
+            ),
             issued_at: arkret_canonical::Timestamp::from_millisecond(1000).unwrap(),
             expires_at: arkret_canonical::Timestamp::from_millisecond(120000).unwrap(),
             verification_method: arkret_wire::DidUrl::new("did:web:aa.example#authority").unwrap(),
@@ -254,8 +265,15 @@ mod tests {
         let key = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
         approval = sign_device_revoke_approval(approval, &key).unwrap();
         let sig = key.sign(&approval.signing_bytes().unwrap());
-        assert_eq!(arkret_canonical::base64url_encode(sig.to_bytes()), approval.signature.as_str());
+        assert_eq!(
+            arkret_canonical::base64url_encode(sig.to_bytes()),
+            approval.signature.as_str()
+        );
         approval.device_generation += 1;
-        assert!(key.verifying_key().verify(&approval.signing_bytes().unwrap(), &sig).is_err());
+        assert!(
+            key.verifying_key()
+                .verify(&approval.signing_bytes().unwrap(), &sig)
+                .is_err()
+        );
     }
 }

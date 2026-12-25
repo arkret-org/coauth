@@ -600,7 +600,7 @@ mod tests {
             unknown_body["type"],
             "https://arkret.org/problems/not_found"
         );
-        assert_eq!(unknown_body["reason_code"],"unrecognized_endpoint");
+        assert_eq!(unknown_body["reason_code"], "unrecognized_endpoint");
 
         let mut wrong_method =
             TestClient::get("http://127.0.0.1:8698/_arkret/gate/account/register")
@@ -622,7 +622,7 @@ mod tests {
             wrong_method_body["type"],
             "https://arkret.org/problems/invalid_request"
         );
-        assert_eq!(wrong_method_body["reason_code"],"method_not_allowed");
+        assert_eq!(wrong_method_body["reason_code"], "method_not_allowed");
     }
 
     #[tokio::test]
