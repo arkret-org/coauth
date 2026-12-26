@@ -208,14 +208,25 @@ async fn mounted_protocol_routes_reach_authentication_and_keep_route_errors() {
         let problem = response.take_json::<serde_json::Value>().await.unwrap();
         assert_eq!(
             problem["type"],
+            "https://arkret.org/problems/unauthenticated"
+        );
+        assert!(problem.get("reason_code").is_none());
+
+        // An absent subject stops at selection. A submitted DPoP proceeds
+        // to the handoff handler's separate proof validation.
+        let mut response = TestClient::post(&handoff)
+            .add_header("Content-Type", "application/json", true)
+            .add_header("DPoP", "invalid.proof.value", true)
+            .body("{}")
+            .send(&service)
+            .await;
+        assert_eq!(response.status_code, Some(StatusCode::UNAUTHORIZED));
+        let problem = response.take_json::<serde_json::Value>().await.unwrap();
+        assert_eq!(
+            problem["type"],
             "https://arkret.org/problems/signature_invalid"
         );
-        assert!(
-            problem["detail"]
-                .as_str()
-                .unwrap()
-                .contains("requires a DPoP proof")
-        );
+        assert_eq!(problem["reason_code"], "proof_invalid");
 
         let mut wrong_method = TestClient::get(&handoff).send(&service).await;
         assert_eq!(
