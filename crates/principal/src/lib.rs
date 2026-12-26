@@ -77,7 +77,6 @@ pub struct PrincipalAccountStatusPublicationRequest {
 
 #[derive(Debug, Clone)]
 pub struct PrincipalErasureReceiptRequest {
-    storage_boundary: arkret_models_kernel::governance::erasure::ErasureStorageBoundary,
     destination_name: String,
     triggering_status_record_id: arkret_wire::AccountStatusRecordId,
     account_id: String,
@@ -93,7 +92,6 @@ impl PrincipalErasureReceiptRequest {
         principal_id: arkret_wire::DidCoreId,
     ) -> Self {
         Self {
-            storage_boundary: arkret_models_kernel::governance::erasure::ErasureStorageBoundary::AccountPrivateStore,
             destination_name,
             triggering_status_record_id,
             account_id,
@@ -104,24 +102,6 @@ impl PrincipalErasureReceiptRequest {
     #[must_use]
     pub fn destination_name(&self) -> &str {
         &self.destination_name
-    }
-
-    #[must_use]
-    pub fn for_boundary(
-        &self,
-        storage_boundary: arkret_models_kernel::governance::erasure::ErasureStorageBoundary,
-    ) -> Self {
-        Self {
-            storage_boundary,
-            ..self.clone()
-        }
-    }
-
-    #[must_use]
-    pub fn storage_boundary(
-        &self,
-    ) -> arkret_models_kernel::governance::erasure::ErasureStorageBoundary {
-        self.storage_boundary
     }
 
     #[must_use]
@@ -259,16 +239,13 @@ pub trait ConnectorAdmin: Send + Sync {
         ))
     }
 
-    /// Fetch and validate the terminal physical-erasure receipt created by an
-    /// accepted erasure_pending status record. `None` means execution is still
-    /// pending and must be retried; it never means completed.
-    async fn erasure_receipt(
+    /// Fetch one consistent set of validated originals. An empty result
+    /// leaves the terminal intent pending.
+    async fn erasure_receipts(
         &self,
         _request: &PrincipalErasureReceiptRequest,
-    ) -> Result<
-        Option<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>,
-        anyhow::Error,
-    > {
+    ) -> Result<Vec<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>, anyhow::Error>
+    {
         Err(anyhow::anyhow!(
             "erasure receipt lookup is not implemented by this principal connector"
         ))
@@ -338,14 +315,12 @@ where
             .await
     }
 
-    async fn erasure_receipt(
+    async fn erasure_receipts(
         &self,
         request: &PrincipalErasureReceiptRequest,
-    ) -> Result<
-        Option<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>,
-        anyhow::Error,
-    > {
-        self.as_admin().erasure_receipt(request).await
+    ) -> Result<Vec<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>, anyhow::Error>
+    {
+        self.as_admin().erasure_receipts(request).await
     }
 }
 

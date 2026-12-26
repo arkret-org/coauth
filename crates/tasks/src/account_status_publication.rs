@@ -164,11 +164,14 @@ impl RunnableJob for AccountStatusPublicationJob {
             record.account_id.to_string(),
             record.account_id.principal_id.clone(),
         );
-        let Some(package) = state
+        let packages = state
             .principal_connection()
-            .erasure_receipt(&receipt_request)
+            .erasure_receipts(&receipt_request)
             .await
-            .map_err(JobError::retry)?
+            .map_err(JobError::retry)?;
+        let Some(package) = packages.iter().find(|p|
+            p.receipt.issuer_id == record.account_id.station_id &&
+            p.receipt.scope.as_ref().is_some_and(|scope|scope.storage_boundary == arkret_models_kernel::governance::erasure::ErasureStorageBoundary::AccountPrivateStore))
         else {
             return Err(JobError::retry(anyhow::anyhow!(
                 "physical erasure receipt is not available yet"

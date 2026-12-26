@@ -12,7 +12,6 @@ use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
 use arkret_models_kernel::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
-use arkret_models_kernel::governance::erasure::ErasureReceiptPackage;
 use arkret_signatures::http_signature::{
     ContentDigest, ContentDigestAlgorithm, HttpSignatureScenario, SignedRequestParts,
     sign_http_message_for_scenario,
@@ -186,22 +185,6 @@ impl<'a> PeerProtocolClient<'a> {
             ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
             request,
             Some(idempotency_key),
-        )
-        .await
-    }
-
-    pub async fn get_erasure_receipt(
-        &self,
-        receipt_id: &str,
-    ) -> Result<ErasureReceiptPackage, PeerProtocolClientError> {
-        let mut url =
-            self.join_absolute(&format!("/_arkret/peer/erasure-receipts/{receipt_id}"))?;
-        url.query_pairs_mut()
-            .append_pair("issuer_id", self.identity.destination_id.as_str());
-        self.get_json(
-            "peer_erasure_receipt_get",
-            url,
-            ServiceOperationId::PEER_ERASURE_RECEIPT_RESOURCE_GET_V1,
         )
         .await
     }
@@ -789,42 +772,56 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn receipt_lookup_signs_the_destination_partition_without_retrying_invalid_signatures() {
-        use wiremock::matchers::{method, query_param};
+    async fn private_erasure_calls_use_only_the_configured_channel() {
+        use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let server = MockServer::start().await;
+        let url = Url::parse(&server.uri()).unwrap();
         let client = reqwest::Client::new();
-        let keyring = test_keyring();
-        let target = station(Url::parse(&server.uri()).unwrap());
-        let peer = PeerProtocolClient::new(
-            &target,
-            &client,
-            &keyring,
-            source_did(),
-            peer_identity(),
-            trust_domain(),
-        )
-        .unwrap();
-        Mock::given(method("GET"))
-            .and(query_param(
-                "issuer_id",
-                peer.identity.destination_id.as_str(),
-            ))
-            .respond_with(ResponseTemplate::new(401).set_body_json(
-                arkret_wire::Problem::from_code("http_signature_invalid", "invalid signature"),
-            ))
-            .expect(1)
-            .mount(&server)
-            .await;
-        assert!(matches!(
-            peer.get_erasure_receipt("ak:receipt:0196419b-0000-7000-8000-000000000001")
-                .await,
-            Err(PeerProtocolClientError::Status { status: 401, .. })
-        ));
+        let station = peer_identity().destination_id;
+        assert!(InternalAuthorityChannel::new(&url, &client, None, station.clone()).is_err());
+        let channel =
+            InternalAuthorityChannel::new(&url, &client, Some("private-test-edge"), station)
+                .unwrap();
+        for (operation, route, key) in [
+            (
+                "private_account_status_admit",
+                "/_coland/account-authority/account-status/admit",
+                Some("stable"),
+            ),
+            (
+                "private_erasure_receipt_read",
+                "/_coland/account-authority/erasure-receipts/read",
+                None,
+            ),
+        ] {
+            Mock::given(method("POST"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+                .expect(1)
+                .mount(&server)
+                .await;
+            let _: serde_json::Value = channel
+                .post_private_json(operation, route, &serde_json::json!({"probe":true}), key)
+                .await
+                .unwrap();
+        }
         let sent = server.received_requests().await.unwrap();
-        let components = sent[0].headers["signature-input"].to_str().unwrap();
-        assert!(components.contains("\"@target-uri\""));
-        assert!(!components.contains("\"@query\""));
+        assert_eq!(sent.len(), 2);
+        for request in &sent {
+            assert_eq!(request.headers["authorization"], "Bearer private-test-edge");
+            for name in [
+                "arkret-operation",
+                "signature",
+                "signature-input",
+                "content-digest",
+                "source-service-id",
+            ] {
+                assert!(!request.headers.contains_key(name));
+            }
+        }
+        assert_eq!(sent[0].headers["idempotency-key"], "stable");
+        assert!(!sent[1].headers.contains_key("idempotency-key"));
     }
 
     #[test]

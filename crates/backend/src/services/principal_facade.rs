@@ -294,18 +294,13 @@ impl ConnectorAdmin for DbConnectorAdmin {
         Ok(outcome)
     }
 
-    async fn erasure_receipt(
+    async fn erasure_receipts(
         &self,
         request: &PrincipalErasureReceiptRequest,
-    ) -> Result<
-        Option<arkret_models_kernel::governance::erasure::ErasureReceiptPackage>,
-        anyhow::Error,
-    > {
+    ) -> Result<Vec<ErasureReceiptPackage>, anyhow::Error> {
         use arkret_models_kernel::governance::erasure::{
-            ErasureStorageBoundary, ErasureSubjectKind, account_erasure_receipt_id,
+            ErasureStorageBoundary, ErasureSubjectKind,
         };
-
-        use crate::services::peer_protocol_client::PeerProtocolClientError;
 
         let target = self
             .arkret_config
@@ -335,73 +330,73 @@ impl ConnectorAdmin for DbConnectorAdmin {
             target.internal_authority_shared_secret(),
             destination_id.clone(),
         )?;
-        let receipt_id = account_erasure_receipt_id(
-            &destination_id,
-            request.triggering_status_record_id(),
-            request.storage_boundary(),
-        );
-        let package: ErasureReceiptPackage = match client.post_private_json(
+        let packages:Vec<ErasureReceiptPackage>=client.post_private_json(
             "private_erasure_receipt_read","/_coland/account-authority/erasure-receipts/read",
-            &serde_json::json!({"receipt_id":receipt_id,"account_authority_id":source_id,
+            &serde_json::json!({"account_authority_id":source_id,
                 "account_status_record_id":request.triggering_status_record_id(),
-                "account_id":arkret_wire::AccountId::new(request.principal_id().clone(),destination_id.clone())}), None).await {
-            Ok(resource) => resource,
-            Err(PeerProtocolClientError::Status { status: 404, .. }) => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        package.validate_bindings()?;
-        anyhow::ensure!(
-            package.receipt.issuer_id == destination_id && package.receipt.receipt_id == receipt_id,
-            "receipt id mismatch"
-        );
-        anyhow::ensure!(
-            package.receipt.trigger
-                == arkret_models_kernel::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord {
-                    account_status_record_id: request.triggering_status_record_id().clone(),
-                },
-            "receipt triggering status record mismatch"
-        );
-        anyhow::ensure!(
-            package.receipt.subject.kind == ErasureSubjectKind::Principal
-                && package.receipt.subject.subject_ref == request.principal_id().as_str(),
-            "receipt principal subject mismatch"
-        );
-        let scope = package.receipt.scope.as_ref().ok_or_else(|| {
-            anyhow::anyhow!("the owning station must supply an account-private execution receipt")
-        })?;
-        anyhow::ensure!(
-            package
-                .receipt
-                .applicable_storage_boundaries
-                .contains(&ErasureStorageBoundary::AccountPrivateStore)
-                && scope.storage_boundary == request.storage_boundary(),
-            "receipt storage boundary mismatch"
-        );
-        anyhow::ensure!(
-            scope.service_scope.as_deref() == Some("account_status.erasure_execution"),
-            "receipt service scope mismatch"
-        );
-        anyhow::ensure!(
-            scope.target_refs.is_none() && scope.realm_id.is_none(),
-            "principal erasure requires an unqualified target scope"
-        );
+                "account_id":arkret_wire::AccountId::new(request.principal_id().clone(),destination_id.clone())}), None).await?;
         let mut repo = self.repository_factory.read().await?;
         let resolver =
             crate::services::did_resolver::default_did_resolver_service(&self.arkret_config);
         let binding_store = crate::services::did_binding::shared_verified_did_binding_store();
-        crate::services::erasure_receipt::verify_erasure_receipt_package(
-            &self.http_client,
-            &signing.url_builder,
-            &self.arkret_config,
-            &signing.keyring,
-            &mut repo,
-            resolver.as_ref(),
-            binding_store.as_ref(),
-            &package,
-            arkret_canonical::Timestamp::now(),
-        )
-        .await?;
-        Ok(Some(package))
+        let seal = repo
+            .account_status_ledger()
+            .erasure_peers(
+                request.triggering_status_record_id().as_str(),
+                destination_id.as_str(),
+            )
+            .await?
+            .context("missing sealed recipient set")?;
+        anyhow::ensure!(
+            seal.manifest.account_id.principal_id == *request.principal_id()
+                && seal.manifest.account_authority_id == source_id,
+            "erasure seal owner mismatch"
+        );
+        let allowed = seal
+            .peers
+            .iter()
+            .map(|peer| &peer.service_id)
+            .collect::<std::collections::BTreeSet<_>>();
+        for package in &packages {
+            let receipt = &package.receipt;
+            let local = receipt.issuer_id == destination_id || receipt.issuer_id == source_id;
+            anyhow::ensure!(
+                local || allowed.contains(&receipt.issuer_id),
+                "erasure receipt issuer outside the home seal"
+            );
+            anyhow::ensure!(receipt.trigger == arkret_models_kernel::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord{
+                    account_status_record_id:request.triggering_status_record_id().clone()
+                } && receipt.subject.kind==ErasureSubjectKind::Principal && receipt.subject.subject_ref==request.principal_id().as_str(),
+                "receipt differs from the triggering account or record");
+            if local {
+                anyhow::ensure!(
+                    receipt
+                        .applicable_storage_boundaries
+                        .contains(&ErasureStorageBoundary::AccountPrivateStore),
+                    "home receipt lacks the private account boundary"
+                );
+            }
+            if let Some(scope) = &receipt.scope {
+                anyhow::ensure!(
+                    scope.realm_id.is_none() && scope.target_refs.is_none(),
+                    "unexpected qualified account erasure scope"
+                );
+            }
+            crate::services::erasure_receipt::verify_erasure_receipt_package(
+                &self.http_client,
+                &signing.url_builder,
+                &self.arkret_config,
+                &signing.keyring,
+                &mut repo,
+                resolver.as_ref(),
+                binding_store.as_ref(),
+                package,
+                arkret_canonical::Timestamp::now(),
+            )
+            .await?;
+        }
+        repo.cancel().await?;
+        Ok(packages)
     }
 }
 

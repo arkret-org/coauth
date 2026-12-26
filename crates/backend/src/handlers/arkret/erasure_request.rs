@@ -30,9 +30,10 @@ use crate::services::station_trust::owning_station_id_for;
 /// record expresses its trigger source (§8.1: SHOULD, e.g. `gdpr_request`).
 const SELF_ERASURE_REASON_CODE: &str = "gdpr_request";
 
+#[cfg(test)]
+use arkret_models_kernel::governance::erasure::ErasureStorageBoundary;
 use arkret_models_kernel::governance::erasure::{
     AccountErasureStatusResponseBody, ErasureAttemptOutcome, ErasureReceipt, ErasureState,
-    ErasureStorageBoundary,
 };
 use base64ct::{Base64UrlUnpadded as B64, Encoding};
 use hmac::{Hmac, Mac};
@@ -802,24 +803,6 @@ pub async fn read_account_erasure(
         state = ErasureState::ErasurePending;
         let station = depot.station()?;
         let account = &stored.application.account_id;
-        let config = depot.arkret_config()?;
-        let matching: Vec<String> = config
-            .stations
-            .iter()
-            .filter(|server| {
-                crate::services::station_trust::effective_audience_shared(server)
-                    .is_some_and(|audience| audience == account.station_id)
-            })
-            .map(|server| server.name.clone())
-            .collect();
-        let destinations = if matching.is_empty() {
-            let (destination, _) = station
-                .account_status_destination()
-                .map_err(|e| ArkretRouteError::Internal(e.into()))?;
-            vec![destination.to_owned()]
-        } else {
-            matching
-        };
         let mut repo = depot.read_repo().await?;
         affected_peer_snapshot = repo
             .account_status_ledger()
@@ -834,33 +817,26 @@ pub async fn read_account_erasure(
         }
         let record_id = arkret_wire::AccountStatusRecordId::new(record)
             .map_err(|_| ArkretRouteError::NotFound)?;
-        for destination in &destinations {
+        if affected_peer_snapshot.is_some() {
+            let (destination, audience) = station
+                .account_status_destination()
+                .map_err(|e| ArkretRouteError::Internal(e.into()))?;
+            if audience != account.station_id {
+                return Err(ArkretRouteError::NotFound);
+            }
             let request = coauth_principal::PrincipalErasureReceiptRequest::new(
-                destination.clone(),
-                record_id.clone(),
+                destination.to_owned(),
+                record_id,
                 account.to_string(),
                 account.principal_id.clone(),
             );
-            if let Some(package) = station
-                .erasure_receipt(&request)
+            receipts = station
+                .erasure_receipts(&request)
                 .await
                 .map_err(|e| ArkretRouteError::Internal(e.into()))?
-            {
-                let manifest = package.receipt.applicable_storage_boundaries.clone();
-                receipts.push(package.receipt);
-                for boundary in manifest {
-                    if boundary == ErasureStorageBoundary::AccountPrivateStore {
-                        continue;
-                    }
-                    if let Some(package) = station
-                        .erasure_receipt(&request.for_boundary(boundary))
-                        .await
-                        .map_err(|error| ArkretRouteError::Internal(error.into()))?
-                    {
-                        receipts.push(package.receipt);
-                    }
-                }
-            }
+                .into_iter()
+                .map(|package| package.receipt)
+                .collect();
         }
         receipts = verified_receipt_winners(receipts, &account.station_id, &stored.issuer_id)
             .map_err(|error| ArkretRouteError::Internal(error.into()))?;

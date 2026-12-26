@@ -2,13 +2,15 @@
 //! winner or a changed application invalidates the old cut before slicing.
 use arkret_canonical::canonical_json_bytes;
 use arkret_models_kernel::governance::erasure::{
-    AccountErasureHomeSeal, ERASURE_STATUS_MAX_PAGE_BYTES, evidence_digest,
+    AccountErasureEvidence, AccountErasureHomeSeal, ERASURE_STATUS_MAX_PAGE_BYTES,
 };
 use arkret_wire::{Cursor, ErrorCode, ServiceOperationId};
 
 use super::*;
 
 const DOMAIN: &[u8] = b"coauth.erasure.evidence.cursor.v1";
+// Server-side entry ceiling is independent of the protocol byte budget.
+const MAX_ITEMS: usize = 4096;
 const VERSION: u8 = 1;
 const PREFIX: &str = "ak:cursor:";
 
@@ -126,19 +128,21 @@ pub(super) fn page(
     receipts: Vec<ErasureReceipt>,
     now: Timestamp,
 ) -> Result<AccountErasureStatusResponseBody, ArkretRouteError> {
-    let (manifest, peers) = match seal {
-        Some(seal) => {
-            seal.validate()?;
-            (Some(seal.manifest), seal.peers)
-        }
-        None => (None, Vec::new()),
-    };
+    let evidence = AccountErasureEvidence::from_winners(
+        stored.application.clone(),
+        state,
+        seal,
+        receipts,
+        &stored.issuer_id,
+    )?;
+    let peers = evidence.peers;
+    let receipts = evidence.receipts;
     let mut body = AccountErasureStatusResponseBody {
-        application: stored.application.clone(),
-        erasure_state: state,
-        affected_peer_manifest: manifest,
-        total_receipt_count: receipts.len() as u64,
-        receipts_digest: evidence_digest(&receipts)?,
+        application: evidence.application,
+        erasure_state: evidence.erasure_state,
+        affected_peer_manifest: evidence.affected_peer_manifest,
+        total_receipt_count: evidence.total_receipt_count,
+        receipts_digest: evidence.receipts_digest,
         receipts: vec![],
         peers: vec![],
         next_cursor: None,
@@ -166,7 +170,7 @@ pub(super) fn page(
     let mut size = header_size.len();
     let mut end = start;
     let mut continued_end = start;
-    while end < total {
+    while end < total && end - start < MAX_ITEMS {
         size += if end < peers.len() {
             canonical_json_bytes(&peers[end])?.len() + usize::from(end != start)
         } else {
@@ -288,6 +292,101 @@ mod tests {
             Continuation::decode(&original, cursor.as_str(), at(600_000)).unwrap_err(),
             StatusCode::CONFLICT,
             "cursor_expired",
+        );
+    }
+    #[test]
+    fn page_chain_keeps_frozen_manifest_across_recovery_and_invalidates_old_digest() {
+        use arkret_models_kernel::governance::erasure::{
+            AccountErasureAffectedPeerEntry, AccountErasureAffectedPeerManifest as Manifest,
+            AccountErasureAffectedPeerManifestProof, evidence_digest,
+        };
+        use ed25519_dalek::{Signer, SigningKey};
+        use rand_core::SeedableRng;
+        let stored = stored();
+        let peers = (0..MAX_ITEMS + 1)
+            .map(|i| AccountErasureAffectedPeerEntry {
+                service_id: arkret_wire::DidCoreId::new(format!(
+                    "ak:did_core:web:peer{i:05}.example"
+                ))
+                .unwrap(),
+                mandatory_storage_boundaries: vec![],
+            })
+            .collect::<Vec<_>>();
+        let digest =
+            arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&"record").unwrap()).unwrap();
+        let mut manifest = Manifest {
+            schema: Manifest::SCHEMA.into(),
+            account_status_record_id: arkret_wire::AccountStatusRecordId::from_record_digest(
+                [5; 32],
+            ),
+            record_digest: digest.clone(),
+            account_authority_id: stored.issuer_id.clone(),
+            account_id: stored.application.account_id.clone(),
+            status_sequence: 2,
+            total_peer_count: peers.len() as u64,
+            peers_digest: evidence_digest(&peers).unwrap(),
+            issued_at: at(1),
+            proof: AccountErasureAffectedPeerManifestProof {
+                payload_digest: digest,
+                verification_method: arkret_wire::DidUrl::new("did:web:home.example#issuer")
+                    .unwrap(),
+                created_at: at(1),
+                signature: String::new(),
+            },
+        };
+        manifest.proof.payload_digest = manifest.payload_digest().unwrap();
+        let key = SigningKey::from_bytes(&[7; 32]);
+        manifest.proof.signature = B64::encode_string(
+            &key.sign(&manifest.canonical_proof_input().unwrap())
+                .to_bytes(),
+        );
+        let seal = AccountErasureHomeSeal { peers, manifest };
+        let read = |owner, cursor, now| {
+            page(
+                owner,
+                cursor,
+                ErasureState::ErasurePending,
+                Some(seal.clone()),
+                vec![],
+                now,
+            )
+            .unwrap()
+        };
+        let first = read(&stored, None, at(2));
+        assert_eq!(first.peers.len(), MAX_ITEMS);
+        let token = first.next_cursor.as_ref().unwrap();
+        let bytes = canonical_json_bytes(&stored).unwrap();
+        let recovered = StoredApplication::load(&bytes, &stored.holder_jkt, at(300_003)).unwrap();
+        let mut rng = rand_chacha::ChaChaRng::seed_from_u64(7);
+        let grant = StoredApplication::load(&bytes, &stored.holder_jkt, at(300_003))
+            .unwrap()
+            .issue(at(300_003), &mut rng)
+            .unwrap();
+        recovered
+            .check(&grant.read_grant.erasure_status_token, at(300_004))
+            .unwrap();
+        let resume = || Continuation::decode(&recovered, token.as_str(), at(300_004)).unwrap();
+        let last = read(&recovered, Some(resume()), at(300_004));
+        assert_eq!(last.peers.len(), 1);
+        assert!(!last.has_more);
+        reason(
+            page(
+                &recovered,
+                Some(resume()),
+                ErasureState::ErasurePending,
+                None,
+                vec![],
+                at(300_004),
+            )
+            .unwrap_err(),
+            StatusCode::CONFLICT,
+            "cursor_expired",
+        );
+        assert_eq!(
+            AccountErasureStatusResponseBody::assemble(vec![first, last])
+                .unwrap()
+                .peers,
+            seal.peers
         );
     }
 }
