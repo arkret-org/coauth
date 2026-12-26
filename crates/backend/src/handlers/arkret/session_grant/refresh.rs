@@ -26,6 +26,24 @@ fn refresh_proof_invalid(message: impl Into<String>) -> ArkretRouteError {
     super::super::account_handoff::proof_invalid(message)
 }
 
+fn inactive_predecessor(
+    state: coauth_data::SessionGrantLifecycleState,
+    before_start: bool,
+) -> ArkretRouteError {
+    use coauth_data::SessionGrantLifecycleState;
+    match state {
+        SessionGrantLifecycleState::Superseded => ArkretRouteError::coded(
+            StatusCode::BAD_REQUEST,
+            arkret_wire::ReasonCode::GRANT_ALREADY_CONSUMED,
+            "session grant predecessor was already consumed",
+        ),
+        SessionGrantLifecycleState::Active if !before_start => {
+            ArkretRouteError::RefreshPredecessorExpired
+        }
+        _ => ArkretRouteError::Unauthorized("session grant predecessor is inactive".to_owned()),
+    }
+}
+
 fn require_bound_device_id<'a>(
     presented_device_id: Option<&'a str>,
     persisted_device_id: Option<&'a str>,
@@ -63,7 +81,6 @@ fn validate_human_refresh_before_reservation(
     prior_grant: &coauth_data::SessionGrant,
     prior_payload: &SessionGrantMetadata,
     holder_jkt: &str,
-    _now: Timestamp,
 ) -> Result<(), ArkretRouteError> {
     let proof = &body.accepted_device_possession_proof;
     if proof.predecessor_session_grant_ref != prior_grant.metadata.grant_ref()
@@ -98,14 +115,6 @@ fn validate_human_refresh_before_reservation(
     }
     Ok(())
 }
-
-// ── DPoP-bound session-grant refresh + debug seed ──────────────
-//
-// These two handlers were added in G3.C1 to complete the device-bound
-// session-grant story: `refresh_session_grant` rotates an existing
-// DPoP-bound grant onto a new access token (keeping `cnf.jkt` constant),
-// and `debug_issue_dpop_grant` is the cotest harness seam that mints a
-// opaque grant without going through OIDC.
 
 fn ensure_refreshable_credential_class(
     credential_class: SessionGrantCredentialClass,
@@ -165,13 +174,6 @@ pub async fn refresh_session_grant(
         .parse_json()
         .await
         .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
-    body.validate(&session_grant).map_err(|error| {
-        ArkretRouteError::coded(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            arkret_wire::ErrorCode::SCHEMA_VIOLATION,
-            error.to_string(),
-        )
-    })?;
     let url_builder = depot.url_builder()?;
     let arkret_config = depot.arkret_config()?;
     let keyring = depot.keyring()?;
@@ -208,7 +210,6 @@ pub async fn refresh_session_grant(
         })?;
     let prior_payload = prior_grant.metadata.clone();
     prior_payload.validate()?;
-    ensure_refreshable_credential_class(prior_payload.credential_class)?;
     let expected_jkt = prior_payload.cnf_jkt.clone();
 
     // 3. Verify the DPoP proof against this exact endpoint, with the prior session_grant as the
@@ -242,6 +243,7 @@ pub async fn refresh_session_grant(
     let dpop_valid_through = crate::services::dpop::verified_proof_valid_through(&verification)
         .map_err(|error| refresh_proof_invalid(error.to_string()))?;
 
+    ensure_refreshable_credential_class(prior_payload.credential_class)?;
     match (&body, prior_payload.proof_kind) {
         (
             SessionGrantRefreshRequestBody::Human(request),
@@ -253,7 +255,6 @@ pub async fn refresh_session_grant(
                 &prior_grant,
                 &prior_payload,
                 &verification.jkt,
-                now,
             )?;
         }
         (SessionGrantRefreshRequestBody::Agent(_), Some(SessionGrantProofKind::AgentKeyProof)) => {}
@@ -266,10 +267,6 @@ pub async fn refresh_session_grant(
         }
     }
 
-    // Reject request-shape mismatches before creating a durable reservation.
-    // Predecessor lifecycle is intentionally checked after reservation because
-    // an exact retry is allowed to replay the already-minted successor after
-    // the predecessor has become superseded.
     if let Some(requested) = requested_audience
         && requested != &prior_grant.audience_id
     {
@@ -309,16 +306,323 @@ pub async fn refresh_session_grant(
         }
     };
 
+    body.validate(&session_grant)
+        .map_err(|error| refresh_proof_invalid(error.to_string()))?;
     let request_identity = format!(
         "refresh:{}:{}",
         prior_grant.grant_id,
-        request_digest.as_str()
+        body.refresh_request_digest()?.as_str()
     );
-    let canonical_intent = arkret_canonical::canonical_json_bytes(&serde_json::json!({
-        "request": body,
-        "holder_jkt": verification.jkt,
-    }))?;
-    let canonical_intent_digest: [u8; 32] = arkret_canonical::sha256_bytes(&canonical_intent);
+    let canonical_intent = arkret_canonical::canonical_json_bytes(&body)?;
+    let canonical_intent_digest = arkret_canonical::sha256_bytes(&canonical_intent);
+
+    let agent_admission = if let SessionGrantRefreshRequestBody::Agent(agent_request) = &body {
+        use arkret_models_collaboration::agent_operations::AgentIssuerAuthorizationStatus;
+
+        use crate::handlers::account::agents::{
+            AgentAuthRejection, AgentSessionProofError, fetch_authoritative_agent_view,
+            validate_agent_session_refresh_proof, verify_retained_refresh_key,
+        };
+        let authoritative_agent = match fetch_authoritative_agent_view(
+            &http_client,
+            &arkret_config,
+            &keyring,
+            prior_payload.account_id.principal_id.as_str(),
+            &agent_request.agent_key_authorization_ref,
+        )
+        .await
+        {
+            Ok(view)
+                if view
+                    .evaluated_authorization
+                    .as_ref()
+                    .is_some_and(|row| row.status != AgentIssuerAuthorizationStatus::Unknown) =>
+            {
+                view
+            }
+            Ok(_) | Err(AgentAuthRejection::ProofInvalid) => {
+                let source = repo
+                    .oauth_session_grant()
+                    .lock_operation(prior_grant.issuance_operation_id)
+                    .await?;
+                let bound = source.issuer_id == prior_grant.issuer_id
+                    && source.result_grant_id.as_ref() == Some(&prior_grant.grant_id)
+                    && verify_retained_refresh_key(
+                        source.proof_authorization_checkpoint.as_ref(),
+                        agent_request,
+                    )
+                    .is_ok();
+                repo.cancel().await.ok();
+                return Err(super::issue::agent_session_rejection(if bound {
+                    AgentAuthRejection::AgentKeyUnauthorized
+                } else {
+                    AgentAuthRejection::ProofInvalid
+                }));
+            }
+            Err(rejection) => {
+                repo.cancel().await.ok();
+                return Err(super::issue::agent_session_rejection(rejection));
+            }
+        };
+        let proof = &agent_request.agent_session_refresh_proof;
+        let (authorization, controller_user_id) = match validate_agent_session_refresh_proof(
+            &mut repo,
+            &*clock,
+            &authoritative_agent,
+            &depot.encrypter()?,
+            &arkret_config,
+            &prior_payload,
+            &session_grant,
+            agent_request,
+            proof,
+        )
+        .await
+        {
+            Ok(authorization) => authorization,
+            Err(AgentSessionProofError::Rejection(rejection)) => {
+                repo.cancel().await.ok();
+                return Err(super::issue::agent_session_rejection(rejection));
+            }
+            Err(AgentSessionProofError::HumanApprovalRequired(_)) => {
+                repo.cancel().await.ok();
+                return Err(refresh_proof_invalid(
+                    "Agent session refresh cannot request expanded human-approved scope",
+                ));
+            }
+        };
+
+        if controller_user_id.to_string() != prior_grant.local_account_id.as_str() {
+            repo.cancel().await.ok();
+            return Err(refresh_proof_invalid(
+                "controller account differs from predecessor",
+            ));
+        }
+
+        Some((
+            authoritative_agent,
+            authorization,
+            controller_user_id,
+            proof,
+        ))
+    } else {
+        None
+    };
+
+    // Re-read under the same subject lock as commit_refresh. A competing
+    // exact request may have received the only successor while we verified
+    // the outer proof. Never reserve fresh material on a spent predecessor.
+    let locked = repo
+        .oauth_session_grant()
+        .lock_refresh_predecessor(&prior_grant)
+        .await?;
+    let existing = repo
+        .oauth_session_grant()
+        .lookup_operation_by_identity(
+            &issuer_id,
+            coauth_data::SessionGrantOperationKind::Refresh,
+            None,
+            &request_identity,
+        )
+        .await?;
+    let retained = existing.as_ref().is_some_and(|operation| {
+        matches!(
+            operation.state,
+            coauth_data::SessionGrantOperationState::Committed
+                | coauth_data::SessionGrantOperationState::Evicted
+        ) || clock.now() >= operation.retained_until
+    });
+    // A committed entry already authenticates these exact signed bytes.
+    // Replay revalidates the current holder without reapplying proof time.
+    let human_admission = if let SessionGrantRefreshRequestBody::Human(human_request) = &body
+        && !retained
+    {
+        let device_id = device_id
+            .ok_or_else(|| refresh_proof_invalid("human refresh has no device binding"))?;
+
+        // Resolve the underlying browser session so the new grant lives under the same
+        //    authentication context.
+        let browser_session_id = prior_grant.browser_session_id.ok_or_else(|| {
+            ArkretRouteError::coded(
+                StatusCode::UNAUTHORIZED,
+                arkret_wire::ReasonCode::SESSION_GRANT_NOT_FOUND,
+                "session-grant refresh requires a browser-bound session grant",
+            )
+        })?;
+        let browser_session = repo
+            .browser_session()
+            .lookup(browser_session_id)
+            .await?
+            .ok_or_else(|| {
+                ArkretRouteError::Internal(Box::<dyn std::error::Error + Send + Sync>::from(
+                    "session grant references missing browser session",
+                ))
+            })?;
+
+        // The browser session is the authentication context the grant chain hangs
+        // off. Logout finishes it (sets `finished_at`) but does NOT eagerly revoke
+        // outstanding grants — so without this check a logged-out device that still
+        // holds the DPoP key could keep rotating its grant and stay signed in
+        // forever, defeating logout. Refuse rotation once the session is finished:
+        // re-authentication (a fresh browser session) is then required.
+        if browser_session.finished_at.is_some() {
+            repo.cancel().await?;
+            return Err(ArkretRouteError::coded(
+                StatusCode::BAD_REQUEST,
+                arkret_wire::ReasonCode::SESSION_LOGGED_OUT,
+                "underlying browser session is logged out; rotation chain cannot be resumed",
+            ));
+        }
+
+        // Refresh is the `session_issuance_or_refresh` context, so the per-context
+        // status split lives in the Spec registry, not here — this match only picks
+        // which code the current account status maps to.
+        let lifecycle_code = match browser_session.user.status {
+            arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
+                Some(arkret_wire::ReasonCode::ACCOUNT_LOCKED)
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
+                Some(arkret_wire::ReasonCode::ACCOUNT_SUSPENDED)
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
+                Some(arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED)
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
+                Some(arkret_wire::ReasonCode::ACCOUNT_ERASED)
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::Active => None,
+            arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
+                repo.cancel().await.ok();
+                return Err(ArkretRouteError::coded(
+                    StatusCode::BAD_REQUEST,
+                    arkret_wire::ReasonCode::SESSION_LOGGED_OUT,
+                    "soft-logged-out account must re-authenticate through AccountHandoff issuance",
+                ));
+            }
+        };
+        if let Some(code) = lifecycle_code {
+            repo.cancel().await?;
+            return Err(ArkretRouteError::coded(
+                super::account_lifecycle_status(
+                    code,
+                    arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh,
+                ),
+                code,
+                "account status forbids session-grant refresh",
+            ));
+        }
+
+        let principal_binding = repo
+            .principal_did()
+            .get_by_principal_id_and_audience(
+                prior_grant.subject_id.as_str(),
+                prior_grant.audience_id.as_str(),
+            )
+            .await?
+            .ok_or_else(|| {
+                refresh_proof_invalid("session grant principal authority is unavailable")
+            })?;
+        principal_binding
+            .account_id
+            .validate()
+            .map_err(|error| refresh_proof_invalid(error.to_string()))?;
+        if principal_binding.account_id != prior_payload.account_id
+            || principal_binding.user_id != browser_session.user.id
+        {
+            return Err(refresh_proof_invalid(
+                "current session account binding changed",
+            ));
+        }
+        let proof = &human_request.accepted_device_possession_proof;
+        let expected_device_binding = prior_payload.device_binding.as_ref().ok_or_else(|| {
+            ArkretRouteError::coded(
+                StatusCode::CONFLICT,
+                arkret_wire::ReasonCode::DEVICE_REVOKED,
+                "human session-grant predecessor has no accepted-device binding",
+            )
+        })?;
+        let device_admission = acquire_private_current_device_admission(
+            depot,
+            &principal_binding.account_id,
+            arkret_identifiers::DeviceId::new(device_id.to_owned())?,
+            arkret_wire::DeviceRevocationDeniedAction::SessionGrantIssueOrRefresh,
+            Some(expected_device_binding),
+            Some(arkret_wire::AcceptedDevicePossessionProof::Refresh(
+                proof.clone(),
+            )),
+            proof.session_intent_digest.clone(),
+            &*clock,
+        )
+        .await?;
+        let device_deadline = device_admission.expires_at();
+        let device_binding = device_admission.binding;
+        if &device_binding != expected_device_binding {
+            return Err(ArkretRouteError::coded(
+                StatusCode::CONFLICT,
+                arkret_wire::ReasonCode::DEVICE_REVOKED,
+                "device authorization generation changed before refresh",
+            ));
+        }
+        Some((
+            browser_session,
+            human_request.device_id.clone(),
+            proof,
+            device_deadline,
+            device_binding,
+        ))
+    } else {
+        None
+    };
+    let now = clock.now();
+    require_outer_dpop_fresh(dpop_valid_through, now)?;
+    if !retained {
+        if locked.lifecycle_state == coauth_data::SessionGrantLifecycleState::Superseded {
+            // Only an independently verified, differently signed request can revoke a chain.
+            if let Some((_, _, _, deadline, _)) = &human_admission {
+                require_current_authority_fresh(*deadline, now)?;
+            }
+            require_outer_dpop_fresh(dpop_valid_through, clock.now())?;
+            if !repo
+                .dpop_replay()
+                .consume_jti(crate::services::dpop::dpop_replay_record(
+                    &verification.claims.jti,
+                    clock.now(),
+                ))
+                .await?
+            {
+                return Err(refresh_proof_invalid(
+                    "refresh DPoP JTI was already consumed",
+                ));
+            }
+            repo.oauth_session_grant()
+                .revoke_consumed_chain(&*clock, &locked)
+                .await?;
+            repo.save().await?;
+            return Err(inactive_predecessor(locked.lifecycle_state, false));
+        }
+        if !locked.is_active(&*clock) {
+            repo.cancel().await?;
+            return Err(inactive_predecessor(
+                locked.lifecycle_state,
+                now < locked.metadata.not_before,
+            ));
+        }
+        let valid =
+            match &body {
+                SessionGrantRefreshRequestBody::Human(request) => {
+                    let proof = &request.accepted_device_possession_proof;
+                    arkret_wire::ProtocolTimeToleranceScenario::AcceptedDevicePossession
+                        .accepts_window(proof.issued_at, proof.expires_at, now)
+                }
+                SessionGrantRefreshRequestBody::Agent(request) => {
+                    request.agent_session_refresh_proof.validate_at(now).is_ok()
+                }
+            };
+        if !valid {
+            return Err(refresh_proof_invalid(
+                "refresh proof is outside its first-admission validity window",
+            ));
+        }
+    }
     let grant_not_before = arkret_canonical::normalize_timestamp_canonical(now);
     let ttl = if prior_payload.proof_kind == Some(SessionGrantProofKind::AgentKeyProof) {
         arkret_config
@@ -327,7 +631,15 @@ pub async fn refresh_session_grant(
     } else {
         arkret_config.session_grant_ttl
     };
-    let grant_expires_at = grant_not_before + ttl;
+    let mut grant_expires_at = grant_not_before + ttl;
+    if let Some((view, ..)) = &agent_admission {
+        grant_expires_at = grant_expires_at.min(current_agent_key_expiry(view)?);
+        if grant_expires_at <= grant_not_before {
+            return Err(super::issue::agent_session_rejection(
+                crate::handlers::account::agents::AgentAuthRejection::AgentKeyAuthorizationExpired,
+            ));
+        }
+    }
     let reserved = repo
         .oauth_session_grant()
         .reserve_operation(
@@ -372,7 +684,7 @@ pub async fn refresh_session_grant(
         SessionGrantReserveOutcome::Indeterminate(_) => {
             repo.save().await?;
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "refresh replay material is unavailable",
             ));
@@ -380,7 +692,7 @@ pub async fn refresh_session_grant(
         SessionGrantReserveOutcome::Pending(_) => {
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "refresh authorization checkpoint is incomplete",
             ));
@@ -398,131 +710,68 @@ pub async fn refresh_session_grant(
         return deliver_refresh_replay(depot, operation, &verification, request_digest.clone())
             .await;
     }
-    if let SessionGrantRefreshRequestBody::Human(request) = &body {
-        let proof = &request.accepted_device_possession_proof;
-        if !arkret_wire::ProtocolTimeToleranceScenario::AcceptedDevicePossession.accepts_window(
-            proof.issued_at,
-            proof.expires_at,
-            now,
-        ) {
-            return Err(refresh_proof_invalid(
-                "accepted-device refresh proof is outside its first-admission validity window",
-            ));
-        }
-    }
-    if now >= prior_grant.expires_at {
-        repo.cancel().await.ok();
-        return Err(ArkretRouteError::session_grant_replay_expired(
-            prior_grant.grant_id,
-        ));
-    }
-    if prior_grant.lifecycle_state != coauth_data::SessionGrantLifecycleState::Active {
-        repo.cancel().await.ok();
-        let state = super::replay_terminal_state(prior_grant.lifecycle_state)
-            .expect("lifecycle state checked to be terminal above");
-        return Err(ArkretRouteError::session_grant_replay_terminal(
-            prior_grant.grant_id,
-            state,
-        ));
-    }
-
-    if prior_payload.proof_kind == Some(SessionGrantProofKind::AgentKeyProof) {
-        use crate::handlers::account::agents::{
-            AgentSessionProofError, enforce_authoritative_agent_lifecycle,
-            validate_agent_session_refresh_proof,
-        };
-
-        let authoritative_agent = match enforce_authoritative_agent_lifecycle(
-            &http_client,
-            &arkret_config,
-            &keyring,
-            prior_payload.account_id.principal_id.as_str(),
-        )
-        .await
-        {
-            Ok(view) => view,
-            Err(rejection) => {
-                repo.cancel().await.ok();
-                let message = match rejection.reason_code() {
-                    Some(reason) => format!("reason_code={reason}; {}", rejection.code()),
-                    None => rejection.code().to_owned(),
-                };
-                return Err(ArkretRouteError::coded(
-                    rejection.http_status(),
-                    rejection.code(),
-                    message,
-                ));
-            }
-        };
-        let agent_request = match &body {
-            SessionGrantRefreshRequestBody::Agent(request) => request,
-            SessionGrantRefreshRequestBody::Human(_) => {
-                unreachable!("variant checked before reservation")
-            }
-        };
-        let proof = &agent_request.agent_session_refresh_proof;
-        let authorization = match validate_agent_session_refresh_proof(
-            &mut repo,
-            &mut rng,
-            &*clock,
-            &authoritative_agent,
-            &depot.encrypter()?,
-            &arkret_config,
-            &prior_payload,
-            &session_grant,
-            agent_request,
-            proof,
-        )
-        .await
-        {
-            Ok(authorization) => authorization,
-            Err(AgentSessionProofError::Rejection(rejection)) => {
-                repo.cancel().await.ok();
-                let message = match rejection.reason_code() {
-                    Some(reason) => format!("reason_code={reason}; {}", rejection.code()),
-                    None => rejection.code().to_owned(),
-                };
-                return Err(ArkretRouteError::coded(
-                    rejection.http_status(),
-                    rejection.code(),
-                    message,
-                ));
-            }
-            Err(AgentSessionProofError::HumanApprovalRequired(_)) => {
-                repo.cancel().await.ok();
-                return Err(refresh_proof_invalid(
-                    "Agent session refresh cannot request expanded human-approved scope",
-                ));
-            }
-        };
-
-        let controller_binding = repo
-            .principal_did()
-            .get_by_principal_id_and_audience(
-                authorization.accountable_principal_id.as_str(),
-                prior_grant.audience_id.as_str(),
-            )
-            .await?
-            .ok_or_else(|| {
-                ArkretRouteError::coded(
-                    StatusCode::UNAUTHORIZED,
-                    arkret_wire::ErrorCode::FAILED_PRECONDITION,
-                    "accountable controller has no local service account binding",
+    // Human and Agent commits share the same post-lock time cut and exact
+    // replay rules. Roll back the DPoP reservation on every failed admission.
+    let finish = async |repo: coauth_data::BoxRepository,
+                        result: LedgerRefreshOutcome,
+                        bytes: Vec<u8>,
+                        proof_deadline: Timestamp,
+                        issuer_start: Option<Timestamp>|
+           -> Result<ArkretCanonicalJson, ArkretRouteError> {
+        let checked_at = clock.now();
+        match result {
+            LedgerRefreshOutcome::Committed { .. } => {
+                if checked_at >= prior_grant.expires_at {
+                    repo.cancel().await?;
+                    return Err(ArkretRouteError::RefreshPredecessorExpired);
+                }
+                if checked_at < prior_payload.not_before
+                    || issuer_start.is_some_and(|start| checked_at < start)
+                {
+                    repo.cancel().await?;
+                    return Err(refresh_proof_invalid(
+                        "issuer clock moved backwards during rotation",
+                    ));
+                }
+                require_current_authority_fresh(proof_deadline, checked_at)?;
+                require_outer_dpop_fresh(dpop_valid_through, checked_at)?;
+                repo.save().await?;
+                super::super::test_chaos::maybe_delay_post_commit(
+                    "session_grant_refresh_post_commit_pre_response",
+                    &request_identity,
                 )
-            })?;
-        let controller_user_id = controller_binding.user_id;
-        let user = repo.user().lookup(controller_user_id).await?;
-        let controller_blocked =
-            user.is_none_or(|user| user.locked_at.is_some() || user.deactivated_at.is_some());
-        if controller_blocked {
-            repo.cancel().await.ok();
-            return Err(ArkretRouteError::coded(
-                StatusCode::FORBIDDEN,
-                arkret_wire::ErrorCode::FAILED_PRECONDITION,
-                "accountable controller is deactivated or suspended",
-            ));
+                .await;
+                Ok(ArkretCanonicalJson(bytes))
+            }
+            LedgerRefreshOutcome::Replay(operation) => {
+                repo.cancel().await?;
+                deliver_refresh_replay(depot, operation, &verification, request_digest.clone())
+                    .await
+            }
+            LedgerRefreshOutcome::PredecessorTerminal(grant) => {
+                repo.cancel().await?;
+                Err(inactive_predecessor(
+                    grant.lifecycle_state,
+                    checked_at < grant.metadata.not_before,
+                ))
+            }
+            LedgerRefreshOutcome::AuthorizationExpired(_) => {
+                repo.cancel().await?;
+                Err(refresh_proof_invalid(
+                    "refresh authorization expired before first acceptance",
+                ))
+            }
+            LedgerRefreshOutcome::Indeterminate(_) => {
+                repo.cancel().await?;
+                Err(ArkretRouteError::coded(
+                    StatusCode::CONFLICT,
+                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                    "refresh outcome is indeterminate",
+                ))
+            }
         }
-
+    };
+    if let Some((authoritative_agent, authorization, controller_user_id, proof)) = agent_admission {
         let scopes: Vec<String> = prior_grant
             .scope
             .iter()
@@ -577,6 +826,12 @@ pub async fn refresh_session_grant(
         })?;
         let session_public_key = serde_json::to_string(&verification.public_jwk)?;
         let issuance_seed = SessionGrantIssuanceSeed::from_operation(&operation)?;
+        if issuance_seed.expires_at > current_agent_key_expiry(&authoritative_agent)? {
+            repo.cancel().await.ok();
+            return Err(super::issue::agent_session_rejection(
+                crate::handlers::account::agents::AgentAuthRejection::PolicyUnavailable,
+            ));
+        }
         let mut new_material = mint_agent_session_grant(
             &issuance_seed,
             &arkret_config,
@@ -632,11 +887,11 @@ pub async fn refresh_session_grant(
             ));
         }
         let proof_expires_at = current_agent_key_expiry(&authoritative_agent)?
-            .map_or(proof.expires_at, |expiry| expiry.min(proof.expires_at))
-            .min(authorization.expires_at.unwrap_or(proof.expires_at))
+            .min(proof.expires_at)
             .min(issuer_window.map_or(prior_grant.expires_at, |(_, end)| end));
         let checkpoint = serde_json::json!({
             "kind": "agent_key_refresh",
+            "runtime_public_key": authorization.public_key,
             "agent_key_authorization_ref": authorization.authorized_event_id,
             "verification_method": authorization.verification_method,
             "request_canonical_digest": request_digest,
@@ -665,177 +920,19 @@ pub async fn refresh_session_grant(
                 },
             )
             .await?;
-        if matches!(&committed, LedgerRefreshOutcome::AuthorizationExpired(_)) {
-            repo.cancel().await?;
-            return Err(refresh_proof_invalid(
-                "refresh authorization expired before first acceptance",
-            ));
-        }
-        if let LedgerRefreshOutcome::Replay(operation) = &committed {
-            let operation = operation.clone();
-            repo.cancel().await?;
-            return deliver_refresh_replay(depot, operation, &verification, request_digest.clone())
-                .await;
-        }
-        if matches!(&committed, LedgerRefreshOutcome::Committed { .. }) {
-            let checked_at = clock.now();
-            let final_window = (|| {
-                require_current_authority_fresh(proof_expires_at, checked_at)?;
-                if issuer_window.is_some_and(|(start, _)| checked_at < start) {
-                    return Err(refresh_proof_invalid(
-                        "issuer clock moved backwards during rotation",
-                    ));
-                }
-                require_outer_dpop_fresh(dpop_valid_through, checked_at)?;
-                Ok::<(), ArkretRouteError>(())
-            })();
-            if let Err(error) = final_window {
-                repo.cancel().await.ok();
-                return Err(error);
-            }
-        }
-        repo.save().await?;
-        if matches!(&committed, LedgerRefreshOutcome::Committed { .. }) {
-            super::super::test_chaos::maybe_delay_post_commit(
-                "session_grant_refresh_post_commit_pre_response",
-                &request_identity,
-            )
-            .await;
-        }
-        return match committed {
-            LedgerRefreshOutcome::Committed { .. } => Ok(ArkretCanonicalJson(canonical_outcome)),
-            LedgerRefreshOutcome::Replay(operation) => operation
-                .canonical_outcome
-                .map(ArkretCanonicalJson)
-                .ok_or_else(|| {
-                    ArkretRouteError::coded(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
-                        "agent refresh replay has no canonical outcome",
-                    )
-                }),
-            LedgerRefreshOutcome::PredecessorTerminal(grant) => {
-                let Some(state) = super::replay_terminal_state(grant.lifecycle_state) else {
-                    return Err(ArkretRouteError::session_grant_replay_expired(
-                        grant.grant_id,
-                    ));
-                };
-                Err(ArkretRouteError::session_grant_replay_terminal(
-                    grant.grant_id,
-                    state,
-                ))
-            }
-            LedgerRefreshOutcome::AuthorizationExpired(_) => Err(refresh_proof_invalid(
-                "refresh authorization expired before first acceptance",
-            )),
-            LedgerRefreshOutcome::Indeterminate(_) => Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
-                "agent refresh outcome is indeterminate",
-            )),
-        };
-    }
-
-    let device_id =
-        device_id.ok_or_else(|| refresh_proof_invalid("human refresh has no device binding"))?;
-
-    // 4. Resolve the underlying browser session so the new grant lives under the same
-    //    authentication context.
-    let browser_session_id = prior_grant.browser_session_id.ok_or_else(|| {
-        ArkretRouteError::coded(
-            StatusCode::UNAUTHORIZED,
-            arkret_wire::ReasonCode::SESSION_GRANT_NOT_FOUND,
-            "session-grant refresh requires a browser-bound session grant",
+        return finish(
+            repo,
+            committed,
+            canonical_outcome,
+            proof_expires_at,
+            issuer_window.map(|(start, _)| start),
         )
-    })?;
-    let browser_session = repo
-        .browser_session()
-        .lookup(browser_session_id)
-        .await?
-        .ok_or_else(|| {
-            ArkretRouteError::Internal(Box::<dyn std::error::Error + Send + Sync>::from(
-                "session grant references missing browser session",
-            ))
-        })?;
-
-    // The browser session is the authentication context the grant chain hangs
-    // off. Logout finishes it (sets `finished_at`) but does NOT eagerly revoke
-    // outstanding grants — so without this check a logged-out device that still
-    // holds the DPoP key could keep rotating its grant and stay signed in
-    // forever, defeating logout. Refuse rotation once the session is finished:
-    // re-authentication (a fresh browser session) is then required.
-    if browser_session.finished_at.is_some() {
-        repo.cancel().await?;
-        return Err(ArkretRouteError::coded(
-            StatusCode::BAD_REQUEST,
-            arkret_wire::ReasonCode::SESSION_LOGGED_OUT,
-            "underlying browser session is logged out; rotation chain cannot be resumed",
-        ));
+        .await;
     }
 
-    // Refresh is the `session_issuance_or_refresh` context, so the per-context
-    // status split lives in the Spec registry, not here — this match only picks
-    // which code the current account status maps to.
-    let lifecycle_code = match browser_session.user.status {
-        arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
-            Some(arkret_wire::ReasonCode::ACCOUNT_LOCKED)
-        }
-        arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
-            Some(arkret_wire::ReasonCode::ACCOUNT_SUSPENDED)
-        }
-        arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
-            Some(arkret_wire::ReasonCode::ACCOUNT_DEACTIVATED)
-        }
-        arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
-            Some(arkret_wire::ReasonCode::ACCOUNT_ERASED)
-        }
-        arkret_models_kernel::objects::account_status::AccountStatus::Active => None,
-        arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
-            repo.cancel().await.ok();
-            return Err(ArkretRouteError::coded(
-                StatusCode::BAD_REQUEST,
-                arkret_wire::ReasonCode::SESSION_LOGGED_OUT,
-                "soft-logged-out account must re-authenticate through AccountHandoff issuance",
-            ));
-        }
-    };
-    if let Some(code) = lifecycle_code {
-        repo.cancel().await?;
-        return Err(ArkretRouteError::coded(
-            super::account_lifecycle_status(
-                code,
-                arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh,
-            ),
-            code,
-            "account status forbids session-grant refresh",
-        ));
-    }
-
-    // 5. Mint a new grant with the same subject_id + scope + audience_id. The
-    // audience_id MUST NOT change across rotation: a client holding a grant for
-    // one Station must not be able to rotate it into a grant for a
-    // different audience_id (which it could then exchange there). Ignore any
-    // client-supplied audience_id; reject an explicit mismatch defensively.
-    let principal_binding = repo
-        .principal_did()
-        .get_by_principal_id_and_audience(
-            prior_grant.subject_id.as_str(),
-            prior_grant.audience_id.as_str(),
-        )
-        .await?
-        .ok_or_else(|| refresh_proof_invalid("session grant principal authority is unavailable"))?;
-    principal_binding
-        .account_id
-        .validate()
-        .map_err(|error| refresh_proof_invalid(error.to_string()))?;
-    let human_request = match &body {
-        SessionGrantRefreshRequestBody::Human(request) => request,
-        SessionGrantRefreshRequestBody::Agent(_) => {
-            unreachable!("variant checked before reservation")
-        }
-    };
-    let proof = &human_request.accepted_device_possession_proof;
-
+    let (browser_session, device_id, proof, device_deadline, device_binding) =
+        human_admission.ok_or_else(|| refresh_proof_invalid("missing human refresh authority"))?;
+    let proof_expires_at = proof.expires_at.min(device_deadline);
     // 6. Rebuild the successor solely from the durable reservation seed. The
     // issuance window, opaque credential, record id and chain id therefore remain byte
     // stable across a retry after an ambiguous transport failure.
@@ -849,36 +946,6 @@ pub async fn refresh_session_grant(
     let proof_kind = prior_payload.proof_kind.ok_or_else(|| {
         refresh_proof_invalid("session-grant refresh predecessor is missing proof_kind")
     })?;
-    let expected_device_binding = prior_payload.device_binding.as_ref().ok_or_else(|| {
-        ArkretRouteError::coded(
-            StatusCode::CONFLICT,
-            arkret_wire::ReasonCode::DEVICE_REVOKED,
-            "human session-grant predecessor has no accepted-device binding",
-        )
-    })?;
-    let device_admission = acquire_private_current_device_admission(
-        depot,
-        &principal_binding.account_id,
-        arkret_identifiers::DeviceId::new(device_id.to_owned())?,
-        arkret_wire::DeviceRevocationDeniedAction::SessionGrantIssueOrRefresh,
-        Some(expected_device_binding),
-        Some(arkret_wire::AcceptedDevicePossessionProof::Refresh(
-            proof.clone(),
-        )),
-        proof.session_intent_digest.clone(),
-        &*clock,
-    )
-    .await?;
-    let proof_expires_at = proof.expires_at.min(device_admission.expires_at());
-    let device_binding = device_admission.binding;
-    if &device_binding != expected_device_binding {
-        return Err(ArkretRouteError::coded(
-            StatusCode::CONFLICT,
-            arkret_wire::ReasonCode::DEVICE_REVOKED,
-            "device authorization generation changed before refresh",
-        ));
-    }
-    let device_id = arkret_identifiers::DeviceId::new(device_id.to_owned())?;
     let mut new_material = issue_session_grant_for_audience(
         &issuance_seed,
         &arkret_config,
@@ -891,7 +958,7 @@ pub async fn refresh_session_grant(
             device_id: device_id.clone(),
             scopes,
             subject_override: Some(&prior_grant.subject_id),
-            account_id: &principal_binding.account_id,
+            account_id: &prior_payload.account_id,
             dpop_jkt: verification.jkt.clone(),
             device_binding,
             proof_kind,
@@ -959,72 +1026,7 @@ pub async fn refresh_session_grant(
             },
         )
         .await?;
-    if matches!(&committed, LedgerRefreshOutcome::AuthorizationExpired(_)) {
-        repo.cancel().await?;
-        return Err(refresh_proof_invalid(
-            "refresh authorization expired before first acceptance",
-        ));
-    }
-    if let LedgerRefreshOutcome::Replay(operation) = &committed {
-        let operation = operation.clone();
-        repo.cancel().await?;
-        return deliver_refresh_replay(depot, operation, &verification, request_digest.clone())
-            .await;
-    }
-    if matches!(&committed, LedgerRefreshOutcome::Committed { .. }) {
-        let checked_at = clock.now();
-        let final_window = (|| {
-            require_current_authority_fresh(proof_expires_at, checked_at)?;
-            require_outer_dpop_fresh(dpop_valid_through, checked_at)?;
-            Ok::<(), ArkretRouteError>(())
-        })();
-        if let Err(error) = final_window {
-            repo.cancel().await.ok();
-            return Err(error);
-        }
-    }
-    repo.save().await?;
-    if matches!(&committed, LedgerRefreshOutcome::Committed { .. }) {
-        super::super::test_chaos::maybe_delay_post_commit(
-            "session_grant_refresh_post_commit_pre_response",
-            &request_identity,
-        )
-        .await;
-    }
-    match committed {
-        LedgerRefreshOutcome::Committed { .. } => Ok(ArkretCanonicalJson(canonical_outcome)),
-        LedgerRefreshOutcome::Replay(operation) => operation
-            .canonical_outcome
-            .map(ArkretCanonicalJson)
-            .ok_or_else(|| {
-                ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
-                    "refresh replay has no canonical outcome",
-                )
-            }),
-        LedgerRefreshOutcome::PredecessorTerminal(grant) => {
-            if grant.expires_at <= clock.now() {
-                return Err(ArkretRouteError::session_grant_replay_expired(
-                    grant.grant_id,
-                ));
-            }
-            let state = super::replay_terminal_state(grant.lifecycle_state)
-                .expect("lifecycle state checked to be terminal above");
-            Err(ArkretRouteError::session_grant_replay_terminal(
-                grant.grant_id,
-                state,
-            ))
-        }
-        LedgerRefreshOutcome::AuthorizationExpired(_) => Err(refresh_proof_invalid(
-            "refresh authorization expired before first acceptance",
-        )),
-        LedgerRefreshOutcome::Indeterminate(_) => Err(ArkretRouteError::coded(
-            StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
-            "refresh outcome is indeterminate",
-        )),
-    }
+    finish(repo, committed, canonical_outcome, proof_expires_at, None).await
 }
 
 async fn deliver_refresh_replay(
@@ -1035,7 +1037,7 @@ async fn deliver_refresh_replay(
 ) -> Result<ArkretCanonicalJson, ArkretRouteError> {
     let grant_id = operation.result_grant_id.as_ref().ok_or_else(|| {
         ArkretRouteError::coded(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "refresh replay has no durable successor",
         )
@@ -1047,22 +1049,18 @@ async fn deliver_refresh_replay(
         .await?
         .ok_or_else(|| {
             ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "refresh replay successor is unavailable",
             )
         })?;
     repo.cancel().await?;
     let clock = crate::handlers::make_clock();
-    if clock.now() >= successor.expires_at {
-        return Err(ArkretRouteError::session_grant_replay_expired(
-            successor.grant_id,
-        ));
-    }
-    if let Some(state) = super::replay_terminal_state(successor.lifecycle_state) {
-        return Err(ArkretRouteError::session_grant_replay_terminal(
-            successor.grant_id,
-            state,
+    if successor.issuance_operation_id != operation.id {
+        return Err(ArkretRouteError::coded(
+            StatusCode::CONFLICT,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            "refresh replay successor is not bound to this rotation",
         ));
     }
     let deadline = acquire_current_replay_authority(
@@ -1077,7 +1075,7 @@ async fn deliver_refresh_replay(
         .map_err(|error| refresh_proof_invalid(error.to_string()))?;
     let bytes = operation.canonical_outcome.ok_or_else(|| {
         ArkretRouteError::coded(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "refresh replay has no canonical outcome",
         )

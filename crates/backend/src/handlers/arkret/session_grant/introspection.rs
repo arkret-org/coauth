@@ -265,6 +265,9 @@ fn agent_fact<T>(
                 message: "agent authority evidence unavailable".into(),
             })
         }
+        Err(error @ crate::handlers::account::agents::AgentAuthRejection::AuthorityRateLimited) => {
+            Err(super::issue::agent_session_rejection(error))
+        }
         other => Ok(other.ok()),
     }
 }
@@ -422,43 +425,49 @@ pub(super) async fn inspect_input(
         let is_agent_grant = payload.proof_kind
             == Some(arkret_models_identity::SessionGrantProofKind::AgentKeyProof);
         if is_agent_grant {
-            let current_view = agent_fact(
-                crate::handlers::account::agents::enforce_authoritative_agent_lifecycle(
-                    &http_client,
-                    &arkret_config,
-                    &keyring,
-                    grant.subject_id.as_str(),
-                )
-                .await,
-            )?;
-            let authorization_ref = payload
-                .scope_details
-                .as_ref()
-                .map(|scope| scope.agent_key_authorization_ref.as_str());
+            use crate::handlers::account::agents::{
+                current_agent_authorization, fetch_authoritative_agent_view,
+                validate_authoritative_agent_session_evidence,
+            };
             let mut key_alive = false;
-            if let (Some(view), Some(reference)) = (current_view.as_ref(), authorization_ref)
-                && let Some(event) = view.current_key_authorization.reducer_input()
-                && let Ok(current) =
-                    arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(event)
-                && let Some(authorization) = agent_fact(
-                    crate::handlers::account::agents::current_agent_authorization(
-                        view,
-                        reference,
+            if let arkret_models_identity::SessionGrantHolderBinding::AgentRuntime {
+                agent_id,
+                agent_key_authorization_ref,
+                verification_method,
+            } = &payload.holder_binding
+                && *agent_id == grant.subject_id
+                && payload.scope_details.as_ref().is_some_and(|scope| {
+                    scope.agent_key_authorization_ref.as_str()
+                        == agent_key_authorization_ref.as_str()
+                })
+                && let Some(view) = agent_fact(
+                    fetch_authoritative_agent_view(
+                        &http_client,
+                        &arkret_config,
+                        &keyring,
                         grant.subject_id.as_str(),
-                        current.public_key.verification_method.as_str(),
-                    ),
+                        agent_key_authorization_ref,
+                    )
+                    .await,
                 )?
+                && view.agent_account_id == payload.account_id
+                && let Some(authorization) = agent_fact(current_agent_authorization(
+                    &view,
+                    agent_key_authorization_ref.as_str(),
+                    agent_id.as_str(),
+                    verification_method.as_str(),
+                    clock.now(),
+                ))?
             {
-                key_alive = crate::handlers::account::agents::validate_authoritative_agent_session_evidence(
+                key_alive = agent_fact(validate_authoritative_agent_session_evidence(
                     &authorization,
-                    view,
+                    &view,
                     &payload.scopes,
                     &depot.encrypter()?,
                     &arkret_config,
                     clock.now(),
-                )
-                .is_ok()
-                    && current.expires_at.is_none_or(|expiry| expiry > clock.now());
+                ))?
+                .is_some();
             }
             if !key_alive {
                 status = SessionGrantAdminIntrospectionStatus::Revoked;

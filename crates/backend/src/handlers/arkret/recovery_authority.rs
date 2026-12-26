@@ -1304,7 +1304,7 @@ fn duplicate_conflict(message: impl Into<String>) -> ArkretRouteError {
 fn indeterminate_replay() -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::SERVICE_UNAVAILABLE,
-        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
         "recovery completion issuance is fenced without an exact replayable outcome",
     )
 }

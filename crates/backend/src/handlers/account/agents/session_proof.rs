@@ -113,6 +113,7 @@ pub(crate) fn apply_agent_participation_overlay(
 
 /// Outcome of validating an `agent_key_proof` session-grant request.
 pub struct AgentSessionAuthorization {
+    pub(crate) controller_user_id: ulid::Ulid,
     pub(crate) issuer_window: Option<(arkret_canonical::Timestamp, arkret_canonical::Timestamp)>,
     /// Agent principal DID the proof authenticated.
     pub agent_id: arkret_identifiers::DidCoreId,
@@ -133,13 +134,78 @@ pub struct AgentSessionAuthorization {
     pub ttl: jiff::SignedDuration,
 }
 
+/// Check the complete local controller binding only after proof of possession.
+/// Keep the accepted account status locked through issuance or rotation.
+async fn require_controller(
+    repo: &mut coauth_data::BoxRepository,
+    config: &ArkretConfig,
+    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+) -> Result<ulid::Ulid, AgentAuthRejection> {
+    use arkret_models_kernel::objects::account_status::AccountStatus;
+    use arkret_wire::ReasonCode;
+    use coauth_data::user::{PrincipalDidRepository as _, UserRepository as _};
+    use coauth_data::{AccountStatusLedgerRepository as _, LocalAccountId};
+    let account = &view.controller_account_id;
+    let authority = crate::services::station_trust::owning_station_id_for(config);
+    let binding = repo
+        .principal_did()
+        .get_by_principal_id_and_audience(
+            account.principal_id.as_str(),
+            account.station_id.as_str(),
+        )
+        .await
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?
+        .filter(|binding| binding.account_id == *account)
+        .ok_or(AgentAuthRejection::ProofInvalid)?;
+    // Match publication and the controller gate lock order: ledger, user,
+    // then the exact binding. The first lookup only finds the local account.
+    let local = LocalAccountId::new(binding.user_id.to_string())
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
+    let head = repo
+        .account_status_ledger()
+        .current_for_gate(authority.as_str(), local.as_str())
+        .await
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
+    let user = repo
+        .user()
+        .lookup_for_gate(binding.user_id)
+        .await
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?
+        .ok_or(AgentAuthRejection::ProofInvalid)?;
+    let locked = repo
+        .principal_did()
+        .get_by_principal_id_and_audience_for_gate(
+            account.principal_id.as_str(),
+            account.station_id.as_str(),
+        )
+        .await
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
+    if locked.as_ref() != Some(&binding)
+        || binding.binding_receipt.account_authority_id != authority
+        || binding.accepted_id != account.station_id
+        || head.is_some_and(|head| head.status != user.status)
+    {
+        return Err(AgentAuthRejection::PolicyUnavailable);
+    }
+    let reason = match user.status {
+        AccountStatus::Active if user.deactivated_at.is_some() => ReasonCode::ACCOUNT_DEACTIVATED,
+        AccountStatus::Active if user.locked_at.is_some() => ReasonCode::ACCOUNT_LOCKED,
+        AccountStatus::Active => return Ok(binding.user_id),
+        AccountStatus::SoftLoggedOut => ReasonCode::SOFT_LOGGED_OUT,
+        AccountStatus::Locked => ReasonCode::ACCOUNT_LOCKED,
+        AccountStatus::Suspended => ReasonCode::ACCOUNT_SUSPENDED,
+        AccountStatus::Deactivated => ReasonCode::ACCOUNT_DEACTIVATED,
+        AccountStatus::ErasurePending => ReasonCode::ACCOUNT_ERASED,
+    };
+    Err(AgentAuthRejection::ControllerBlocked(reason))
+}
+
 /// Validate the runtime-key proof used to rotate an existing Agent session.
 /// Unlike initial issuance, refresh preserves the already-materialized scope
 /// and therefore authenticates the current authorization rather than accepting
 /// a new scope request.
-pub(crate) async fn validate_agent_session_refresh_proof<R>(
-    repo: &mut R,
-    rng: &mut (dyn rand_core::RngCore + Send),
+pub(crate) async fn validate_agent_session_refresh_proof(
+    repo: &mut coauth_data::BoxRepository,
     clock: &dyn coauth_data::Clock,
     authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     encrypter: &coauth_keyring::Encrypter,
@@ -148,21 +214,14 @@ pub(crate) async fn validate_agent_session_refresh_proof<R>(
     prior_session_grant: &arkret_identifiers::SessionGrantSecret,
     request: &arkret_models_kernel::session_grant_bodies::AgentSessionGrantRefreshRequestBody,
     proof: &arkret_models_kernel::session_grant_bodies::AgentSessionRefreshProof,
-) -> Result<CurrentAgentAuthorization, AgentSessionProofError>
-where
-    R: RepositoryAccess + ?Sized,
-{
-    use arkret_signatures::proof::{PublicKeyMaterial, verify_detached_ed25519_signature};
-
+) -> Result<(CurrentAgentAuthorization, ulid::Ulid), AgentSessionProofError> {
     let request_digest = &proof.request_canonical_digest;
     let proof_audience = &proof.audience_id;
-    let expires_at = proof.expires_at;
     let signature = Some(proof.signature.trim())
         .filter(|value| !value.is_empty())
         .ok_or(AgentAuthRejection::ProofInvalid)?;
     let verification_method = &proof.verification_method;
-    let now = clock.now();
-    if proof.validate_at(now).is_err() {
+    if proof.validate().is_err() {
         return Err(AgentAuthRejection::ProofInvalid.into());
     }
     if proof_audience.as_str() != prior_claims.audience_id.as_str()
@@ -194,11 +253,40 @@ where
     if authorization_ref != request.agent_key_authorization_ref.as_str() {
         return Err(AgentAuthRejection::ProofInvalid.into());
     }
+    let expected_digest = agent_session_refresh_request_digest(
+        prior_session_grant,
+        &request.agent_account_id,
+        &request.agent_key_authorization_ref,
+        proof_audience,
+        verification_method,
+    )?;
+    if *request_digest != expected_digest {
+        return Err(AgentAuthRejection::ProofInvalid.into());
+    }
+    let message = proof
+        .canonical_signing_bytes()
+        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
+    verify_evaluated_proof(
+        authoritative_agent,
+        &request.agent_account_id,
+        &request.agent_key_authorization_ref,
+        verification_method,
+        &message,
+        signature,
+    )?;
+    if prior_claims.scope_details.as_ref().is_none_or(|scope| {
+        scope.controller_principal_id != authoritative_agent.controller_account_id.principal_id
+    }) {
+        return Err(AgentAuthRejection::ProofInvalid.into());
+    }
+    let controller_user_id = require_controller(repo, arkret_config, authoritative_agent).await?;
+    let now = clock.now();
     let authorization = current_agent_authorization(
         authoritative_agent,
         authorization_ref,
         prior_claims.account_id.principal_id.as_str(),
         verification_method.as_str(),
+        now,
     )?;
     validate_current_agent_key_binding(
         &authorization,
@@ -217,53 +305,10 @@ where
         now,
     )?;
 
-    let expected_digest = agent_session_refresh_request_digest(
-        prior_session_grant,
-        &request.agent_account_id,
-        &request.agent_key_authorization_ref,
-        proof_audience,
-        verification_method,
-    )?;
-    if *request_digest != expected_digest {
-        return Err(AgentAuthRejection::ProofInvalid.into());
-    }
-    let message = proof
-        .canonical_signing_bytes()
-        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let public_key = runtime_public_key_material_from_spec(
-        &authorization.public_key,
-        verification_method.as_str(),
-    )?;
-    if !verify_detached_ed25519_signature(
-        &PublicKeyMaterial::Ed25519Multibase { value: public_key },
-        &message,
-        signature,
-    ) {
-        return Err(AgentAuthRejection::ProofInvalid.into());
-    }
-
-    let won = repo
-        .agent_session_proof_replay()
-        .consume_proof_challenge(
-            rng,
-            clock,
-            NewAgentSessionProofReplay {
-                agent_id: prior_claims.account_id.principal_id.to_string(),
-                authorization_ref: authorization_ref.to_owned(),
-                verification_method: verification_method.to_string(),
-                challenge: request_digest.to_string(),
-                request_canonical_digest: request_digest.to_string(),
-                audience_id: proof_audience.to_string(),
-                proof_expires_at: expires_at,
-                prune_after: expires_at + AGENT_PROOF_REPLAY_GRACE,
-            },
-        )
-        .await
-        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    if !won {
-        return Err(AgentAuthRejection::ProofInvalid.into());
-    }
-    Ok(authorization)
+    // Unlike issue challenges, the inner intent digest stays fixed on a
+    // re-sign. The issuer ledger consumes the full signed request atomically
+    // with the predecessor and distinguishes an exact replay from a fork.
+    Ok((authorization, controller_user_id))
 }
 
 /// Either a fail-closed wire rejection or a structured human-approval request.
@@ -297,14 +342,15 @@ struct AgentScopeRequestInput {
 
 /// Validate an `agent_key_proof` session-grant request. On success returns the
 /// resolved scope material the caller mints the session from.
-pub(crate) fn authenticate_agent_issue_proof(
+pub(crate) async fn authenticate_agent_issue_proof(
+    repo: &mut coauth_data::BoxRepository,
     clock: &dyn coauth_data::Clock,
     url_builder: &coauth_data::UrlBuilder,
     arkret_config: &ArkretConfig,
     encrypter: &coauth_keyring::Encrypter,
     authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
     body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
-) -> Result<(CurrentAgentAuthorization, String), AgentAuthRejection> {
+) -> Result<(CurrentAgentAuthorization, String, ulid::Ulid), AgentAuthRejection> {
     let now = clock.now();
     let proof = &body.proof;
 
@@ -316,17 +362,17 @@ pub(crate) fn authenticate_agent_issue_proof(
     // `proof.verification_method` MUST be present and its DID part MUST equal
     // the agent principal (AUTH-1, fail closed before crypto).
     let verification_method = proof.verification_method.as_str();
-    if let Err(error) = enforce_verification_method_binding(verification_method, agent_id) {
+    if enforce_verification_method_binding(verification_method, agent_id).is_err() {
         tracing::warn!(
             agent_id,
             verification_method,
             "agent_key_proof rejected: verification method principal mismatch"
         );
-        return Err(error);
+        return Err(AgentAuthRejection::ProofInvalid);
     }
     // expiry / audience.
     let expires_at = proof.expires_at;
-    if proof.validate_at(now).is_err() {
+    if proof.validate_structure().is_err() {
         tracing::warn!(agent_id, verification_method, %expires_at, %now, "agent_key_proof rejected: invalid proof structure or time window");
         return Err(AgentAuthRejection::ProofInvalid);
     }
@@ -359,16 +405,26 @@ pub(crate) fn authenticate_agent_issue_proof(
         return Err(AgentAuthRejection::ProofInvalid);
     }
 
-    // The key MUST be authorized by an accepted, unrevoked (and unexpired,
-    // when it declares an `expires_at`)
-    // `ak.agent.key.authorize`. Resolve it by the request's
-    // `agent_key_authorization_ref` (the content-bound authorize Event id).
+    let signed_bytes = proof
+        .canonical_signing_bytes()
+        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
+    verify_evaluated_proof(
+        authoritative_agent,
+        &body.agent_account_id,
+        &body.agent_key_authorization_ref,
+        &proof.verification_method,
+        &signed_bytes,
+        &proof.signature,
+    )?;
     let authorization_ref = body.agent_key_authorization_ref.as_str();
+    let controller_user_id = require_controller(repo, arkret_config, authoritative_agent).await?;
+    let now = clock.now();
     let authorization = current_agent_authorization(
         authoritative_agent,
         authorization_ref,
         agent_id,
         verification_method,
+        now,
     )?;
 
     if let Err(error) = validate_current_agent_key_binding(
@@ -390,34 +446,7 @@ pub(crate) fn authenticate_agent_issue_proof(
         arkret_config,
         now,
     )?;
-    // Verify the SDK-owned closed proof transcript directly. Reconstructing a
-    // parallel shape here previously omitted `proof_kind`, so conforming
-    // clients and this verifier signed different canonical bytes.
-    let signed_bytes = proof
-        .canonical_signing_bytes()
-        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let verification_public_key =
-        runtime_public_key_material_from_spec(&authorization.public_key, verification_method)?;
-    if let Err(error) =
-        verify_proof_signature_bytes(&verification_public_key, &signed_bytes, &proof.signature)
-    {
-        tracing::warn!(
-            agent_id,
-            verification_method,
-            authorization_ref,
-            request_canonical_digest = %proof.request_canonical_digest,
-            "agent_key_proof rejected: detached runtime signature mismatch"
-        );
-        return Err(error);
-    }
-    tracing::debug!(
-        agent_id,
-        verification_method,
-        authorization_ref,
-        "agent_key_proof debug: detached runtime signature accepted"
-    );
-
-    Ok((authorization, agent_key_scope))
+    Ok((authorization, agent_key_scope, controller_user_id))
 }
 
 pub async fn validate_agent_session_proof(
@@ -432,15 +461,20 @@ pub async fn validate_agent_session_proof(
     reservation: &coauth_data::SessionGrantOperation,
     http_client: &reqwest::Client,
 ) -> Result<AgentSessionAuthorization, AgentSessionProofError> {
-    let (authorization, agent_key_scope) = authenticate_agent_issue_proof(
+    let (authorization, agent_key_scope, controller_user_id) = authenticate_agent_issue_proof(
+        repo,
         clock,
         url_builder,
         arkret_config,
         encrypter,
         authoritative_agent,
         body,
-    )?;
+    )
+    .await?;
     let proof = &body.proof;
+    proof
+        .validate_at(clock.now())
+        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let expires_at = proof.expires_at;
     let agent_id = body.agent_account_id.principal_id.as_str();
     let verification_method = proof.verification_method.as_str();
@@ -600,6 +634,7 @@ pub async fn validate_agent_session_proof(
     }
 
     Ok(AgentSessionAuthorization {
+        controller_user_id,
         issuer_window: effective_scope.issuer_window,
         agent_id: body.agent_account_id.principal_id.clone(),
         controller_principal_id,
@@ -624,10 +659,15 @@ fn validate_issuer_signer_evidence_delivery(
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
 ) -> Result<(), AgentAuthRejection> {
     view.current_signer_evidence
+        .as_ref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
         .authenticated_signer_evidence
         .signer_evidence_ref()
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let source = &view.current_key_authorization;
+    let source = view
+        .current_key_authorization
+        .as_deref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
     source
         .validate_shape()
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
@@ -669,7 +709,11 @@ fn validate_issuer_signer_evidence_delivery(
     {
         return Err(AgentAuthRejection::ProofInvalid);
     }
-    let evidence = &view.current_signer_evidence.authenticated_signer_evidence;
+    let evidence = &view
+        .current_signer_evidence
+        .as_ref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
+        .authenticated_signer_evidence;
     let jwk = evidence.public_key_jwk.as_map();
     if evidence.authority_commit_id != commit.commit_id
         || evidence.signer_kind
@@ -692,10 +736,115 @@ pub(crate) struct CurrentAgentAuthorization {
     agent_id: String,
     key_id: String,
     pub(crate) verification_method: String,
-    public_key: serde_json::Value,
+    pub(crate) public_key: serde_json::Value,
     pub(crate) accountable_principal_id: arkret_identifiers::DidCoreId,
     audience: Vec<String>,
     pub(crate) expires_at: Option<arkret_canonical::Timestamp>,
+}
+
+/// Verify possession against the exact evaluated instance, including historical
+/// instances. Never disclose lifecycle or loss of authority before this check.
+fn verify_evaluated_proof(
+    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    account: &arkret_wire::AccountId,
+    event: &arkret_identifiers::EventId,
+    method: &arkret_wire::DidUrl,
+    message: &[u8],
+    signature: &str,
+) -> Result<(), AgentAuthRejection> {
+    view.validate_for_request(Some(event))
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
+    let row = view
+        .evaluated_authorization
+        .as_ref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
+    if &view.agent_account_id != account || row.verification_method.as_ref() != Some(method) {
+        return Err(AgentAuthRejection::ProofInvalid);
+    }
+    let key = serde_json::to_value(
+        row.public_key
+            .as_ref()
+            .ok_or(AgentAuthRejection::ProofInvalid)?,
+    )
+    .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
+    let material = runtime_public_key_material_from_spec(&key, method.as_str())?;
+    verify_proof_signature_bytes(&material, message, signature)
+}
+
+/// A missing historical view is an authority denial only if a previously
+/// committed checkpoint can authenticate the original runtime key.
+pub(crate) fn verify_retained_refresh_key(
+    checkpoint: Option<&Value>,
+    request: &arkret_models_kernel::session_grant_bodies::AgentSessionGrantRefreshRequestBody,
+) -> Result<(), AgentAuthRejection> {
+    let proof = &request.agent_session_refresh_proof;
+    let checkpoint = checkpoint.ok_or(AgentAuthRejection::ProofInvalid)?;
+    if checkpoint
+        .get("agent_key_authorization_ref")
+        .and_then(Value::as_str)
+        != Some(request.agent_key_authorization_ref.as_str())
+        || checkpoint
+            .get("verification_method")
+            .and_then(Value::as_str)
+            != Some(proof.verification_method.as_str())
+    {
+        return Err(AgentAuthRejection::ProofInvalid);
+    }
+    let material = runtime_public_key_material_from_spec(
+        checkpoint
+            .get("runtime_public_key")
+            .ok_or(AgentAuthRejection::ProofInvalid)?,
+        proof.verification_method.as_str(),
+    )?;
+    let message = proof
+        .canonical_signing_bytes()
+        .map_err(|_| AgentAuthRejection::ProofInvalid)?;
+    verify_proof_signature_bytes(&material, &message, proof.signature.as_str())
+}
+
+fn require_live_instance(
+    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    authorization_ref: &str,
+    now: arkret_canonical::Timestamp,
+) -> Result<(), AgentAuthRejection> {
+    use arkret_models_collaboration::agent_operations::{
+        AgentIssuerAuthorizationStatus as Status, AgentLifecycleState,
+    };
+    let row = view
+        .evaluated_authorization
+        .as_ref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
+    if row.authorization_event_id.as_str() != authorization_ref {
+        return Err(AgentAuthRejection::PolicyUnavailable);
+    }
+    if row.status == Status::Unknown {
+        return Err(AgentAuthRejection::ProofInvalid);
+    }
+    match view.lifecycle {
+        AgentLifecycleState::Active => {}
+        AgentLifecycleState::Paused => return Err(AgentAuthRejection::AgentPaused),
+        AgentLifecycleState::Deactivated => return Err(AgentAuthRejection::AgentDeactivated),
+    }
+    match row.status {
+        Status::Unknown => Err(AgentAuthRejection::ProofInvalid),
+        Status::Revoked => Err(AgentAuthRejection::AgentKeyRevoked),
+        Status::GenerationFenced => Err(AgentAuthRejection::AgentKeyGenerationFenced),
+        Status::Superseded => Err(AgentAuthRejection::AgentKeyUnauthorized),
+        Status::Expired => Err(AgentAuthRejection::AgentKeyAuthorizationExpired),
+        Status::Current => {
+            if row.accepted_at.is_none_or(|accepted| now < accepted) {
+                return Err(AgentAuthRejection::PolicyUnavailable);
+            }
+            if now
+                >= row
+                    .effective_expires_at
+                    .ok_or(AgentAuthRejection::PolicyUnavailable)?
+            {
+                return Err(AgentAuthRejection::AgentKeyAuthorizationExpired);
+            }
+            Ok(())
+        }
+    }
 }
 
 pub(crate) fn current_agent_authorization(
@@ -703,10 +852,15 @@ pub(crate) fn current_agent_authorization(
     authorization_ref: &str,
     agent_id: &str,
     method: &str,
+    now: arkret_canonical::Timestamp,
 ) -> Result<CurrentAgentAuthorization, AgentAuthRejection> {
-    validate_issuer_signer_evidence_delivery(view)?;
+    require_live_instance(view, authorization_ref, now)?;
+    validate_issuer_signer_evidence_delivery(view)
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
     let event = view
         .current_key_authorization
+        .as_deref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
         .reducer_input()
         .ok_or(AgentAuthRejection::ProofInvalid)?;
     let payload =
@@ -730,7 +884,11 @@ pub(crate) fn current_agent_authorization(
         public_key,
         accountable_principal_id: payload.accountable_principal_id.clone(),
         audience: payload.audience.clone(),
-        expires_at: payload.expires_at,
+        expires_at: Some(
+            view.current_effective_expires_at
+                .filter(|cutoff| payload.expires_at.is_none_or(|expiry| *cutoff <= expiry))
+                .ok_or(AgentAuthRejection::PolicyUnavailable)?,
+        ),
     })
 }
 
@@ -745,6 +903,8 @@ fn validate_current_agent_key_binding(
     validate_issuer_signer_evidence_delivery(view)?;
     let event = view
         .current_key_authorization
+        .as_deref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
         .reducer_input()
         .ok_or(AgentAuthRejection::ProofInvalid)?;
     let payload =
@@ -786,11 +946,6 @@ fn validate_agent_key_authorization_binding(
     verification_method: &str,
     audience: &str,
 ) -> Result<(), AgentAuthRejection> {
-    // `expires_at` is optional: absent means the authorization never expires
-    // by time and stays valid until revoked (key-management §3.6.1). An
-    // elapsed declared expiry is a dedicated rejection so the runtime can
-    // tell "prompt the controller to re-authorize" apart from a proof
-    // construction failure (`proof_invalid`).
     if let Some(expires_at) = authorization.expires_at
         && expires_at <= now
     {
@@ -822,6 +977,8 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
     validate_issuer_signer_evidence_delivery(view)?;
     let current_event = view
         .current_key_authorization
+        .as_deref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
         .reducer_input()
         .ok_or(AgentAuthRejection::ProofInvalid)?;
     let current_payload =
@@ -829,7 +986,11 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
             current_event,
         )
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let evidence = &view.current_signer_evidence.authenticated_signer_evidence;
+    let evidence = &view
+        .current_signer_evidence
+        .as_ref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
+        .authenticated_signer_evidence;
     let controller_account_id = current_event
         .executed_by
         .as_ref()
@@ -851,7 +1012,11 @@ pub(crate) fn validate_authoritative_agent_session_evidence(
             current_event,
         )
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let commit = view.current_key_authorization.commit();
+    let commit = view
+        .current_key_authorization
+        .as_deref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
+        .commit();
     if !arkret_wire::ProtocolTimeToleranceScenario::AgentSigned
         .accepts_at(commit.signature.created_at, now)
         || !arkret_wire::ProtocolTimeToleranceScenario::AgentCommitted
@@ -931,21 +1096,13 @@ use scope::*;
 
 /// Resolve the current reducer-stamped agent lifecycle state from a configured
 /// Station. Missing or unreachable authority fails closed.
-pub(super) async fn fetch_authoritative_agent_view(
+pub(crate) async fn fetch_authoritative_agent_view(
     http_client: &reqwest::Client,
     arkret_config: &ArkretConfig,
     keyring: &coauth_keyring::Keyring,
     agent_id: &str,
-) -> Result<
-    (
-        arkret_models_collaboration::agent_operations::AgentIssuerView,
-        coauth_config::StationConfig,
-    ),
-    AgentAuthRejection,
-> {
-    let server = arkret_config
-        .owning_station()
-        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
+    authorization: &arkret_identifiers::EventId,
+) -> Result<arkret_models_collaboration::agent_operations::AgentIssuerView, AgentAuthRejection> {
     let agent_id = arkret_identifiers::DidCoreId::new(agent_id.to_owned())
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
     let client = crate::services::peer_protocol_client::PeerProtocolClient::new_for_owning_station(
@@ -955,17 +1112,21 @@ pub(super) async fn fetch_authoritative_agent_view(
     )
     .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
     let view = client
-        .get_agent_projection(&agent_id)
+        .get_agent_projection(&agent_id, authorization)
         .await
         .map_err(|error| match error {
+            crate::services::peer_protocol_client::PeerProtocolClientError::Status {
+                status: 429,
+                ..
+            } => AgentAuthRejection::AuthorityRateLimited,
             crate::services::peer_protocol_client::PeerProtocolClientError::Status {
                 status: 404,
                 ..
             } => AgentAuthRejection::ProofInvalid,
             crate::services::peer_protocol_client::PeerProtocolClientError::Status {
-                status: 409 | 412,
+                status: 403,
                 problem: Some(problem),
-            } if problem.code() == arkret_wire::ErrorCode::FAILED_PRECONDITION
+            } if problem.code() == arkret_wire::ErrorCode::CAPABILITY_DENIED
                 && problem
                     .extensions
                     .get("reason_code")
@@ -976,98 +1137,28 @@ pub(super) async fn fetch_authoritative_agent_view(
             }
             _ => AgentAuthRejection::PolicyUnavailable,
         })?;
-    Ok((view, server.clone()))
-}
-
-pub async fn enforce_authoritative_agent_lifecycle(
-    http_client: &reqwest::Client,
-    arkret_config: &ArkretConfig,
-    keyring: &coauth_keyring::Keyring,
-    agent_id: &str,
-) -> Result<arkret_models_collaboration::agent_operations::AgentIssuerView, AgentAuthRejection> {
-    let (view, _) =
-        fetch_authoritative_agent_view(http_client, arkret_config, keyring, agent_id).await?;
-    // Session issuance is governed only by the controller lifecycle intent axis
-    // (key-management.md §3.6.1). The orthogonal runtime_state readiness axis is
-    // never a session gate; an agent that holds no active key simply cannot
-    // produce a valid agent_key_proof.
-    match view.lifecycle {
-        arkret_models_collaboration::agent_operations::AgentLifecycleState::Active => Ok(view),
-        arkret_models_collaboration::agent_operations::AgentLifecycleState::Paused => {
-            Err(AgentAuthRejection::AgentPaused)
-        }
-        arkret_models_collaboration::agent_operations::AgentLifecycleState::Deactivated => {
-            Err(AgentAuthRejection::AgentDeactivated)
-        }
-    }
+    Ok(view)
 }
 
 #[cfg(test)]
-pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
+pub(crate) fn test_issuer_view(status: &str, station: &str) -> serde_json::Value {
     use arkret_models_collaboration::agent_operations::{
-        AgentGetResponseBody, AgentIssuerProjectionKind, AgentIssuerView, AgentLifecycleState,
-        AgentVerifiedBirth, KeyStateCurrentSignerEvidence,
+        AgentGetResponseBody, AgentIssuerAuthorizationStatus, AgentIssuerEvaluatedAuthorization,
+        AgentIssuerProjectionKind, AgentIssuerView, AgentLifecycleState, AgentVerifiedBirth,
     };
     let agent_id = arkret_identifiers::DidCoreId::new("ak:did_core:web:agent.example").unwrap();
     let controller_id =
         arkret_identifiers::DidCoreId::new("ak:did_core:web:controller.example").unwrap();
-    let station_id = arkret_identifiers::DidCoreId::new("ak:did_core:web:station.example").unwrap();
-    let realm_id =
-        arkret_wire::RealmId::new("ak:realm:Aa0HGvOq8Bsl1PLw19X-9sJ3Zdu6M7N-HDm-MebQoQcG").unwrap();
+    let station_id = arkret_identifiers::DidCoreId::new(station).unwrap();
+    let genesis_event_ref =
+        arkret_identifiers::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [12; 32]);
+    let realm_id = arkret_wire::RealmId::from_event_id(&genesis_event_ref);
     let control_commit_id = arkret_identifiers::StreamCommitId::from_digest([42; 32]);
     let auth_event_ref =
-        arkret_identifiers::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [7; 32]);
-    let method = arkret_wire::DidUrl::new("did:web:agent.example#runtime-1").unwrap();
-    let jwk = arkret_signatures::jwk::JsonWebKey::ed25519(
-        arkret_wire::Base64UrlString::new("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").unwrap(),
-    );
-    let evidence =
-        arkret_models_identity::authenticated_signer_resolution_evidence::build_agent_signer_evidence(
-            agent_id.clone(),
-            method,
-            serde_json::from_value(serde_json::to_value(jwk).unwrap()).unwrap(),
-            control_commit_id.clone(),
-            arkret_canonical::Timestamp::now(),
-        )
-        .unwrap();
-    let _evidence_ref = evidence.signer_evidence_ref().unwrap();
-    let mut auth_event = arkret_wire::test_support::raw_event_for_actor_at(
-        arkret_wire::EventKind::AgentKeyAuthorize.as_str(),
-        arkret_wire::ScopeRef::Realm {
-            realm_id: realm_id.clone(),
-        },
-        arkret_wire::ActorId::account(arkret_wire::AccountId::new(
-            agent_id.clone(),
-            station_id.clone(),
-        )),
-        serde_json::json!({"ok": true}),
-        arkret_canonical::Timestamp::now(),
-    )
-    .unwrap();
-    auth_event.event_id = auth_event_ref.clone();
+        arkret_identifiers::EventId::new("ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK")
+            .unwrap();
     let sample_hash = |seed: u8| {
         arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&seed).unwrap()).unwrap()
-    };
-    let commit = arkret_wire::StreamCommit {
-        commit_id: control_commit_id.clone(),
-        stream_ref: arkret_wire::StreamRef::Realm {
-            realm_id: realm_id.clone(),
-        },
-        stream_position: 1,
-        previous_commit_ref: Some(arkret_wire::StreamCommitId::from_digest([1; 32])),
-        governance_generation: 0,
-        event_ref: auth_event_ref.clone(),
-        authority_ref: arkret_wire::StreamCommitAuthorityRef::GenesisOrChangeEvent(auth_event_ref),
-        committed_at: arkret_canonical::Timestamp::now(),
-        producer_signer_fact_digest: Some(sample_hash(9)),
-        signature: arkret_wire::DetachedObjectSignature {
-            verification_method: arkret_wire::DidUrl::new(
-                "did:web:station.example#station-signing".to_owned(),
-            )
-            .unwrap(),
-            created_at: arkret_canonical::Timestamp::now(),
-            signature: arkret_wire::Base64UrlString::new("A".repeat(86)).unwrap(),
-        },
     };
     let lifecycle: AgentLifecycleState = serde_json::from_value(serde_json::json!(status)).unwrap();
     serde_json::to_value(AgentGetResponseBody::Issuer(Box::new(AgentIssuerView {
@@ -1077,24 +1168,23 @@ pub(crate) fn test_issuer_view(status: &str) -> serde_json::Value {
         principal_control_realm_id: realm_id,
         control_commit_id,
         lifecycle,
-        current_key_authorization: Box::new(arkret_wire::CommittedEventView::Full(
-            arkret_wire::CommittedEventFullView {
-                commit,
-                event: auth_event,
-            },
-        )),
-        current_signer_evidence: KeyStateCurrentSignerEvidence {
-            authenticated_signer_evidence: evidence,
-        },
+        current_key_authorization: None,
+        current_signer_evidence: None,
+        current_effective_expires_at: None,
+        evaluated_authorization: Some(AgentIssuerEvaluatedAuthorization {
+            authorization_event_id: auth_event_ref,
+            status: AgentIssuerAuthorizationStatus::Unknown,
+            verification_method: None,
+            public_key: None,
+            accepted_at: None,
+            effective_expires_at: None,
+        }),
         verified_birth: AgentVerifiedBirth {
             provision_event_ref: arkret_identifiers::EventId::from_digest(
                 arkret_canonical::DigestSuite::Sha256,
                 [11; 32],
             ),
-            genesis_event_ref: arkret_identifiers::EventId::from_digest(
-                arkret_canonical::DigestSuite::Sha256,
-                [12; 32],
-            ),
+            genesis_event_ref,
             requested_scope_digest: sample_hash(13),
         },
     })))

@@ -52,6 +52,23 @@ pub async fn issue_session_grant_endpoint(
             )
         })?;
     body.validate().map_err(|error| {
+        // A well-formed proof bound to a different resource or signer is an
+        // authentication failure. Never expose the principal or a lifecycle
+        // distinction when rejecting the binding before issuer lookup.
+        if let SessionGrantRequestBody::Agent(agent) = &body {
+            let principal =
+                arkret_identity::verification_method_did(agent.proof.verification_method.as_str())
+                    .ok()
+                    .and_then(|did| arkret_identifiers::project_did_to_core_id(&did).ok());
+            if agent.agent_account_id.station_id != agent.proof.audience_id
+                || principal.as_ref() != Some(&agent.agent_account_id.principal_id)
+                || agent
+                    .canonical_request_digest()
+                    .is_ok_and(|digest| digest != agent.proof.request_canonical_digest)
+            {
+                return grant_proof_invalid("invalid Agent session proof binding");
+            }
+        }
         ArkretRouteError::coded(
             StatusCode::UNPROCESSABLE_ENTITY,
             arkret_wire::ErrorCode::SCHEMA_VIOLATION,
@@ -135,20 +152,15 @@ fn grant_proof_invalid(message: impl Into<String>) -> ArkretRouteError {
     }
 }
 
-fn agent_session_rejection(
+pub(super) fn agent_session_rejection(
     rejection: crate::handlers::account::agents::AgentAuthRejection,
 ) -> ArkretRouteError {
-    match rejection.reason_code() {
-        Some(reason) => ArkretRouteError::CodedDetailed {
-            status: rejection.http_status(),
-            code: rejection.code(),
-            message: rejection.code().to_owned(),
-            details: vec![("reason_code", serde_json::Value::String(reason.to_owned()))],
-        },
-        None => {
-            ArkretRouteError::coded(rejection.http_status(), rejection.code(), rejection.code())
-        }
-    }
+    // Let the registry project the exact reason to its code and recovery class.
+    ArkretRouteError::coded(
+        rejection.http_status(),
+        rejection.reason_code().unwrap_or(rejection.code()),
+        rejection.code(),
+    )
 }
 
 fn require_agent_request_binding(

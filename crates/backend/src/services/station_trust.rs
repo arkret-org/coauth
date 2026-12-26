@@ -717,7 +717,7 @@ pub(crate) async fn verify_status_receipt(
     target: &StationConfig,
     enrollment: &StationTrustEnrollment,
     receipt: &arkret_models_kernel::account_status::AccountStatusReceipt,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<arkret_models_identity::W3cDidDocument> {
     anyhow::ensure!(
         enrollment.name == target.name
             && enrollment.service_id == receipt.receiver_id
@@ -755,7 +755,7 @@ pub(crate) async fn verify_status_receipt(
     let key =
         arkret_identity::resolve_verification_method_key_from_document(&document, method.as_str())?;
     arkret_signatures::account_status::verify_account_status_receipt(receipt, &key.public_key)?;
-    Ok(())
+    Ok(document)
 }
 
 /// Failure of automatic enrollment or explicit replacement.

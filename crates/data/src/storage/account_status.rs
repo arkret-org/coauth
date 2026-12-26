@@ -1,6 +1,7 @@
 //! Durable Account Authority issuer ledger.
 
 use arkret_models_kernel::account_status::{AccountStatusReceipt, AccountStatusRecord};
+use arkret_models_kernel::governance::erasure::AccountErasureAffectedPeerSnapshot;
 
 use crate::{LocalAccountId, repository_impl};
 
@@ -53,6 +54,19 @@ repository_impl! {
             &mut self,
             receipt: &AccountStatusReceipt,
         ) -> Result<(), Self::Error>;
+
+        /// Bind one authenticated complete home snapshot to the original acceptance.
+        async fn seal_erasure_peers(
+            &mut self,
+            snapshot: &AccountErasureAffectedPeerSnapshot,
+        ) -> Result<(), Self::Error>;
+
+        /// Read the sealed snapshot only in the matching home partition.
+        async fn erasure_peers(
+            &mut self,
+            record_id: &str,
+            home: &str,
+        ) -> Result<Option<AccountErasureAffectedPeerSnapshot>, Self::Error>;
 
         /// Read the original private source retained with this exact record.
         async fn issuer_source(

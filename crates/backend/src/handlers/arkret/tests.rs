@@ -1525,10 +1525,12 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
     let station = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/_arkret/self/agents/ak:did_core:web:agent.example"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(crate::handlers::account::agents::test_issuer_view("active")),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            crate::handlers::account::agents::test_issuer_view(
+                "active",
+                "ak:did_core:web:session-grant-static.test",
+            ),
+        ))
         .mount(&station)
         .await;
     state.arkret_config.stations[0].endpoint = station.uri().parse().unwrap();

@@ -18,6 +18,7 @@ diesel::table! {
         record_id -> Text,
         destination_id -> Text,
         receipt -> Jsonb,
+        affected_peer_snapshot -> Nullable<Jsonb>,
     }
 }
 

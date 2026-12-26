@@ -80,10 +80,11 @@ mod agent_auth_error_matrix_tests {
     }
 
     #[test]
-    fn accountability_grant_missing_renders_as_failed_precondition() {
+    fn accountability_grant_missing_renders_as_capability_denied() {
         let err = AgentAuthRejection::AccountabilityGrantMissing;
         assert_eq!(err.reason_code(), Some("accountability_grant_missing"));
-        assert_eq!(err.http_status(), http::StatusCode::BAD_REQUEST);
+        assert_eq!(err.http_status(), http::StatusCode::FORBIDDEN);
+        assert_eq!(err.code(), arkret_wire::ErrorCode::CAPABILITY_DENIED);
     }
 
     #[test]
@@ -93,7 +94,11 @@ mod agent_auth_error_matrix_tests {
             err.reason_code(),
             Some(arkret_wire::ReasonCode::AGENT_KEY_AUTHORIZATION_EXPIRED)
         );
-        assert_eq!(err.http_status(), http::StatusCode::UNAUTHORIZED);
+        assert_eq!(err.http_status(), http::StatusCode::FORBIDDEN);
+        assert_eq!(
+            err.code(),
+            arkret_wire::ErrorCode::ENDPOINT_REVOKED_OR_FENCED
+        );
         assert_ne!(
             err.reason_code(),
             AgentAuthRejection::ProofInvalid.reason_code(),

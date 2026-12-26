@@ -36,19 +36,12 @@ pub(crate) fn require_current_authority_fresh(
 
 pub(crate) fn current_agent_key_expiry(
     view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
-) -> Result<Option<Timestamp>, ArkretRouteError> {
-    view.current_key_authorization
-        .reducer_input()
-        .and_then(|event| {
-            arkret_models_collaboration::events_payloads::agent::AgentKeyAuthorizePayload::try_from(
-                event,
-            )
-            .ok()
-        })
-        .map(|key| key.expires_at)
-        .ok_or_else(|| {
-            ArkretRouteError::Unauthorized("current Agent runtime-key source is unavailable".into())
-        })
+) -> Result<Timestamp, ArkretRouteError> {
+    view.current_effective_expires_at.ok_or_else(|| {
+        super::issue::agent_session_rejection(
+            crate::handlers::account::agents::AgentAuthRejection::PolicyUnavailable,
+        )
+    })
 }
 
 /// Upper bound of this request's real current qualification, not a portable
@@ -164,34 +157,31 @@ pub(crate) async fn acquire_current_replay_authority(
         } => {
             let http_client = depot.http_client()?;
             let keyring = depot.keyring()?;
-            let view = crate::handlers::account::agents::enforce_authoritative_agent_lifecycle(
+            let view = crate::handlers::account::agents::fetch_authoritative_agent_view(
                 &http_client,
                 &config,
                 &keyring,
                 agent_id.as_str(),
+                agent_key_authorization_ref,
             )
             .await
-            .map_err(|rejection| {
-                ArkretRouteError::coded(rejection.http_status(), rejection.code(), rejection.code())
-            })?;
-            let key_expiry = current_agent_key_expiry(&view)?;
-            if key_expiry.is_some_and(|expiry| expiry <= now) {
+            .map_err(super::issue::agent_session_rejection)?;
+            if view.agent_account_id != grant.metadata.account_id
+                || controller != Some(&view.controller_account_id.principal_id)
+            {
                 return Err(ArkretRouteError::Unauthorized(
-                    "replay Agent runtime key has expired".into(),
+                    "agent account binding changed".into(),
                 ));
-            }
-            if let Some(expiry) = key_expiry {
-                valid_until = valid_until.min(expiry);
             }
             let retained = crate::handlers::account::agents::current_agent_authorization(
                 &view,
                 agent_key_authorization_ref.as_str(),
                 agent_id.as_str(),
                 verification_method.as_str(),
+                crate::handlers::make_clock().now(),
             )
-            .map_err(|error| {
-                ArkretRouteError::coded(error.http_status(), error.code(), error.code())
-            })?;
+            .map_err(super::issue::agent_session_rejection)?;
+            valid_until = valid_until.min(current_agent_key_expiry(&view)?);
             crate::handlers::account::agents::validate_authoritative_agent_session_evidence(
                 &retained,
                 &view,
@@ -200,9 +190,7 @@ pub(crate) async fn acquire_current_replay_authority(
                 &config,
                 now,
             )
-            .map_err(|error| {
-                ArkretRouteError::coded(error.http_status(), error.code(), error.code())
-            })?;
+            .map_err(super::issue::agent_session_rejection)?;
             // §6.2 replays the stored outcome for its still-authorized holder.
             // Fresh issue and refresh qualify the content ceiling at their own cut.
         }

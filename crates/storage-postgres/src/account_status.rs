@@ -1,6 +1,7 @@
 //! PostgreSQL Account Authority issuer ledger.
 
 use arkret_models_kernel::account_status::{AccountStatusReceipt, AccountStatusRecord};
+use arkret_models_kernel::governance::erasure::AccountErasureAffectedPeerSnapshot;
 use async_trait::async_trait;
 use coauth_data::{AccountStatusAppendOutcome, AccountStatusLedgerRepository, LocalAccountId};
 use diesel::prelude::*;
@@ -234,6 +235,79 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             }
         }
         Ok(())
+    }
+
+    async fn seal_erasure_peers(
+        &mut self,
+        snapshot: &AccountErasureAffectedPeerSnapshot,
+    ) -> Result<(), Self::Error> {
+        use crate::schema::account_status_delivery_receipts as deliveries;
+        let manifest = &snapshot.manifest;
+        let id = manifest.account_status_record_id.as_str();
+        let home = manifest.account_id.station_id.as_str();
+        let (receipt, existing) = deliveries::table
+            .find((id, home))
+            .select((deliveries::receipt, deliveries::affected_peer_snapshot))
+            .for_update()
+            .first::<(serde_json::Value, Option<serde_json::Value>)>(self.conn)
+            .await?;
+        let receipt: AccountStatusReceipt = serde_json::from_value(receipt)?;
+        let original = account_status_records::table
+            .filter(account_status_records::record_id.eq(id))
+            .select(account_status_records::record)
+            .first::<serde_json::Value>(self.conn)
+            .await?;
+        let record = Self::decode(original)?;
+        receipt
+            .validate_for_record(&record)
+            .map_err(DatabaseError::to_invalid_operation)?;
+        manifest
+            .validate_for_record(&record, receipt.accepted_at)
+            .map_err(DatabaseError::to_invalid_operation)?;
+        snapshot
+            .validate()
+            .map_err(DatabaseError::to_invalid_operation)?;
+        let value = serde_json::to_value(snapshot)?;
+        if let Some(existing) = existing {
+            return if existing == value {
+                Ok(())
+            } else {
+                Err(DatabaseError::invalid_operation())
+            };
+        }
+        diesel::update(deliveries::table.find((id, home)))
+            .set(deliveries::affected_peer_snapshot.eq(Some(value)))
+            .execute(self.conn)
+            .await?;
+        Ok(())
+    }
+
+    async fn erasure_peers(
+        &mut self,
+        record_id: &str,
+        home: &str,
+    ) -> Result<Option<AccountErasureAffectedPeerSnapshot>, Self::Error> {
+        use crate::schema::account_status_delivery_receipts as deliveries;
+        let stored = deliveries::table
+            .find((record_id, home))
+            .select(deliveries::affected_peer_snapshot)
+            .first::<Option<serde_json::Value>>(self.conn)
+            .await
+            .optional()?
+            .flatten();
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        let snapshot: AccountErasureAffectedPeerSnapshot = serde_json::from_value(stored)?;
+        snapshot
+            .validate()
+            .map_err(DatabaseError::to_invalid_operation)?;
+        if snapshot.manifest.account_status_record_id.as_str() != record_id
+            || snapshot.manifest.account_id.station_id.as_str() != home
+        {
+            return Err(DatabaseError::invalid_operation());
+        }
+        Ok(Some(snapshot))
     }
 
     async fn append_with_issuer_source(

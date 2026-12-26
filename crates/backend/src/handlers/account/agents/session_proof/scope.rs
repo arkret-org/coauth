@@ -144,6 +144,8 @@ pub(super) async fn station_content_authority(
     use crate::services::peer_protocol_client::InternalAuthorityChannel;
     let source = view
         .current_key_authorization
+        .as_deref()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?
         .reducer_input()
         .ok_or(AgentAuthRejection::ProofInvalid)?;
     let payload =

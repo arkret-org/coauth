@@ -932,7 +932,7 @@ async fn federated_handoff_exchange_failure_keeps_durable_fence() {
     let problem: arkret_wire::problem_details::Problem = retry.json();
     assert_eq!(
         problem.diagnostic_code(),
-        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE
+        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(
         table_count(&state, "account_handoff_creation_attempts").await,

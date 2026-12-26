@@ -218,7 +218,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
             repo.cancel().await?;
             enrollment.context("account-status receiver is no longer enrolled")?
         };
-        crate::services::station_trust::verify_status_receipt(
+        let home_document = crate::services::station_trust::verify_status_receipt(
             &self.http_client,
             target,
             &enrollment,
@@ -227,7 +227,37 @@ impl ConnectorAdmin for DbConnectorAdmin {
         .await?;
         let mut repo = self.repository_factory.create().await?;
         repo.account_status_ledger().retain_receipt(receipt).await?;
+        let record = request.body().record();
+        let needs_snapshot = record.status
+            == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending
+            && repo
+                .account_status_ledger()
+                .erasure_peers(
+                    record.account_status_record_id.as_str(),
+                    destination_id.as_str(),
+                )
+                .await?
+                .is_none();
         repo.save().await?;
+        if needs_snapshot {
+            // Replaying this durable publication resumes a missing snapshot.
+            // Keep network reads outside the receipt transaction. A partial
+            // page set is never a deliverable peer list.
+            let snapshot = client
+                .erasure_peer_snapshot(record, receipt.accepted_at, &home_document)
+                .await
+                .inspect_err(|error| {
+                    tracing::warn!(%error, "erasure peer snapshot unavailable or invalid");
+                })?;
+            let mut repo = self.repository_factory.create().await?;
+            repo.account_status_ledger()
+                .seal_erasure_peers(&snapshot)
+                .await
+                .inspect_err(|error| {
+                    tracing::error!(%error, "failed to seal immutable erasure peer snapshot");
+                })?;
+            repo.save().await?;
+        }
         Ok(outcome)
     }
 
@@ -259,7 +289,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
             .context("owning Station identity is unavailable or stale")?;
         let identity = arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding {
             source_id,
-            destination_id,
+            destination_id: destination_id.clone(),
         };
         let client = crate::services::peer_protocol_client::PeerProtocolClient::new(
             target,
@@ -270,8 +300,9 @@ impl ConnectorAdmin for DbConnectorAdmin {
             signing.source_trust_domain.clone(),
         )?;
         let receipt_id = account_erasure_receipt_id(
+            &destination_id,
             request.triggering_status_record_id(),
-            ErasureStorageBoundary::AccountPrivateStore,
+            request.storage_boundary(),
         );
         let package = match client.get_erasure_receipt(&receipt_id).await {
             Ok(resource) => resource,
@@ -280,7 +311,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
         };
         package.validate_bindings()?;
         anyhow::ensure!(
-            package.receipt.receipt_id == receipt_id,
+            package.receipt.issuer_id == destination_id && package.receipt.receipt_id == receipt_id,
             "receipt id mismatch"
         );
         anyhow::ensure!(
@@ -295,22 +326,33 @@ impl ConnectorAdmin for DbConnectorAdmin {
                 && package.receipt.subject.subject_ref == request.principal_id().as_str(),
             "receipt principal subject mismatch"
         );
+        let scope = package.receipt.scope.as_ref().ok_or_else(|| {
+            anyhow::anyhow!("the owning station must supply an account-private execution receipt")
+        })?;
         anyhow::ensure!(
-            package.receipt.scope.storage_boundary == ErasureStorageBoundary::AccountPrivateStore,
+            package
+                .receipt
+                .applicable_storage_boundaries
+                .contains(&ErasureStorageBoundary::AccountPrivateStore)
+                && scope.storage_boundary == request.storage_boundary(),
             "receipt storage boundary mismatch"
         );
         anyhow::ensure!(
-            package.receipt.scope.service_scope.as_deref()
-                == Some("account_status.erasure_execution"),
+            scope.service_scope.as_deref() == Some("account_status.erasure_execution"),
             "receipt service scope mismatch"
         );
         anyhow::ensure!(
-            package.receipt.scope.target_refs.is_none(),
+            scope.target_refs.is_none() && scope.realm_id.is_none(),
             "principal erasure requires an unqualified target scope"
         );
         anyhow::ensure!(
-            !request.account_id().trim().is_empty(),
-            "account id is empty"
+            request.account_id()
+                == arkret_wire::AccountId::new(
+                    request.principal_id().clone(),
+                    destination_id.clone()
+                )
+                .to_string(),
+            "account id differs from the owning station and principal"
         );
         let mut repo = self.repository_factory.read().await?;
         let resolver =

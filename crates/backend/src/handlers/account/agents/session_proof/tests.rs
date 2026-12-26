@@ -140,19 +140,26 @@ fn test_account_authority_keyring() -> coauth_keyring::Keyring {
 async fn lifecycle_config(status: &str) -> (MockServer, ArkretConfig) {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(header("source-service-id", "ak:did_core:web:coland.test"))
+        .and(header("source-service-id", "ak:did_core:web:issuer.test"))
         .and(header(
             "destination-service-id",
             "ak:did_core:web:coland.test",
         ))
+        .and(wiremock::matchers::query_param(
+            "authorization_event_id",
+            "ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK",
+        ))
         .and(header_exists("signature-input"))
         .and(header_exists("signature"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(test_issuer_view(status)))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(test_issuer_view(status, "ak:did_core:web:coland.test")),
+        )
         .mount(&server)
         .await;
     let mut config = ArkretConfig {
         runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
-            "did:web:coland.test",
+            "did:web:issuer.test",
         ),
         trust_domain: Some("ak:trust_domain:authority.test".to_owned()),
         ..Default::default()
@@ -164,6 +171,8 @@ async fn lifecycle_config(status: &str) -> (MockServer, ArkretConfig) {
         embedded_webvh_registration_bearer: None,
         trust_domain: Some("ak:trust_domain:coland.test".to_owned()),
     });
+    crate::services::station_trust::shared()
+        .insert_for_test(&config.stations[0].endpoint, "ak:did_core:web:coland.test");
     (server, config)
 }
 
@@ -171,38 +180,88 @@ async fn lifecycle_config(status: &str) -> (MockServer, ArkretConfig) {
 async fn authoritative_lifecycle_fail_closed() {
     let client = reqwest::Client::new();
     let keyring = test_account_authority_keyring();
-    let (_active_server, active) = lifecycle_config("active").await;
-    enforce_authoritative_agent_lifecycle(
-        &client,
-        &active,
-        &keyring,
-        "ak:did_core:web:agent.example",
-    )
-    .await
-    .expect("active agent accepts");
-
-    let (_paused_server, paused) = lifecycle_config("paused").await;
-    assert_eq!(
-        enforce_authoritative_agent_lifecycle(
+    let event =
+        arkret_identifiers::EventId::new("ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK")
+            .unwrap();
+    for status in ["active", "paused"] {
+        let (_server, config) = lifecycle_config(status).await;
+        let view = fetch_authoritative_agent_view(
             &client,
-            &paused,
+            &config,
             &keyring,
             "ak:did_core:web:agent.example",
+            &event,
         )
         .await
-        .expect_err("paused agent rejects"),
-        AgentAuthRejection::AgentPaused
-    );
+        .unwrap();
+        assert_eq!(
+            require_live_instance(&view, event.as_str(), arkret_canonical::Timestamp::now()),
+            Err(AgentAuthRejection::ProofInvalid)
+        );
+    }
     assert_eq!(
-        enforce_authoritative_agent_lifecycle(
+        fetch_authoritative_agent_view(
             &client,
             &ArkretConfig::default(),
             &keyring,
             "ak:did_core:web:agent.example",
+            &event
         )
         .await
-        .expect_err("missing lifecycle authority rejects"),
+        .unwrap_err(),
         AgentAuthRejection::PolicyUnavailable
+    );
+}
+
+#[test]
+fn issuer_history_denials_and_exclusive_effective_cutoff() {
+    use arkret_models_collaboration::agent_operations::{
+        AgentGetResponseBody, AgentIssuerAuthorizationStatus as Status, AgentLifecycleState,
+    };
+    let AgentGetResponseBody::Issuer(mut view) =
+        serde_json::from_value(test_issuer_view("active", "ak:did_core:web:coland.test")).unwrap()
+    else {
+        panic!("expected issuer")
+    };
+    let now = arkret_canonical::Timestamp::now();
+    let row = view.evaluated_authorization.as_mut().unwrap();
+    let event = row.authorization_event_id.clone();
+    row.accepted_at = Some(now - jiff::SignedDuration::from_secs(1));
+    row.effective_expires_at = Some(now);
+    for (status, expected) in [
+        (Status::Revoked, AgentAuthRejection::AgentKeyRevoked),
+        (
+            Status::GenerationFenced,
+            AgentAuthRejection::AgentKeyGenerationFenced,
+        ),
+        (Status::Superseded, AgentAuthRejection::AgentKeyUnauthorized),
+        (
+            Status::Expired,
+            AgentAuthRejection::AgentKeyAuthorizationExpired,
+        ),
+        (
+            Status::Current,
+            AgentAuthRejection::AgentKeyAuthorizationExpired,
+        ),
+    ] {
+        view.evaluated_authorization.as_mut().unwrap().status = status;
+        assert_eq!(
+            require_live_instance(&view, event.as_str(), now),
+            Err(expected)
+        );
+    }
+    assert!(
+        require_live_instance(
+            &view,
+            event.as_str(),
+            now - jiff::SignedDuration::from_secs(1)
+        )
+        .is_ok()
+    );
+    view.lifecycle = AgentLifecycleState::Paused;
+    assert_eq!(
+        require_live_instance(&view, event.as_str(), now),
+        Err(AgentAuthRejection::AgentPaused)
     );
 }
 
@@ -1068,4 +1127,78 @@ fn agent_refresh_digest_binds_prior_grant_authorization_audience_and_runtime_key
     ] {
         assert_ne!(changed, base);
     }
+}
+
+#[test]
+fn issuer_history_and_retained_refresh_key_require_the_original_signature() {
+    use arkret_models_collaboration::agent_operations::{
+        AgentGetResponseBody, AgentIssuerAuthorizationStatus,
+    };
+    use arkret_models_kernel::session_grant_bodies::{
+        AgentSessionGrantRefreshRequestBody, AgentSessionRefreshProof,
+        AgentSessionRefreshProofContext,
+    };
+    use ed25519_dalek::{Signer as _, SigningKey};
+    let AgentGetResponseBody::Issuer(mut view) =
+        serde_json::from_value(test_issuer_view("paused", "ak:did_core:web:coland.test")).unwrap()
+    else {
+        panic!("expected issuer")
+    };
+    let key = SigningKey::from_bytes(&[71; 32]);
+    let method = arkret_wire::DidUrl::new("did:web:agent.example#old").unwrap();
+    let public = serde_json::json!({
+        "algorithm":"Ed25519", "kty":"OKP", "verification_method":method,
+        "key":arkret_canonical::base64url_encode(key.verifying_key().to_bytes()),
+    });
+    let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
+    let row = view.evaluated_authorization.as_mut().unwrap();
+    let event = row.authorization_event_id.clone();
+    row.status = AgentIssuerAuthorizationStatus::Superseded;
+    row.public_key = Some(serde_json::from_value(public.clone()).unwrap());
+    row.verification_method = Some(method.clone());
+    row.accepted_at = Some(now - jiff::SignedDuration::from_secs(2));
+    row.effective_expires_at = Some(now - jiff::SignedDuration::from_secs(1));
+    let account = &view.agent_account_id;
+    let secret = arkret_identifiers::SessionGrantSecret::from_bytes([7; 32]);
+    let mut proof = AgentSessionRefreshProof {
+        context: AgentSessionRefreshProofContext::V1,
+        request_canonical_digest: agent_session_refresh_request_digest(
+            &secret,
+            account,
+            &event,
+            &account.station_id,
+            &method,
+        )
+        .unwrap(),
+        audience_id: account.station_id.clone(),
+        issued_at: now,
+        expires_at: now + jiff::SignedDuration::from_secs(45),
+        verification_method: method.clone(),
+        signature: arkret_wire::Base64UrlString::new("A".repeat(86)).unwrap(),
+    };
+    let message = proof.canonical_signing_bytes().unwrap();
+    let signature = arkret_canonical::base64url_encode(key.sign(&message).to_bytes());
+    proof.signature = arkret_wire::Base64UrlString::new(signature.clone()).unwrap();
+    verify_evaluated_proof(&view, account, &event, &method, &message, &signature).unwrap();
+    assert_eq!(
+        verify_evaluated_proof(&view, account, &event, &method, b"changed", &signature),
+        Err(AgentAuthRejection::ProofInvalid)
+    );
+    let checkpoint = serde_json::json!({"runtime_public_key":public,"agent_key_authorization_ref":event,"verification_method":method});
+    let mut request = AgentSessionGrantRefreshRequestBody {
+        agent_account_id: account.clone(),
+        agent_key_authorization_ref: event,
+        agent_session_refresh_proof: proof,
+    };
+    request.validate(&secret).unwrap();
+    verify_retained_refresh_key(Some(&checkpoint), &request).unwrap();
+    assert_eq!(
+        verify_retained_refresh_key(None, &request),
+        Err(AgentAuthRejection::ProofInvalid)
+    );
+    request.agent_session_refresh_proof.expires_at += jiff::SignedDuration::from_secs(1);
+    assert_eq!(
+        verify_retained_refresh_key(Some(&checkpoint), &request),
+        Err(AgentAuthRejection::ProofInvalid)
+    );
 }

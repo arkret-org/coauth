@@ -15,13 +15,12 @@ pub enum AgentAuthRejection {
     /// (which fires before the validator runs) so clients can tell a
     /// principal mismatch apart from a crypto failure.
     ProofInvalid,
-    /// `agent_key_authorization_expired` — the referenced
-    /// `ak.agent.key.authorize` declared an `expires_at` that has elapsed
-    /// (key-management §3.6.1). Strictly distinct from `proof_invalid`: the
-    /// proof itself was well-formed and the runtime must prompt the
-    /// controller for a same-key re-authorization instead of rebuilding the
-    /// proof. Never emitted for non-expiring (absent `expires_at`)
-    /// authorizations.
+    AgentKeyRevoked,
+    AgentKeyGenerationFenced,
+    AgentKeyUnauthorized,
+    AuthorityRateLimited,
+    ControllerBlocked(&'static str),
+    /// The effective cutoff also covers endpoint and issuer bounds.
     AgentKeyAuthorizationExpired,
     /// `agent_deactivated` — the target agent has been deactivated; the
     /// `ak.agent.deactivate` FSM transition is terminal so this rejection
@@ -60,41 +59,56 @@ impl AgentAuthRejection {
     #[must_use]
     pub fn code(self) -> &'static str {
         match self {
-            Self::VerificationMethodPrincipalMismatch
-            | Self::AgentKeyAuthorizationExpired
-            | Self::AgentRequestedScopeCommitmentInvalid
+            Self::AgentKeyRevoked
+            | Self::AgentKeyGenerationFenced
+            | Self::AgentKeyUnauthorized
+            | Self::AgentKeyAuthorizationExpired => {
+                arkret_wire::ErrorCode::ENDPOINT_REVOKED_OR_FENCED
+            }
+            Self::AuthorityRateLimited => arkret_wire::ErrorCode::RATE_LIMITED,
+            Self::ControllerBlocked(reason) => reason,
+            Self::AgentRequestedScopeCommitmentInvalid
             | Self::AgentKeyScopeReauthorizationRequired
-            | Self::AgentSessionScopeRefreshRequired
-            | Self::AgentDeactivated
-            | Self::AgentPaused => arkret_wire::ErrorCode::FAILED_PRECONDITION,
-            Self::ProofInvalid => arkret_wire::ErrorCode::SIGNATURE_INVALID,
-            // `accountability_grant_missing` is delivered as a
-            // `failed_precondition` HTTP rejection with `reason` carrying
-            // this canonical string (see operations↔error mapping §0.8).
-            Self::AccountabilityGrantMissing => arkret_wire::ErrorCode::FAILED_PRECONDITION,
+            | Self::AgentSessionScopeRefreshRequired => arkret_wire::ErrorCode::FAILED_PRECONDITION,
+            Self::AgentDeactivated | Self::AgentPaused => {
+                arkret_wire::ErrorCode::ACCOUNT_STATE_BLOCKED
+            }
+            Self::VerificationMethodPrincipalMismatch | Self::ProofInvalid => {
+                arkret_wire::ErrorCode::SIGNATURE_INVALID
+            }
+            Self::AccountabilityGrantMissing => arkret_wire::ErrorCode::CAPABILITY_DENIED,
             Self::CapabilityDenied => arkret_wire::ErrorCode::CAPABILITY_DENIED,
             Self::PolicyViolation => arkret_wire::ErrorCode::CAPABILITY_DENIED,
             Self::PolicyUnavailable => arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
         }
     }
 
-    /// HTTP status code paired with the rejection. Matches the registry
-    /// (`401` for auth, `403` for lifecycle gates, `400` for the
-    /// failed-precondition accountability-grant case).
+    /// Session issuance and refresh use the registered context overrides.
     #[must_use]
     pub fn http_status(self) -> http::StatusCode {
         match self {
-            Self::VerificationMethodPrincipalMismatch
-            | Self::AgentKeyAuthorizationExpired
-            | Self::ProofInvalid => http::StatusCode::UNAUTHORIZED,
+            Self::AgentKeyRevoked | Self::AgentKeyGenerationFenced => http::StatusCode::CONFLICT,
+            Self::AgentKeyUnauthorized | Self::AgentKeyAuthorizationExpired => {
+                http::StatusCode::FORBIDDEN
+            }
+            Self::AuthorityRateLimited => http::StatusCode::TOO_MANY_REQUESTS,
+            Self::ControllerBlocked(reason) => arkret_wire::error_codes::problem_status_in(
+                reason,
+                arkret_wire::ErrorStatusContext::SessionIssuanceOrRefresh,
+            )
+            .and_then(|status| http::StatusCode::from_u16(status).ok())
+            .unwrap_or(http::StatusCode::FORBIDDEN),
+            Self::VerificationMethodPrincipalMismatch | Self::ProofInvalid => {
+                http::StatusCode::UNAUTHORIZED
+            }
             Self::AgentRequestedScopeCommitmentInvalid
             | Self::AgentKeyScopeReauthorizationRequired
-            | Self::AgentSessionScopeRefreshRequired => http::StatusCode::PRECONDITION_FAILED,
+            | Self::AgentSessionScopeRefreshRequired => http::StatusCode::CONFLICT,
             Self::AgentPaused
             | Self::AgentDeactivated
             | Self::CapabilityDenied
             | Self::PolicyViolation => http::StatusCode::FORBIDDEN,
-            Self::AccountabilityGrantMissing => http::StatusCode::BAD_REQUEST,
+            Self::AccountabilityGrantMissing => http::StatusCode::FORBIDDEN,
             Self::PolicyUnavailable => http::StatusCode::SERVICE_UNAVAILABLE,
         }
     }
@@ -120,6 +134,12 @@ impl AgentAuthRejection {
             Self::VerificationMethodPrincipalMismatch => {
                 Some("verification_method_principal_mismatch")
             }
+            Self::AgentKeyRevoked => Some(arkret_wire::ReasonCode::DEVICE_REVOKED),
+            Self::AgentKeyGenerationFenced => {
+                Some(arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED)
+            }
+            Self::AgentKeyUnauthorized => Some(arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED),
+            Self::AuthorityRateLimited | Self::ControllerBlocked(_) => None,
             Self::AgentKeyAuthorizationExpired => {
                 Some(arkret_wire::ReasonCode::AGENT_KEY_AUTHORIZATION_EXPIRED)
             }

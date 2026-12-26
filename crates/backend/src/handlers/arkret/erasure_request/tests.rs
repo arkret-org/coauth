@@ -860,3 +860,89 @@ async fn http_cookie_alone_cannot_authorize_erasure() {
         .await;
     response.assert_status(hyper::StatusCode::UNAUTHORIZED);
 }
+
+#[test]
+fn erasure_projection_orders_boundaries_and_preserves_the_only_hold_release() {
+    use ErasureStorageBoundary::{AccountPrivateStore, BlobStore};
+    use arkret_models_kernel::governance::erasure::{
+        ErasureReceiptProof, ErasureScope, ErasureSubject, ErasureSubjectKind,
+    };
+    let home = arkret_wire::DidCoreId::new("ak:did_core:web:home.example").unwrap();
+    let peer = arkret_wire::DidCoreId::new("ak:did_core:web:peer.example").unwrap();
+    let id = |number: u8| format!("ak:receipt:0196419b-0000-7000-8000-{number:012}");
+    let mut hold = ErasureReceipt {
+        schema: ErasureReceipt::SCHEMA.into(),
+        receipt_id: id(1),
+        trigger:
+            arkret_models_kernel::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord {
+                account_status_record_id:
+                    "ak:account_status_record:Ae6YFfDokA1FLUx_l-MhAbSvTvoys2ZpRPmqFwrWjd9g"
+                        .parse()
+                        .unwrap(),
+            },
+        issuer_id: home.clone(),
+        subject: ErasureSubject {
+            kind: ErasureSubjectKind::Principal,
+            subject_ref: "ak:did_core:web:alice.example".into(),
+        },
+        applicable_storage_boundaries: vec![AccountPrivateStore, BlobStore],
+        supersedes_receipt_id: None,
+        scope: Some(ErasureScope {
+            storage_boundary: AccountPrivateStore,
+            realm_id: None,
+            target_refs: None,
+            retention_policy_id: None,
+            service_scope: Some("account_status.erasure_execution".into()),
+        }),
+        outcome: ErasureAttemptOutcome::BlockedByLegalHold,
+        erased_classes: Some(Vec::new()),
+        verification_linkage: None,
+        legal_hold_ref: Some(arkret_canonical::canonical_sha256(&"hold").unwrap()),
+        completed_at: arkret_canonical::normalize_timestamp_canonical(Timestamp::now()),
+        issued_at: None,
+        proofs: vec![ErasureReceiptProof {
+            verification_method: arkret_wire::DidUrl::new("did:web:home.example#notary-key")
+                .unwrap(),
+            signature: "projection-only".into(),
+        }],
+    };
+    let mut next = hold.clone();
+    next.receipt_id = id(2);
+    next.supersedes_receipt_id = Some(id(1));
+    next.outcome = ErasureAttemptOutcome::Completed;
+    next.legal_hold_ref = None;
+    let mut blob = next.clone();
+    blob.receipt_id = id(3);
+    blob.scope.as_mut().unwrap().storage_boundary = BlobStore;
+    blob.supersedes_receipt_id = None;
+    let project = |entries| verified_receipt_winners(entries, &home, &home);
+    for entries in [
+        vec![blob.clone(), next.clone(), hold.clone()],
+        vec![hold.clone(), next.clone(), blob.clone()],
+        vec![next.clone(), blob.clone(), next.clone()],
+    ] {
+        assert_eq!(project(entries).unwrap(), vec![next.clone(), blob.clone()]);
+    }
+    let mut fork = next.clone();
+    fork.receipt_id = id(4);
+    assert!(project(vec![next.clone(), fork]).is_err());
+    blob.applicable_storage_boundaries = vec![BlobStore];
+    assert!(project(vec![next.clone(), blob]).is_err());
+    hold.completed_at += jiff::SignedDuration::from_millis(1);
+    assert!(project(vec![next.clone(), hold]).is_err());
+    let mut empty = next;
+    empty.scope = None;
+    empty.applicable_storage_boundaries.clear();
+    empty.erased_classes = None;
+    empty.supersedes_receipt_id = None;
+    empty.outcome = ErasureAttemptOutcome::NoApplicableBoundaries;
+    assert!(project(vec![empty.clone()]).is_err());
+    empty.issuer_id = peer;
+    assert_eq!(
+        project(vec![empty.clone(), empty.clone()]).unwrap(),
+        vec![empty.clone()]
+    );
+    let mut duplicate = empty.clone();
+    duplicate.receipt_id = id(5);
+    assert!(project(vec![empty, duplicate]).is_err());
+}

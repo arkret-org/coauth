@@ -948,5 +948,47 @@ mod admission_deadlines {
                 assert_eq!(before, snapshot(&pool).await);
             }
         }
+
+        // A fresh, independently signed intent against the spent predecessor
+        // revokes only this chain, even when the subject has another session.
+        let independent = reserve(
+            &factory,
+            &mut Candidates::new(93),
+            &clock,
+            &issuer("issuer"),
+            "independent",
+        )
+        .await;
+        let other = commit(&factory, &independent, &clock).await;
+        let mut repo = factory.create().await.unwrap();
+        let spent = repo
+            .oauth_session_grant()
+            .lock_refresh_predecessor(&prior)
+            .await
+            .unwrap();
+        assert_eq!(
+            spent.lifecycle_state,
+            SessionGrantLifecycleState::Superseded
+        );
+        repo.oauth_session_grant()
+            .revoke_consumed_chain(&clock, &spent)
+            .await
+            .unwrap();
+        repo.save().await.unwrap();
+        let mut repo = factory.create().await.unwrap();
+        for (id, state) in [
+            (&prior.grant_id, SessionGrantLifecycleState::Superseded),
+            (&next.id, SessionGrantLifecycleState::Revoked),
+            (&other.grant_id, SessionGrantLifecycleState::Active),
+        ] {
+            let grant = repo
+                .oauth_session_grant()
+                .lookup_by_grant_id(&prior.issuer_id, id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(grant.lifecycle_state, state);
+        }
+        repo.cancel().await.unwrap();
     }
 }

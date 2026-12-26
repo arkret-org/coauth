@@ -1018,6 +1018,51 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 {
     type Error = DatabaseError;
 
+    async fn lock_refresh_predecessor(
+        &mut self,
+        grant: &SessionGrant,
+    ) -> Result<SessionGrant, Self::Error> {
+        lock_session_grant_subject(self.conn, &grant.issuer_id, &grant.subject_id).await?;
+        load_grant_by_protocol_id_for_update(
+            self.protection,
+            self.conn,
+            &grant.issuer_id,
+            &grant.grant_id,
+        )
+        .await?
+        .filter(|current| {
+            current.metadata == grant.metadata && current.session_grant == grant.session_grant
+        })
+        .ok_or_else(DatabaseError::invalid_operation)
+    }
+
+    async fn revoke_consumed_chain(
+        &mut self,
+        clock: &dyn Clock,
+        predecessor: &SessionGrant,
+    ) -> Result<(), Self::Error> {
+        let current = self.lock_refresh_predecessor(predecessor).await?;
+        if current.lifecycle_state != SessionGrantLifecycleState::Superseded {
+            return Err(DatabaseError::invalid_operation());
+        }
+        diesel::update(
+            oauth_session_grants::table
+                .filter(oauth_session_grants::issuer_id.eq(&current.issuer_id))
+                .filter(oauth_session_grants::subject_id.eq(&current.subject_id))
+                .filter(
+                    oauth_session_grants::session_chain_handle.eq(&current.session_chain_handle),
+                )
+                .filter(oauth_session_grants::lifecycle_state.eq("active")),
+        )
+        .set((
+            oauth_session_grants::lifecycle_state.eq("revoked"),
+            oauth_session_grants::revoked_at.eq(Some(clock.now())),
+        ))
+        .execute(self.conn)
+        .await?;
+        Ok(())
+    }
+
     async fn lookup_operation_by_identity(
         &mut self,
         issuer_id: &DidCoreId,
@@ -1462,6 +1507,14 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             // All potentially blocking current-row locks precede the one
             // accepting time. A fresh witness cannot survive either wait.
             let now = clock.now();
+            if predecessor.lifecycle_state != SessionGrantLifecycleState::Active
+                || predecessor.metadata.not_before > now
+                || predecessor.expires_at <= now
+            {
+                return Ok(SessionGrantRefreshOutcome::PredecessorTerminal(Box::new(
+                    predecessor,
+                )));
+            }
             if operation
                 .grant_expires_at
                 .is_some_and(|expiry| now >= expiry)
@@ -1475,13 +1528,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 return Ok(SessionGrantRefreshOutcome::AuthorizationExpired(operation));
             }
             validate_authorization(&operation, authorization, now)?;
-            if predecessor.lifecycle_state != SessionGrantLifecycleState::Active
-                || predecessor.expires_at <= now
-            {
-                return Ok(SessionGrantRefreshOutcome::PredecessorTerminal(Box::new(
-                    predecessor,
-                )));
-            }
             let successor_grant_id = successor.grant_id.clone();
             diesel::insert_into(oauth_session_grants::table)
                 .values(new_grant_row(

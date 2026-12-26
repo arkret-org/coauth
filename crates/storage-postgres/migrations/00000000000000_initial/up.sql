@@ -113,7 +113,15 @@ CREATE TABLE public.account_status_delivery_receipts (
     record_id text NOT NULL REFERENCES public.account_status_records(record_id),
     destination_id text NOT NULL,
     receipt jsonb NOT NULL,
+    affected_peer_snapshot jsonb,
     PRIMARY KEY (record_id, destination_id),
+    CHECK (affected_peer_snapshot IS NULL OR (
+        jsonb_typeof(affected_peer_snapshot) = 'object'
+        AND affected_peer_snapshot ?& ARRAY['manifest', 'peers']
+        AND jsonb_typeof(affected_peer_snapshot->'peers') = 'array'
+        AND (affected_peer_snapshot #>> '{manifest,account_status_record_id}') IS NOT DISTINCT FROM record_id
+        AND (affected_peer_snapshot #>> '{manifest,account_id,station_id}') IS NOT DISTINCT FROM destination_id
+    )),
     CHECK (jsonb_typeof(receipt) = 'object'
         AND receipt ?& ARRAY['account_status_record_id', 'receiver_id', 'receipt_id']
         AND receipt->>'account_status_record_id' = record_id

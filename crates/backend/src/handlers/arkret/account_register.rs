@@ -900,7 +900,7 @@ pub async fn account_register_endpoint(
             repo.save().await?;
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
                 "initial grant outcome is no longer available",
             ));
         }
@@ -986,7 +986,7 @@ pub async fn account_register_endpoint(
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
                 StatusCode::SERVICE_UNAVAILABLE,
-                arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+                arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
                 "initial grant commit requires its original retained outcome",
             ));
         }

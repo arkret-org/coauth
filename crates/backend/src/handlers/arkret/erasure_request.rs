@@ -31,7 +31,8 @@ use crate::services::station_trust::owning_station_id_for;
 const SELF_ERASURE_REASON_CODE: &str = "gdpr_request";
 
 use arkret_models_kernel::governance::erasure::{
-    AccountErasureStatusResponseBody, ErasureAttemptOutcome, ErasureState,
+    AccountErasureStatusResponseBody, ErasureAttemptOutcome, ErasureReceipt, ErasureState,
+    ErasureStorageBoundary,
 };
 use base64ct::{Base64UrlUnpadded as B64, Encoding};
 use hmac::{Hmac, Mac};
@@ -773,6 +774,7 @@ pub async fn read_account_erasure(
         return Err(ArkretRouteError::NotFound);
     }
     stored.check(token, now)?;
+    let mut affected_peer_snapshot = None;
     let mut state = ErasureState::Accepted;
     let mut receipts = Vec::new();
     if let Some(record) = row.account_status_record_id {
@@ -797,6 +799,18 @@ pub async fn read_account_erasure(
         } else {
             matching
         };
+        let mut repo = depot.read_repo().await?;
+        affected_peer_snapshot = repo
+            .account_status_ledger()
+            .erasure_peers(&record, account.station_id.as_str())
+            .await?;
+        repo.cancel().await?;
+        if let Some(snapshot) = &affected_peer_snapshot
+            && (snapshot.manifest.account_id != *account
+                || snapshot.manifest.account_authority_id != stored.issuer_id)
+        {
+            return Err(ArkretRouteError::NotFound);
+        }
         let record_id = arkret_wire::AccountStatusRecordId::new(record)
             .map_err(|_| ArkretRouteError::NotFound)?;
         for destination in &destinations {
@@ -811,23 +825,117 @@ pub async fn read_account_erasure(
                 .await
                 .map_err(|e| ArkretRouteError::Internal(e.into()))?
             {
+                let manifest = package.receipt.applicable_storage_boundaries.clone();
                 receipts.push(package.receipt);
+                for boundary in manifest {
+                    if boundary == ErasureStorageBoundary::AccountPrivateStore {
+                        continue;
+                    }
+                    if let Some(package) = station
+                        .erasure_receipt(&request.for_boundary(boundary))
+                        .await
+                        .map_err(|error| ArkretRouteError::Internal(error.into()))?
+                    {
+                        receipts.push(package.receipt);
+                    }
+                }
             }
         }
-        if !destinations.is_empty()
-            && receipts.len() == destinations.len()
-            && receipts
-                .iter()
-                .all(|receipt| receipt.outcome == ErasureAttemptOutcome::Completed)
-        {
-            state = ErasureState::Completed;
-        }
+        receipts = verified_receipt_winners(receipts, &account.station_id, &stored.issuer_id)
+            .map_err(|error| ArkretRouteError::Internal(error.into()))?;
+        // The owning Station's boundary reads do not attest convergence of
+        // the authority's frozen recipient set. Keep this application pending
+        // until the durable convergence ledger can establish that separately.
     }
     Ok(Json(AccountErasureStatusResponseBody {
         application: stored.application,
         erasure_state: state,
+        affected_peer_snapshot,
         receipts,
     }))
+}
+
+/// Project already authenticated receipts for a single application. A hold
+/// release is ordered by its signed predecessor link, never by wall-clock time.
+fn verified_receipt_winners(
+    receipts: Vec<ErasureReceipt>,
+    home: &arkret_wire::DidCoreId,
+    authority: &arkret_wire::DidCoreId,
+) -> anyhow::Result<Vec<ErasureReceipt>> {
+    use std::collections::BTreeMap;
+    use std::collections::btree_map::Entry;
+    let mut winners = BTreeMap::new();
+    let mut manifests = BTreeMap::new();
+    let mut ids = BTreeMap::new();
+    for receipt in receipts {
+        receipt.validate_minimal()?;
+        let issuer = receipt.issuer_id.as_str().to_owned();
+        let boundary = receipt
+            .scope
+            .as_ref()
+            .map_or("", |scope| scope.storage_boundary.as_str());
+        anyhow::ensure!(
+            !boundary.is_empty() || (&receipt.issuer_id != home && &receipt.issuer_id != authority),
+            "an owning authority cannot claim an empty erasure manifest"
+        );
+        if let Some(manifest) = manifests.insert(
+            issuer.clone(),
+            receipt.applicable_storage_boundaries.clone(),
+        ) {
+            anyhow::ensure!(
+                manifest == receipt.applicable_storage_boundaries,
+                "conflicting signed erasure manifests"
+            );
+        }
+        if let Some(earlier) = ids.insert(
+            (issuer.clone(), receipt.receipt_id.clone()),
+            receipt.clone(),
+        ) {
+            anyhow::ensure!(earlier == receipt, "conflicting signed receipt identity");
+        }
+        match winners.entry((issuer, boundary)) {
+            Entry::Vacant(entry) => {
+                entry.insert(receipt);
+            }
+            Entry::Occupied(mut entry) => {
+                let old = entry.get();
+                if old == &receipt {
+                    continue;
+                }
+                let replaces = |next: &ErasureReceipt, prior: &ErasureReceipt| {
+                    next.supersedes_receipt_id.as_deref() == Some(prior.receipt_id.as_str())
+                        && prior.outcome == ErasureAttemptOutcome::BlockedByLegalHold
+                        && next.outcome != ErasureAttemptOutcome::BlockedByLegalHold
+                        && next.completed_at >= prior.completed_at
+                        && next.scope.as_ref().map(|s| s.storage_boundary)
+                            == prior.scope.as_ref().map(|s| s.storage_boundary)
+                        && next.trigger == prior.trigger
+                        && next.subject == prior.subject
+                };
+                if replaces(&receipt, old) {
+                    entry.insert(receipt);
+                } else {
+                    anyhow::ensure!(
+                        replaces(old, &receipt),
+                        "conflicting erasure receipt winners"
+                    );
+                }
+            }
+        }
+    }
+    for ((issuer, _), receipt) in &winners {
+        if let Some(id) = &receipt.supersedes_receipt_id
+            && let Some(prior) = ids.get(&(issuer.clone(), id.clone()))
+        {
+            anyhow::ensure!(
+                prior.scope.as_ref().map(|s| s.storage_boundary)
+                    == receipt.scope.as_ref().map(|s| s.storage_boundary)
+                    && prior.outcome == ErasureAttemptOutcome::BlockedByLegalHold,
+                "cross-boundary hold release"
+            );
+        }
+    }
+    Ok(winners.into_values().collect())
 }
 
 #[cfg(test)]

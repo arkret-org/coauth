@@ -332,6 +332,19 @@ repository_impl! {
         /// Repository-specific error type.
         type Error;
 
+        /// Serialize refresh admission with all rotations and revocations for this issuer/subject.
+        async fn lock_refresh_predecessor(
+            &mut self,
+            grant: &SessionGrant,
+        ) -> Result<SessionGrant, Self::Error>;
+
+        /// Revoke the remaining active grants after a verified fork of a consumed predecessor.
+        async fn revoke_consumed_chain(
+            &mut self,
+            clock: &dyn Clock,
+            predecessor: &SessionGrant,
+        ) -> Result<(), Self::Error>;
+
         /// Reserve a stable request identity before consuming its authorization proof.
         async fn reserve_operation(
             &mut self,

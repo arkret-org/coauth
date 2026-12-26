@@ -115,3 +115,85 @@ fn recovery_session_grant_is_never_refreshable() {
     assert!(message.contains("non-refreshable"));
     ensure_refreshable_credential_class(SessionGrantCredentialClass::Standard).unwrap();
 }
+
+#[tokio::test]
+async fn inactive_predecessors_and_exact_replays_have_distinct_problems() {
+    use coauth_data::SessionGrantLifecycleState::{Active, Revoked, Superseded};
+    use salvo::test::ResponseExt as _;
+
+    let id = arkret_identifiers::SessionGrantId::new_v7_at(1_794_657_600_000);
+    for (error, status, code, reason, recovery, state) in [
+        (
+            inactive_predecessor(Active, false),
+            401,
+            "auth_expired",
+            None,
+            "reauthenticate_or_recover",
+            None,
+        ),
+        (
+            inactive_predecessor(Revoked, false),
+            401,
+            "unauthenticated",
+            None,
+            "reauthenticate_or_recover",
+            None,
+        ),
+        (
+            inactive_predecessor(Superseded, false),
+            400,
+            "duplicate_conflict",
+            Some("grant_already_consumed"),
+            "fail_terminal_no_retry",
+            None,
+        ),
+        (
+            ArkretRouteError::session_grant_replay_expired(id.clone()),
+            410,
+            "duplicate_conflict",
+            Some("session_grant_replay_expired"),
+            "fail_terminal_no_retry",
+            Some("expired"),
+        ),
+        (
+            ArkretRouteError::session_grant_replay_terminal(
+                id.clone(),
+                arkret_wire::SessionGrantReplayTerminalState::Revoked,
+            ),
+            409,
+            "duplicate_conflict",
+            Some("session_grant_replay_terminal"),
+            "fail_terminal_no_retry",
+            Some("revoked"),
+        ),
+        (
+            ArkretRouteError::session_grant_replay_terminal(
+                id.clone(),
+                arkret_wire::SessionGrantReplayTerminalState::Superseded,
+            ),
+            409,
+            "duplicate_conflict",
+            Some("session_grant_replay_terminal"),
+            "fail_terminal_no_retry",
+            Some("superseded"),
+        ),
+    ] {
+        let mut response = Response::new();
+        error.render(&mut response);
+        let problem: serde_json::Value =
+            serde_json::from_str(&response.take_string().await.unwrap()).unwrap();
+        assert_eq!(response.status_code.unwrap().as_u16(), status);
+        assert_eq!(problem["status"], status);
+        assert_eq!(
+            problem["type"],
+            format!("https://arkret.org/problems/{code}")
+        );
+        assert_eq!(problem["reason_code"].as_str(), reason);
+        assert_eq!(problem["recovery_class"], recovery);
+        assert_eq!(problem["state"].as_str(), state);
+        assert_eq!(
+            problem["session_grant_id"].as_str(),
+            state.map(|_| id.as_str())
+        );
+    }
+}

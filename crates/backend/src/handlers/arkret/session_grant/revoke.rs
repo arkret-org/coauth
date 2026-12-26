@@ -334,7 +334,7 @@ pub async fn revoke_session_grant_endpoint(
         SessionGrantReserveOutcome::Replay(operation) => {
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "revoke replay has no canonical outcome",
                 )
@@ -363,7 +363,7 @@ pub async fn revoke_session_grant_endpoint(
         SessionGrantReserveOutcome::Indeterminate(_) => {
             repo.save().await?;
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "revoke replay material is unavailable",
             ));
@@ -371,7 +371,7 @@ pub async fn revoke_session_grant_endpoint(
         SessionGrantReserveOutcome::Pending(_) => {
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "revoke authorization checkpoint is incomplete",
             ));
@@ -382,15 +382,14 @@ pub async fn revoke_session_grant_endpoint(
     if !current_grant.is_active(&clock) {
         repo.cancel().await.ok();
         if current_grant.expires_at <= now {
-            return Err(ArkretRouteError::session_grant_replay_expired(
-                current_grant.grant_id,
+            return Err(ArkretRouteError::coded(
+                StatusCode::UNAUTHORIZED,
+                arkret_wire::ErrorCode::AUTH_EXPIRED,
+                "authorizing session grant has expired",
             ));
         }
-        let state = super::replay_terminal_state(current_grant.lifecycle_state)
-            .expect("lifecycle state checked to be terminal above");
-        return Err(ArkretRouteError::session_grant_replay_terminal(
-            current_grant.grant_id,
-            state,
+        return Err(ArkretRouteError::Unauthorized(
+            "authorizing session grant is inactive".into(),
         ));
     }
 
@@ -451,7 +450,7 @@ pub async fn revoke_session_grant_endpoint(
         SessionGrantRevokeOutcome::Revoked { operation, .. } => {
             operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "revoke commit has no repository canonical outcome",
                 )
@@ -460,7 +459,7 @@ pub async fn revoke_session_grant_endpoint(
         SessionGrantRevokeOutcome::Replay(operation) => {
             operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "revoke commit replay has no canonical outcome",
                 )
@@ -469,7 +468,7 @@ pub async fn revoke_session_grant_endpoint(
         SessionGrantRevokeOutcome::AlreadyTerminal { operation, .. } => {
             operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "terminal revoke commit has no repository canonical outcome",
                 )
@@ -478,7 +477,7 @@ pub async fn revoke_session_grant_endpoint(
         SessionGrantRevokeOutcome::Indeterminate(_) => {
             repo.save().await?;
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "revoke outcome is indeterminate",
             ));

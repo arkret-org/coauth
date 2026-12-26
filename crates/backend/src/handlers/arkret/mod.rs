@@ -126,6 +126,9 @@ pub enum ArkretRouteError {
     #[error("controller approval required")]
     HumanApprovalRequired(arkret_wire::AgentHumanApprovalProblemExtensions),
 
+    #[error("session grant predecessor has expired")]
+    RefreshPredecessorExpired,
+
     #[error("session grant exact replay has expired")]
     SessionGrantReplayExpired(arkret_wire::SessionGrantReplayExpiredProblemExtensions),
 
@@ -569,34 +572,28 @@ impl Scribe for ArkretRouteError {
                 StatusCode::FORBIDDEN,
                 Problem::claim_required_human_approval("controller approval required", details),
             ),
-            Self::SessionGrantReplayExpired(details) => {
-                let mut envelope = Problem::from_code(
-                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_EXPIRED,
+            Self::RefreshPredecessorExpired => {
+                let mut problem = Problem::from_code(
+                    arkret_wire::ErrorCode::AUTH_EXPIRED,
+                    "session grant predecessor has expired",
+                );
+                problem.recovery_class = arkret_wire::RecoveryClass::ReauthenticateOrRecover;
+                (StatusCode::UNAUTHORIZED, problem)
+            }
+            Self::SessionGrantReplayExpired(details) => (
+                StatusCode::GONE,
+                Problem::session_grant_replay_expired(
                     "session grant exact replay has expired",
-                );
-                if let serde_json::Value::Object(values) =
-                    serde_json::to_value(details).expect("typed replay details serialize")
-                {
-                    for (key, value) in values {
-                        envelope = envelope.with_extension(key, value);
-                    }
-                }
-                (StatusCode::GONE, envelope)
-            }
-            Self::SessionGrantReplayTerminal(details) => {
-                let mut envelope = Problem::from_code(
-                    arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_TERMINAL,
+                    details,
+                ),
+            ),
+            Self::SessionGrantReplayTerminal(details) => (
+                StatusCode::CONFLICT,
+                Problem::session_grant_replay_terminal(
                     "session grant exact replay is terminal",
-                );
-                if let serde_json::Value::Object(values) =
-                    serde_json::to_value(details).expect("typed replay details serialize")
-                {
-                    for (key, value) in values {
-                        envelope = envelope.with_extension(key, value);
-                    }
-                }
-                (StatusCode::CONFLICT, envelope)
-            }
+                    details,
+                ),
+            ),
             Self::Unauthorized(message) => (
                 StatusCode::UNAUTHORIZED,
                 Problem::from_code(arkret_wire::ErrorCode::UNAUTHENTICATED, message),
@@ -1094,7 +1091,7 @@ pub async fn debug_issue_dpop_grant(
         coauth_data::SessionGrantReserveOutcome::Replay(operation) => {
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "cotest grant replay has no canonical outcome",
                 )
@@ -1113,7 +1110,7 @@ pub async fn debug_issue_dpop_grant(
         coauth_data::SessionGrantReserveOutcome::Indeterminate(_) => {
             repo.save().await?;
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "cotest grant outcome is indeterminate",
             ));
@@ -1121,7 +1118,7 @@ pub async fn debug_issue_dpop_grant(
         coauth_data::SessionGrantReserveOutcome::Pending(_) => {
             repo.cancel().await.ok();
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "cotest grant operation is incomplete",
             ));
@@ -1208,7 +1205,7 @@ pub async fn debug_issue_dpop_grant(
         coauth_data::SessionGrantCommitOutcome::Replay(operation) => {
             operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "cotest grant commit replay has no canonical outcome",
                 )
@@ -1217,7 +1214,7 @@ pub async fn debug_issue_dpop_grant(
         coauth_data::SessionGrantCommitOutcome::Indeterminate(_) => {
             repo.save().await?;
             return Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "cotest grant commit is indeterminate",
             ));

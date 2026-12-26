@@ -8,15 +8,17 @@ pub(super) async fn agent(
     binding: crate::handlers::account::auth::DpopSessionBinding,
 ) -> Result<Vec<u8>, ArkretRouteError> {
     let request = SessionGrantRequestBody::Agent(agent.clone());
-    let operation = match reserve_issue_operation(depot, &request, &binding.jkt, None).await? {
-        Ok(operation) => operation,
-        Err(outcome) => {
-            let replay_deadline =
-                validate_issue_replay_caller(depot, &outcome, &binding.jkt, None).await?;
-            consume_agent_replay_dpop(depot, &binding, replay_deadline).await?;
-            return Ok(outcome);
-        }
-    };
+    let cutoff = validate_agent_before_reservation(depot, &agent, &binding.jkt).await?;
+    let operation =
+        match reserve_issue_operation(depot, &request, &binding.jkt, Some(cutoff)).await? {
+            Ok(operation) => operation,
+            Err(outcome) => {
+                let replay_deadline =
+                    validate_issue_replay_caller(depot, &outcome, &binding.jkt, None).await?;
+                consume_agent_replay_dpop(depot, &binding, replay_deadline).await?;
+                return Ok(outcome);
+            }
+        };
     Box::pin(issue_agent_key_proof_session_grant(
         depot, binding, &agent, operation,
     ))
@@ -158,6 +160,11 @@ async fn reserve_issue_operation(
     }
     let grant_expires_at = bounded_issue_expiry(now, grant_ttl, expires_at_cap);
     if grant_expires_at <= now {
+        if matches!(body, SessionGrantRequestBody::Agent(_)) {
+            return Err(agent_session_rejection(
+                crate::handlers::account::agents::AgentAuthRejection::AgentKeyAuthorizationExpired,
+            ));
+        }
         return Err(ArkretRouteError::coded(
             StatusCode::UNAUTHORIZED,
             arkret_wire::ErrorCode::FAILED_PRECONDITION,
@@ -195,7 +202,10 @@ async fn reserve_issue_operation(
     match reserved {
         SessionGrantReserveOutcome::Reserved(operation) => {
             if let SessionGrantRequestBody::Agent(agent) = body {
-                validate_agent_before_reservation(depot, agent, holder_jkt).await?;
+                agent
+                    .proof
+                    .validate_at(clock.now())
+                    .map_err(|_| grant_proof_invalid("agent proof has expired"))?;
             }
             // The reservation must be durable before any OIDC code, handoff or
             // agent proof can be consumed in a later transaction.
@@ -203,7 +213,7 @@ async fn reserve_issue_operation(
             Ok(Ok(operation))
         }
         SessionGrantReserveOutcome::Replay(operation) => {
-            let outcome = retained_issue_outcome(&mut repo, operation, now).await?;
+            let outcome = retained_issue_outcome(&mut repo, operation).await?;
             repo.cancel().await.ok();
             Ok(Err(outcome))
         }
@@ -216,7 +226,7 @@ async fn reserve_issue_operation(
         SessionGrantReserveOutcome::Pending(_) => {
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "session-grant operation outcome is indeterminate; one-shot proof will not be consumed again",
             ))
@@ -227,7 +237,7 @@ async fn reserve_issue_operation(
             // transition before surfacing the fail-closed result.
             repo.save().await?;
             Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "session-grant operation replay material is unavailable",
             ))
@@ -246,11 +256,10 @@ async fn reserve_issue_operation(
 async fn retained_issue_outcome(
     repo: &mut coauth_data::BoxRepository,
     operation: SessionGrantOperation,
-    now: arkret_canonical::Timestamp,
 ) -> Result<Vec<u8>, ArkretRouteError> {
     let grant_id = operation.result_grant_id.as_ref().ok_or_else(|| {
         ArkretRouteError::coded(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "committed issue operation has no result grant identity",
         )
@@ -261,27 +270,23 @@ async fn retained_issue_outcome(
         .await?
         .ok_or_else(|| {
             ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "committed issue operation result grant is no longer provable",
             )
         })?;
-    if grant.expires_at <= now {
-        return Err(ArkretRouteError::session_grant_replay_expired(
-            grant.grant_id,
-        ));
-    }
-    if grant.lifecycle_state != coauth_data::SessionGrantLifecycleState::Active {
-        let state = super::super::replay_terminal_state(grant.lifecycle_state)
-            .expect("lifecycle state checked to be terminal above");
-        return Err(ArkretRouteError::session_grant_replay_terminal(
-            grant.grant_id,
-            state,
+    // Caller qualification precedes disclosure of expired or terminal state.
+    // acquire_current_replay_authority re-reads the issuer row after qualification.
+    if grant.issuance_operation_id != operation.id {
+        return Err(ArkretRouteError::coded(
+            StatusCode::CONFLICT,
+            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            "retained grant is not bound to the issuing operation",
         ));
     }
     let outcome = operation.canonical_outcome.ok_or_else(|| {
         ArkretRouteError::coded(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "committed session-grant operation has no retained canonical outcome",
         )
@@ -800,7 +805,7 @@ async fn issue_account_handoff_session_grant(
             repo.cancel().await?;
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "replayed handoff issuance has no canonical outcome",
                 )
@@ -822,7 +827,7 @@ async fn issue_account_handoff_session_grant(
         SessionGrantCommitOutcome::Indeterminate(_) => {
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "handoff session issuance outcome is indeterminate",
             ))
@@ -1038,7 +1043,7 @@ async fn issue_recovery_session_grant(
             repo.cancel().await?;
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "replayed recovery issuance has no canonical outcome",
                 )
@@ -1060,7 +1065,7 @@ async fn issue_recovery_session_grant(
         SessionGrantCommitOutcome::Indeterminate(_) => {
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "recovery grant issuance outcome is indeterminate",
             ))
@@ -1105,9 +1110,9 @@ async fn validate_agent_before_reservation(
     depot: &Depot,
     body: &AgentSessionGrantRequestBody,
     holder_jkt: &str,
-) -> Result<(), ArkretRouteError> {
+) -> Result<arkret_canonical::Timestamp, ArkretRouteError> {
     use crate::handlers::account::agents::{
-        authenticate_agent_issue_proof, enforce_authoritative_agent_lifecycle,
+        authenticate_agent_issue_proof, fetch_authoritative_agent_view,
     };
     let config = depot.arkret_config()?;
     let keyring = depot.keyring()?;
@@ -1117,17 +1122,29 @@ async fn validate_agent_before_reservation(
         return Err(grant_proof_invalid("Agent proof holder differs from DPoP"));
     }
     let reject = agent_session_rejection;
-    let view = enforce_authoritative_agent_lifecycle(
+    let view = fetch_authoritative_agent_view(
         &depot.http_client()?,
         &config,
         &keyring,
         body.agent_account_id.principal_id.as_str(),
+        &body.agent_key_authorization_ref,
     )
     .await
     .map_err(reject)?;
-    authenticate_agent_issue_proof(&*clock, &urls, &config, &depot.encrypter()?, &view, body)
-        .map(|_| ())
-        .map_err(reject)
+    let mut repo = depot.repo().await?;
+    authenticate_agent_issue_proof(
+        &mut repo,
+        &*clock,
+        &urls,
+        &config,
+        &depot.encrypter()?,
+        &view,
+        body,
+    )
+    .await
+    .map_err(reject)?;
+    repo.cancel().await?;
+    current_agent_key_expiry(&view)
 }
 
 /// agent runtime authentication branch. Validates the
@@ -1142,7 +1159,7 @@ async fn issue_agent_key_proof_session_grant(
     operation: SessionGrantOperation,
 ) -> Result<Vec<u8>, ArkretRouteError> {
     use crate::handlers::account::agents::{
-        AgentSessionProofError, enforce_authoritative_agent_lifecycle, validate_agent_session_proof,
+        AgentSessionProofError, fetch_authoritative_agent_view, validate_agent_session_proof,
     };
 
     let url_builder = depot.url_builder()?;
@@ -1160,7 +1177,7 @@ async fn issue_agent_key_proof_session_grant(
         .lock_operation(operation.id)
         .await?;
     if operation.state == coauth_data::SessionGrantOperationState::Committed {
-        let bytes = retained_issue_outcome(&mut repo, operation, clock.now()).await?;
+        let bytes = retained_issue_outcome(&mut repo, operation).await?;
         repo.cancel().await.ok();
         let replay_deadline =
             validate_issue_replay_caller(depot, &bytes, &dpop_binding.jkt, None).await?;
@@ -1169,18 +1186,19 @@ async fn issue_agent_key_proof_session_grant(
     }
     if operation.state != coauth_data::SessionGrantOperationState::Reserved {
         return Err(ArkretRouteError::coded(
-            StatusCode::SERVICE_UNAVAILABLE,
+            StatusCode::CONFLICT,
             arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
             "agent operation is no longer available for issuance",
         ));
     }
 
     let agent_id = body.agent_account_id.principal_id.as_str();
-    let authoritative_agent = match enforce_authoritative_agent_lifecycle(
+    let authoritative_agent = match fetch_authoritative_agent_view(
         &http_client,
         &arkret_config,
         &keyring,
         agent_id,
+        &body.agent_key_authorization_ref,
     )
     .await
     {
@@ -1190,10 +1208,6 @@ async fn issue_agent_key_proof_session_grant(
             return Err(agent_session_rejection(rejection));
         }
     };
-    let admission_deadline = current_agent_key_expiry(&authoritative_agent)?
-        .map_or(body.proof.expires_at, |expiry| {
-            expiry.min(body.proof.expires_at)
-        });
     let mut authorization = match validate_agent_session_proof(
         &mut repo,
         &mut rng,
@@ -1247,36 +1261,7 @@ async fn issue_agent_key_proof_session_grant(
     )
     .map_err(agent_session_rejection)?;
 
-    // Controller lifecycle gate: a deactivated / suspended controller fails
-    // closed. Resolve the controller's local user record when
-    // the DID maps to a coauth-hosted account. Bind the lookup to an owned
-    // value so the sub-repo borrow is released before `repo.cancel()`.
-    let controller_binding = repo
-        .principal_did()
-        .get_by_principal_id_and_audience(
-            authorization.controller_principal_id.as_str(),
-            audience_id.as_str(),
-        )
-        .await?
-        .ok_or_else(|| {
-            ArkretRouteError::coded(
-                StatusCode::UNAUTHORIZED,
-                arkret_wire::ErrorCode::FAILED_PRECONDITION,
-                "accountable controller has no local service account binding",
-            )
-        })?;
-    let controller_user_id = controller_binding.user_id;
-    let user = repo.user().lookup(controller_user_id).await?;
-    let controller_blocked =
-        user.is_none_or(|user| user.locked_at.is_some() || user.deactivated_at.is_some());
-    if controller_blocked {
-        repo.cancel().await.ok();
-        return Err(ArkretRouteError::coded(
-            StatusCode::FORBIDDEN,
-            arkret_wire::ErrorCode::FAILED_PRECONDITION,
-            "accountable controller is deactivated or suspended",
-        ));
-    }
+    let controller_user_id = authorization.controller_user_id;
 
     // The runtime uses its verified key and current scope without a human
     // browser anchor. Only the committed issuer record authorizes opaque U.
@@ -1284,6 +1269,14 @@ async fn issue_agent_key_proof_session_grant(
         ArkretRouteError::Internal(Box::<dyn std::error::Error + Send + Sync>::from(error))
     })?;
     let issuance_seed = SessionGrantIssuanceSeed::from_operation(&operation)?;
+    let cutoff = current_agent_key_expiry(&authoritative_agent)?;
+    if issuance_seed.expires_at > cutoff {
+        repo.cancel().await.ok();
+        return Err(agent_session_rejection(
+            crate::handlers::account::agents::AgentAuthRejection::PolicyUnavailable,
+        ));
+    }
+    let admission_deadline = cutoff.min(body.proof.expires_at);
     let material = mint_agent_session_grant(
         &issuance_seed,
         &arkret_config,
@@ -1323,6 +1316,7 @@ async fn issue_agent_key_proof_session_grant(
     let canonical_outcome = arkret_canonical::canonical_json_bytes(&wire_outcome)?;
     let checkpoint = serde_json::json!({
         "kind": "agent_key_proof",
+        "runtime_public_key": authoritative_agent.evaluated_authorization.as_ref().and_then(|row|row.public_key.as_ref()),
         "agent_key_authorization_ref": body.agent_key_authorization_ref,
         "verification_method": body.proof.verification_method,
         "dpop_jti_digest": crate::services::dpop::dpop_jti_digest(&dpop_binding.jti),
@@ -1392,7 +1386,7 @@ async fn issue_agent_key_proof_session_grant(
             repo.cancel().await.ok();
             let bytes = operation.canonical_outcome.ok_or_else(|| {
                 ArkretRouteError::coded(
-                    StatusCode::SERVICE_UNAVAILABLE,
+                    StatusCode::CONFLICT,
                     arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                     "replayed agent operation has no canonical outcome",
                 )
@@ -1413,7 +1407,7 @@ async fn issue_agent_key_proof_session_grant(
         SessionGrantCommitOutcome::Indeterminate(_) => {
             repo.cancel().await.ok();
             Err(ArkretRouteError::coded(
-                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::CONFLICT,
                 arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
                 "agent issuance outcome is indeterminate",
             ))

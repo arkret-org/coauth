@@ -77,6 +77,7 @@ pub struct PrincipalAccountStatusPublicationRequest {
 
 #[derive(Debug, Clone)]
 pub struct PrincipalErasureReceiptRequest {
+    storage_boundary: arkret_models_kernel::governance::erasure::ErasureStorageBoundary,
     destination_name: String,
     triggering_status_record_id: arkret_wire::AccountStatusRecordId,
     account_id: String,
@@ -92,6 +93,7 @@ impl PrincipalErasureReceiptRequest {
         principal_id: arkret_wire::DidCoreId,
     ) -> Self {
         Self {
+            storage_boundary: arkret_models_kernel::governance::erasure::ErasureStorageBoundary::AccountPrivateStore,
             destination_name,
             triggering_status_record_id,
             account_id,
@@ -102,6 +104,24 @@ impl PrincipalErasureReceiptRequest {
     #[must_use]
     pub fn destination_name(&self) -> &str {
         &self.destination_name
+    }
+
+    #[must_use]
+    pub fn for_boundary(
+        &self,
+        storage_boundary: arkret_models_kernel::governance::erasure::ErasureStorageBoundary,
+    ) -> Self {
+        Self {
+            storage_boundary,
+            ..self.clone()
+        }
+    }
+
+    #[must_use]
+    pub fn storage_boundary(
+        &self,
+    ) -> arkret_models_kernel::governance::erasure::ErasureStorageBoundary {
+        self.storage_boundary
     }
 
     #[must_use]

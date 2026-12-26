@@ -149,7 +149,7 @@ pub(crate) fn authorized_checkpoint(
     attempt.authorization_checkpoint.clone().ok_or_else(|| {
         ArkretRouteError::coded(
             StatusCode::SERVICE_UNAVAILABLE,
-            arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
             "authorized account handoff attempt has no durable checkpoint",
         )
     })
@@ -301,7 +301,7 @@ pub(crate) fn duplicate_handoff_conflict() -> ArkretRouteError {
 pub(crate) fn indeterminate_handoff_replay() -> ArkretRouteError {
     ArkretRouteError::coded(
         StatusCode::SERVICE_UNAVAILABLE,
-        arkret_wire::ReasonCode::SESSION_GRANT_REPLAY_INDETERMINATE,
+        arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
         "account handoff creation is fenced but no exact recoverable outcome is available",
     )
 }
