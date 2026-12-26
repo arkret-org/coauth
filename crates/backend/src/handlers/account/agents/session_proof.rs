@@ -26,19 +26,19 @@ const AGENT_PROOF_REPLAY_GRACE: jiff::SignedDuration = jiff::SignedDuration::fro
 /// Rebuild the SDK refresh-intent digest from already-typed coordinates.
 ///
 /// The inputs stay in their protocol types the whole way: the SDK signature is
-/// `(&DidCoreId, &EventId, &DidCoreId, &DidUrl)`, so a caller that hands over a
-/// DID URL where a `did_core_id` belongs is a compile error rather than a
+/// `(&SessionGrantSecret, &AccountId, &EventId, &DidCoreId, &DidUrl)`, so a caller that hands over
+/// a DID URL where a `did_core_id` belongs is a compile error rather than a
 /// runtime `ProofInvalid`.
 fn agent_session_refresh_request_digest(
     prior_session_grant: &arkret_identifiers::SessionGrantSecret,
-    principal_id: &DidCoreId,
+    agent_account_id: &arkret_wire::AccountId,
     authorization_ref: &arkret_identifiers::EventId,
     audience: &DidCoreId,
     verification_method: &arkret_wire::DidUrl,
 ) -> Result<arkret_identifiers::Hash, AgentAuthRejection> {
     arkret_models_kernel::session_grant_bodies::agent_session_refresh_request_digest(
         prior_session_grant,
-        principal_id,
+        agent_account_id,
         authorization_ref,
         audience,
         verification_method,
@@ -176,7 +176,7 @@ where
             agent_id,
             agent_key_authorization_ref,
             verification_method: bound_method,
-        } if &request.principal_id == agent_id
+        } if request.agent_account_id == prior_claims.account_id
             && &request.agent_key_authorization_ref == agent_key_authorization_ref
             && verification_method == bound_method
             && prior_claims.device_binding.is_none()
@@ -219,7 +219,7 @@ where
 
     let expected_digest = agent_session_refresh_request_digest(
         prior_session_grant,
-        &request.principal_id,
+        &request.agent_account_id,
         &request.agent_key_authorization_ref,
         proof_audience,
         verification_method,
@@ -308,8 +308,11 @@ pub(crate) fn authenticate_agent_issue_proof(
     let now = clock.now();
     let proof = &body.proof;
 
-    let agent_id = body.principal_id.as_str();
+    let agent_id = body.agent_account_id.principal_id.as_str();
 
+    if body.agent_account_id.station_id != proof.audience_id {
+        return Err(AgentAuthRejection::ProofInvalid);
+    }
     // `proof.verification_method` MUST be present and its DID part MUST equal
     // the agent principal (AUTH-1, fail closed before crypto).
     let verification_method = proof.verification_method.as_str();
@@ -439,7 +442,7 @@ pub async fn validate_agent_session_proof(
     )?;
     let proof = &body.proof;
     let expires_at = proof.expires_at;
-    let agent_id = body.principal_id.as_str();
+    let agent_id = body.agent_account_id.principal_id.as_str();
     let verification_method = proof.verification_method.as_str();
     let authorization_ref = body.agent_key_authorization_ref.as_str();
     let scope_request = AgentScopeRequestInput {
@@ -598,7 +601,7 @@ pub async fn validate_agent_session_proof(
 
     Ok(AgentSessionAuthorization {
         issuer_window: effective_scope.issuer_window,
-        agent_id: body.principal_id.clone(),
+        agent_id: body.agent_account_id.principal_id.clone(),
         controller_principal_id,
         granted_scope: effective_scope.granted_scope,
         scope_details,

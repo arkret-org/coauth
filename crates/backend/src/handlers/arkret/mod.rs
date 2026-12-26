@@ -239,8 +239,7 @@ impl From<crate::AppError> for ArkretRouteError {
             StatusCode::NOT_FOUND => {
                 Self::coded(status, arkret_wire::ErrorCode::NOT_FOUND, message)
             }
-            StatusCode::CONFLICT => Self::coded(status, arkret_wire::ReasonCode::CONFLICT, message),
-            StatusCode::GONE | StatusCode::PRECONDITION_FAILED => {
+            StatusCode::CONFLICT | StatusCode::GONE | StatusCode::PRECONDITION_FAILED => {
                 Self::coded(status, arkret_wire::ErrorCode::FAILED_PRECONDITION, message)
             }
             StatusCode::UNPROCESSABLE_ENTITY => {

@@ -295,7 +295,7 @@ pub async fn refresh_session_grant(
                 verification_method,
             },
         ) if prior_grant.device_id.is_none()
-            && &request.principal_id == agent_id
+            && request.agent_account_id == prior_payload.account_id
             && &request.agent_key_authorization_ref == agent_key_authorization_ref
             && &request.agent_session_refresh_proof.verification_method == verification_method
             && prior_payload.account_id.principal_id == *agent_id =>

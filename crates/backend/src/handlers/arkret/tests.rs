@@ -2137,3 +2137,16 @@ fn issue_handle_claim_rejects_organization_kind_without_organization_id() {
 }
 
 mod session_revoke_sdk;
+
+#[test]
+fn uncoded_conflict_uses_registered_precondition_without_a_domain_reason() {
+    let error = ArkretRouteError::from(crate::AppError::conflict("precondition"));
+    assert!(matches!(
+        error,
+        ArkretRouteError::Coded {
+            status: StatusCode::CONFLICT,
+            code: arkret_wire::ErrorCode::FAILED_PRECONDITION,
+            ..
+        }
+    ));
+}

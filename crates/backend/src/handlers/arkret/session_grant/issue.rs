@@ -178,6 +178,11 @@ fn require_principal_id(raw_body: &serde_json::Value) -> Result<(), ArkretRouteE
         .and_then(serde_json::Value::as_str);
     if top_level
         .or(human_proof)
+        .or_else(|| {
+            raw_body
+                .pointer("/agent_account_id/principal_id")
+                .and_then(serde_json::Value::as_str)
+        })
         .is_none_or(|principal_id| principal_id.trim().is_empty())
     {
         return Err(ArkretRouteError::coded(

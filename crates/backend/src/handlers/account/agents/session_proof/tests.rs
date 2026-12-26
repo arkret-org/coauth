@@ -224,6 +224,7 @@ fn canonical_agent_key_scope() -> String {
         "ak.self.keys.keypackage_claim.read.resolve.v1",
         "ak.self.keys.keypackage_disposal.read.resolve.v1",
         "ak.self.keys.keypackages.command.consume.v1",
+        "ak.self.keys.keypackages.command.revoke.v1",
         "ak.self.keys.keypackages.command.upload.v1",
         "ak.self.signal.command.send.v1",
     ]
@@ -439,6 +440,7 @@ fn canonical_agent_key_scope_dedupes_and_allows_runtime_scope() {
             "ak.self.events.command.submit.v1".to_owned(),
             "ak.self.signal.command.send.v1".to_owned(),
             "ak.reaction.add".to_owned(),
+            "ak.self.keys.keypackages.command.revoke.v1".to_owned(),
             "ak.self.keys.keypackages.command.upload.v1".to_owned(),
             "ak.self.keys.keypackages.command.consume.v1".to_owned(),
             "ak.self.keys.keypackage_claim.read.resolve.v1".to_owned(),
@@ -460,6 +462,7 @@ fn canonical_agent_key_scope_dedupes_and_allows_runtime_scope() {
             "ak.self.keys.keypackage_claim.read.resolve.v1".to_owned(),
             "ak.self.keys.keypackage_disposal.read.resolve.v1".to_owned(),
             "ak.self.keys.keypackages.command.consume.v1".to_owned(),
+            "ak.self.keys.keypackages.command.revoke.v1".to_owned(),
             "ak.self.keys.keypackages.command.upload.v1".to_owned(),
             "ak.self.signal.command.send.v1".to_owned(),
         ]
@@ -474,6 +477,7 @@ fn secure_messaging_service_scope_needs_no_realm_content_grant() {
         "ak.self.keys.keypackage_claim.read.resolve.v1",
         "ak.self.keys.keypackage_disposal.read.resolve.v1",
         "ak.self.keys.keypackages.command.consume.v1",
+        "ak.self.keys.keypackages.command.revoke.v1",
         "ak.self.keys.keypackages.command.upload.v1",
     ]
     .map(str::to_owned);
@@ -924,7 +928,10 @@ fn requested_track_without_policy_coverage_rejects_fail_closed() {
 #[test]
 fn session_request_digest_ignores_signature_but_binds_scope() {
     let mut body = arkret_models_kernel::session_grants::AgentSessionGrantRequestBody {
-        principal_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
+        agent_account_id: arkret_wire::AccountId::new(
+            DidCoreId::new("ak:did_core:web:agent.example").unwrap(),
+            DidCoreId::new("ak:did_core:web:coland.example").unwrap(),
+        ),
         requested_scope: vec!["ak.message.create".to_owned()],
         approval_evidence_refs: None,
         agent_key_authorization_ref: arkret_identifiers::EventId::new(
@@ -999,7 +1006,10 @@ fn agent_refresh_digest_binds_prior_grant_authorization_audience_and_runtime_key
     ) -> arkret_identifiers::Hash {
         agent_session_refresh_request_digest(
             prior_session_grant,
-            &DidCoreId::new(principal_id.to_owned()).unwrap(),
+            &arkret_wire::AccountId::new(
+                DidCoreId::new(principal_id.to_owned()).unwrap(),
+                DidCoreId::new(audience.to_owned()).unwrap(),
+            ),
             &arkret_identifiers::EventId::from_digest(
                 arkret_canonical::DigestSuite::Sha256,
                 [authorization_byte; 32],

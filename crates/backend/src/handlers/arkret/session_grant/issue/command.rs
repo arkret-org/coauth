@@ -140,7 +140,7 @@ async fn reserve_issue_operation(
             arkret_models_identity::SessionGrantProofKind::AgentKeyProof,
             serde_json::json!({
                 "proof_kind": "agent_key_proof",
-                "principal_id": request.principal_id,
+                "agent_account_id": request.agent_account_id,
                 "authorization_ref": request.agent_key_authorization_ref,
                 "verification_method": request.proof.verification_method,
                 "challenge": request.proof.challenge,
@@ -1121,7 +1121,7 @@ async fn validate_agent_before_reservation(
         &depot.http_client()?,
         &config,
         &keyring,
-        body.principal_id.as_str(),
+        body.agent_account_id.principal_id.as_str(),
     )
     .await
     .map_err(reject)?;
@@ -1175,7 +1175,7 @@ async fn issue_agent_key_proof_session_grant(
         ));
     }
 
-    let agent_id = body.principal_id.as_str();
+    let agent_id = body.agent_account_id.principal_id.as_str();
     let authoritative_agent = match enforce_authoritative_agent_lifecycle(
         &http_client,
         &arkret_config,
