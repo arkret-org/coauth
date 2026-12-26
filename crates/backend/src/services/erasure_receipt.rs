@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use arkret_models_identity::{AuthenticatedServiceResolution, W3cDidDocument};
 use arkret_models_kernel::governance::erasure::{
-    ErasureReceipt, ErasureReceiptPackage, ErasureReceiptProof,
+    ErasureAttemptOutcome, ErasureReceipt, ErasureReceiptPackage, ErasureReceiptProof,
 };
 use arkret_wire::{Did, DidCoreId};
 use coauth_config::ArkretConfig;
@@ -25,6 +25,8 @@ pub enum ErasureReceiptVerificationError {
     NoVerificationMethod,
     #[error("no receipt proof verified under the issuer DID")]
     NoValidIssuerProof,
+    #[error("account erasure evidence is contradictory or cannot be independently verified")]
+    UnverifiedAccountEvidence,
 }
 
 fn is_issuer_proof_candidate(proof: &ErasureReceiptProof, issuer_id: &DidCoreId) -> bool {
@@ -202,7 +204,27 @@ async fn verify_erasure_receipt(
     Ok(())
 }
 
-/// Authenticate the peer receipt and all signed verification linkage.
+/// The account channel supplies the signed account trigger, not Event
+/// originals, inclusion proofs or independently observed retention digests.
+/// A valid signature authenticates the claim, not these external facts.
+fn verify_account_evidence(
+    receipt: &ErasureReceipt,
+) -> Result<(), ErasureReceiptVerificationError> {
+    if (receipt.outcome == ErasureAttemptOutcome::Completed && receipt.legal_hold_ref.is_some())
+        || receipt.verification_linkage.as_ref().is_some_and(|link| {
+            link.retained_digests
+                .as_ref()
+                .is_some_and(|values| !values.is_empty())
+                || link.commit_inclusion.is_some()
+                || link.redaction_authorization_ref.is_some()
+        })
+    {
+        return Err(ErasureReceiptVerificationError::UnverifiedAccountEvidence);
+    }
+    Ok(())
+}
+
+/// Authenticate the peer receipt before checking its account evidence.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn verify_erasure_receipt_package(
     http_client: &reqwest::Client,
@@ -229,7 +251,8 @@ pub(super) async fn verify_erasure_receipt_package(
         &package.receipt,
         now,
     )
-    .await
+    .await?;
+    verify_account_evidence(&package.receipt)
 }
 
 #[cfg(test)]
@@ -350,6 +373,52 @@ mod tests {
         };
         sign(&mut receipt, 32);
         verify(&receipt).expect("the original assertion key is valid before rotation");
+        super::verify_account_evidence(&receipt).unwrap();
+        // Re-sign every counterexample with the authorized key. Reject it
+        // on the account evidence, not a stale signature or invalid shape.
+        use arkret_models_kernel::governance::erasure::{
+            ErasureCommitInclusion, ErasureVerificationLinkage,
+        };
+        let digest = receipt.canonical_payload_digest().unwrap();
+        let empty = ErasureVerificationLinkage {
+            retained_digests: None,
+            commit_inclusion: None,
+            redaction_authorization_ref: None,
+        };
+        for linkage in [
+            ErasureVerificationLinkage {
+                retained_digests: Some(vec![digest.clone()]),
+                ..empty.clone()
+            },
+            ErasureVerificationLinkage {
+                commit_inclusion: Some(ErasureCommitInclusion {
+                    commit_ref: None,
+                    source_commit_ref: Some(digest.clone()),
+                }),
+                ..empty.clone()
+            },
+            ErasureVerificationLinkage {
+                redaction_authorization_ref: Some(receipt.receipt_id.clone()),
+                ..empty
+            },
+        ] {
+            let mut forged = receipt.clone();
+            forged.verification_linkage = Some(linkage);
+            sign(&mut forged, 32);
+            forged.validate_minimal().unwrap();
+            verify(&forged).unwrap();
+            assert!(super::verify_account_evidence(&forged).is_err());
+        }
+        let mut held = receipt.clone();
+        held.legal_hold_ref = Some(arkret_canonical::canonical_sha256(&"hold").unwrap());
+        sign(&mut held, 32);
+        verify(&held).unwrap();
+        assert!(super::verify_account_evidence(&held).is_err());
+        held.outcome = ErasureAttemptOutcome::BlockedByLegalHold;
+        sign(&mut held, 32);
+        held.validate_minimal().unwrap();
+        verify(&held).unwrap();
+        super::verify_account_evidence(&held).unwrap();
         sign(&mut receipt, 33);
         assert!(
             verify(&receipt).is_err(),
