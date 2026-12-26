@@ -224,15 +224,6 @@ pub struct ArkretConfig {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stations: Vec<StationConfig>,
 
-    /// Independently trusted did:key witnesses for externally hosted registrations.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub registration_trusted_witnesses: Vec<String>,
-
-    /// Independently verified witness did:key to controlling organization DID
-    /// bindings. Only operators can provision this registration trust root.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub registration_witness_organizations: std::collections::BTreeMap<String, String>,
-
     /// Name of the Station that owns this deployment-private Account
     /// Authority component. A single configured Station is selected
     /// automatically; deployments with multiple Station trust edges must set
@@ -251,11 +242,6 @@ pub struct ArkretConfig {
     /// Principal DID method selected by this deployment (`did:webvh` only).
     #[serde(default, skip_serializing_if = "PrincipalMethodConfig::is_default")]
     pub principal_method: PrincipalMethodConfig,
-
-    /// External DID / identity registry resolver used for Arkret identity
-    /// binding workflows.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub identity_registry: Option<IdentityRegistryConfig>,
 
     /// Runtime-only identity delegated by the verified owning Station.
     #[serde(skip)]
@@ -378,12 +364,9 @@ impl Default for ArkretConfig {
     fn default() -> Self {
         Self {
             stations: Vec::new(),
-            registration_trusted_witnesses: Vec::new(),
-            registration_witness_organizations: Default::default(),
             owning_station: None,
             deployment_profile: DeploymentProfileConfig::default(),
             principal_method: PrincipalMethodConfig::default(),
-            identity_registry: None,
             runtime_owning_station_identity: RuntimeOwningStationIdentity::default(),
             session_grant_ttl: default_session_grant_ttl(),
             admin_audience: None,
@@ -430,9 +413,6 @@ impl ArkretConfig {
             && self.owning_station.is_none()
             && DeploymentProfileConfig::is_default(&self.deployment_profile)
             && PrincipalMethodConfig::is_default(&self.principal_method)
-            && self.identity_registry.is_none()
-            && self.registration_trusted_witnesses.is_empty()
-            && self.registration_witness_organizations.is_empty()
             && session_grant_ttl_is_default(&self.session_grant_ttl)
             && self.admin_audience.is_none()
             && self.high_risk_threshold == default_high_risk_threshold()
@@ -443,10 +423,8 @@ impl ArkretConfig {
     }
 
     /// Set of host names this deployment trusts as outbound
-    /// station / identity-resolver targets.
+    /// Station targets.
     ///
-    /// Built from every configured `stations[].endpoint` and the
-    /// `identity_registry.resolver`.
     /// Hosts are lower-cased so comparison is
     /// case-insensitive. Outbound HTTP and DID resolution share this set.
     #[must_use]
@@ -462,9 +440,6 @@ impl ArkretConfig {
         };
         for server in &self.stations {
             push(&server.endpoint);
-        }
-        if let Some(registry) = self.identity_registry.as_ref() {
-            push(&registry.resolver);
         }
         out
     }
@@ -562,31 +537,6 @@ impl ConfigurationSection for ArkretConfig {
         &self,
         _figment: &figment::Figment,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-        for witness in &self.registration_trusted_witnesses {
-            if !witness
-                .strip_prefix("did:key:")
-                .is_some_and(|key| arkret_canonical::decode_ed25519_multibase(key).is_ok())
-            {
-                return Err(std::io::Error::other(
-                    "registration_trusted_witnesses requires Ed25519 did:key identifiers",
-                )
-                .into());
-            }
-        }
-        for (witness, owner) in &self.registration_witness_organizations {
-            if !self.registration_trusted_witnesses.contains(witness) {
-                return Err(std::io::Error::other(
-                    "registration_witness_organizations requires a configured registration_trusted_witnesses key",
-                ).into());
-            }
-            let did = Did::new(owner.clone())?;
-            if did.method() != "webvh" {
-                return Err(std::io::Error::other(
-                    "registration_witness_organizations requires a controlling Organization did:webvh",
-                ).into());
-            }
-            arkret_identifiers::project_did_to_core_id(&did)?;
-        }
         let min_ttl = Some(jiff::SignedDuration::from_secs(
             SESSION_GRANT_TTL_MIN_SECONDS,
         ))
@@ -626,16 +576,6 @@ impl ConfigurationSection for ArkretConfig {
             ) {
                 return Err(std::io::Error::other(
                     "arkret.stations[].internal_authority_shared_secret must not be empty",
-                )
-                .into());
-            }
-            if server
-                .embedded_webvh_registration_bearer
-                .as_deref()
-                .is_some_and(|bearer| bearer.trim().is_empty())
-            {
-                return Err(std::io::Error::other(
-                    "arkret.stations[].embedded_webvh_registration_bearer must not be empty",
                 )
                 .into());
             }
@@ -759,11 +699,6 @@ pub struct StationConfig {
     #[serde(flatten)]
     pub internal_authority_shared_secret: Option<ClientSecret>,
 
-    /// Optional static bearer token coauth should send when writing embedded
-    /// `did:webvh` registration records into this Station.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub embedded_webvh_registration_bearer: Option<String>,
-
     /// This Station's trust domain, as a registered deployment fact.
     ///
     /// This is a fact of the Station peer entry, never something derived from
@@ -820,19 +755,6 @@ impl StationConfig {
     }
 }
 
-/// External identity-registry resolver configuration.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct IdentityRegistryConfig {
-    /// Base URL of the resolver, for example a public DID resolver deployment.
-    pub resolver: Url,
-
-    /// Whether pairwise or private DID lookups require proof material before
-    /// the resolver should be queried.
-    #[serde(default)]
-    pub proof_required_for_pairwise: bool,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -865,34 +787,6 @@ mod tests {
         assert!(ArkretConfig::validate_trust_domain("ak:trust_domain:bad/slash").is_err());
         // Scope MUST start with [a-z0-9], not a separator.
         assert!(ArkretConfig::validate_trust_domain("ak:trust_domain:.dotleader").is_err());
-    }
-
-    #[test]
-    fn registration_organization_bindings_require_trusted_keys_and_organization_dids() {
-        let key = format!(
-            "did:key:{}",
-            arkret_canonical::ed25519_pubkey_to_did_key_multibase(&[7; 32])
-        );
-        let mut config = ArkretConfig::default();
-        config
-            .registration_witness_organizations
-            .insert(key.clone(), "did:webvh:zQ3shExampleScid:org.example".into());
-        let figment = figment::Figment::new();
-        assert!(config.validate(&figment).is_err());
-        config.registration_trusted_witnesses.push(key.clone());
-        config.validate(&figment).unwrap();
-        let encoded = serde_json::to_value(&config).unwrap();
-        let decoded: ArkretConfig = serde_json::from_value(encoded).unwrap();
-        assert_eq!(
-            decoded.registration_witness_organizations,
-            config.registration_witness_organizations
-        );
-        for invalid in ["", "not a DID", &key, "did:webvh:no_host"] {
-            config
-                .registration_witness_organizations
-                .insert(key.clone(), invalid.to_owned());
-            assert!(config.validate(&figment).is_err());
-        }
     }
 
     #[test]
@@ -1105,7 +999,6 @@ mod tests {
                 internal_authority_shared_secret: Some(ClientSecret::Value(
                     "credential-a".to_owned(),
                 )),
-                embedded_webvh_registration_bearer: None,
                 trust_domain: Some("ak:trust_domain:principal-a.example".to_owned()),
             }],
             ..ArkretConfig::default()
@@ -1279,7 +1172,6 @@ mod tests {
             name: "coland".to_owned(),
             endpoint: "https://coland.example/".parse().unwrap(),
             internal_authority_shared_secret: None,
-            embedded_webvh_registration_bearer: None,
             trust_domain: trust_domain.map(ToOwned::to_owned),
         };
         let config = |station: StationConfig| ArkretConfig {
@@ -1315,7 +1207,6 @@ mod tests {
             name: name.to_owned(),
             endpoint: format!("https://{name}.example/").parse().unwrap(),
             internal_authority_shared_secret: None,
-            embedded_webvh_registration_bearer: None,
             trust_domain: None,
         };
         let mut config = ArkretConfig {

@@ -35,7 +35,7 @@ pub(crate) fn require_current_authority_fresh(
 }
 
 pub(crate) fn current_agent_key_expiry(
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
 ) -> Result<Timestamp, ArkretRouteError> {
     view.current_effective_expires_at.ok_or_else(|| {
         super::issue::agent_session_rejection(
@@ -156,11 +156,9 @@ pub(crate) async fn acquire_current_replay_authority(
             verification_method,
         } => {
             let http_client = depot.http_client()?;
-            let keyring = depot.keyring()?;
             let view = crate::handlers::account::agents::fetch_authoritative_agent_view(
                 &http_client,
                 &config,
-                &keyring,
                 agent_id.as_str(),
                 agent_key_authorization_ref,
             )

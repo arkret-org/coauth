@@ -226,7 +226,6 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     let endpoint = "https://registration.example/".parse().unwrap();
     let inception = arkret_signatures::webvh::prepare_principal_inception(
         &arkret_signatures::webvh::PrincipalInceptionInput {
-            provider_endpoint: &endpoint,
             also_known_as: &[],
             witness_policy: None,
             principal_endpoint: &endpoint,
@@ -260,7 +259,7 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
     state.seed_accepted_principal_binding(&user, input).await;
     let mut resolution = crate::services::did_binding::test_resolution(
         &did,
-        crate::services::did_resolver::DidResolutionSource::DelegatedResolver,
+        crate::services::did_resolver::DidResolutionSource::DidWebvh,
         Some(head),
         None,
         serde_json::json!({}),

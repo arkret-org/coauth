@@ -456,6 +456,23 @@ async fn test_account_dids_list_uses_accepted_binding_projection() {
 
     let response = state
         .request(
+            Request::post(format!("/_coauth/admin/accounts/{}/dids", user.id))
+                .bearer(&token)
+                .json(serde_json::json!({
+                    "did": "did:web:other.example",
+                    "kind": "primary",
+                    "control_proof": {},
+                    "make_primary": true,
+                })),
+        )
+        .await;
+    assert!(matches!(
+        response.status(),
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+    ));
+
+    let response = state
+        .request(
             Request::get(format!("/_coauth/admin/accounts/{}/dids", user.id))
                 .bearer(&token)
                 .empty(),
@@ -512,12 +529,6 @@ impl crate::services::did_resolver::DidResolverService for NativeAdminResolver {
         user: &coauth_data::User,
     ) -> Result<arkret_identifiers::Did, crate::services::session_grant::SessionGrantError> {
         self.base.primary_did_for_user(repo, station_id, user).await
-    }
-    fn delegated_resolver(&self, config: &coauth_config::ArkretConfig) -> Option<String> {
-        self.base.delegated_resolver(config)
-    }
-    fn proof_required_for_pairwise(&self, config: &coauth_config::ArkretConfig) -> bool {
-        self.base.proof_required_for_pairwise(config)
     }
     async fn resolve_did_document(
         &self,
@@ -668,11 +679,11 @@ async fn native_admin_for_token(
     };
     let resolution = crate::services::did_resolver::DidResolution {
         document: serde_json::from_value(verified.log.head_state).unwrap(),
-        source: crate::services::did_resolver::DidResolutionSource::DelegatedResolver,
+        source: crate::services::did_resolver::DidResolutionSource::DidWebvh,
         verified_local_binding: false,
         key_log_head: Some(key_log_head),
         method_evidence: serde_json::json!({}),
-        closed_method_evidence: Some(arkret_models_identity::IdentityMethodEvidence::DidWebvh {
+        closed_method_evidence: Some(crate::services::did_resolver::WebvhBindingPins {
             version_id: arkret_wire::NonEmptyString::new(version_id).unwrap(),
             control_key_digest,
         }),

@@ -21,7 +21,6 @@ coauth config generate > config.yaml
 - `http.public_base_url`
 - `database`
 - `arkret.stations`
-- `arkret.identity_registry`
 - `arkret.admin_audience`
 - `secrets`
 - `passwords`

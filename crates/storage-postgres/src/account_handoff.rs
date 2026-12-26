@@ -1,7 +1,7 @@
 //! PostgreSQL account-handoff state machine.
 
 use arkret_canonical::Timestamp;
-use arkret_models_identity::{AccountBindingKind, IdentityCreationLeaseState};
+use arkret_models_identity::IdentityCreationLeaseState;
 use async_trait::async_trait;
 use coauth_data::account_handoff::{
     AccountHandoffCreation, AccountHandoffCreationAttempt, AccountHandoffCreationAttemptCommit,
@@ -10,16 +10,13 @@ use coauth_data::account_handoff::{
     ControllerGateAttestationReserve, DevicePairingAdmissionCommit, DevicePairingAdmissionRecord,
     DevicePairingAdmissionReserve, DevicePairingAdmissionState, DevicePairingFailureRecord,
     DevicePairingFinalizeCommit, DevicePairingPendingRecord, DevicePairingStageInsert,
-    DidBindingChallengeConsume, DidBindingChallengeInput, DidBindingChallengeIssue,
-    DidBindingChallengeRecord, IdentityAbandonmentCommit, IdentityAbandonmentCommitInput,
-    IdentityBindingChallengeInput, IdentityBindingChallengeIssue, IdentityBindingChallengeRecord,
-    IdentityCreationBindingCommit, IdentityCreationLeaseRecord, IdentityCreationLeaseRiskDecision,
-    IdentityCreationRegisterLedger, IdentityCreationRegisterReplay,
-    IdentityCreationRegisterReservation, IdentityCreationRegisterReserve,
-    IdentityCreationRegistrationAdmission, IdentityCreationRegistrationContext,
-    NewAccountHandoffCreationAttempt, NewControllerGateAttestationIssuance,
-    NewDevicePairingAdmission, NewDevicePairingPendingRecord, PublishedDidRegisterCommit,
-    PublishedDidRegisterReplay,
+    IdentityAbandonmentCommit, IdentityAbandonmentCommitInput, IdentityBindingChallengeInput,
+    IdentityBindingChallengeIssue, IdentityBindingChallengeRecord, IdentityCreationBindingCommit,
+    IdentityCreationLeaseRecord, IdentityCreationLeaseRiskDecision, IdentityCreationRegisterLedger,
+    IdentityCreationRegisterReplay, IdentityCreationRegisterReservation,
+    IdentityCreationRegisterReserve, IdentityCreationRegistrationAdmission,
+    IdentityCreationRegistrationContext, NewAccountHandoffCreationAttempt,
+    NewControllerGateAttestationIssuance, NewDevicePairingAdmission, NewDevicePairingPendingRecord,
 };
 use coauth_data::{AccountHandoffRepository, Ulid};
 use diesel::prelude::*;
@@ -64,33 +61,6 @@ fn reserved_identity_matches_abandonment_checkpoint(
             &reserved.principal_registration_anchor,
         )
         .is_ok_and(|validated| validated.did_version_id == did_version_id)
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ExistingDidBindingChallengeDisposition {
-    Replay,
-    DuplicateConflict,
-    StaleRequest,
-}
-
-fn classify_existing_did_binding_challenge(
-    existing_request_digest: &arkret_identifiers::Hash,
-    existing_issuing_handoff_grant_id: Ulid,
-    existing_consumed_at: Option<Timestamp>,
-    existing_expires_at: Timestamp,
-    requested_digest: &arkret_identifiers::Hash,
-    requested_issuing_handoff_grant_id: Ulid,
-    requested_at: Timestamp,
-) -> ExistingDidBindingChallengeDisposition {
-    if existing_request_digest != requested_digest
-        || existing_issuing_handoff_grant_id != requested_issuing_handoff_grant_id
-    {
-        return ExistingDidBindingChallengeDisposition::DuplicateConflict;
-    }
-    if existing_consumed_at.is_some() || existing_expires_at <= requested_at {
-        return ExistingDidBindingChallengeDisposition::StaleRequest;
-    }
-    ExistingDidBindingChallengeDisposition::Replay
 }
 
 /// PostgreSQL-backed account-handoff state machine.
@@ -159,25 +129,6 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
             return Err(DatabaseError::invalid_operation());
         }
         Ok(serde_json::from_slice(&bytes)?)
-    }
-
-    fn open_challenge(
-        &self,
-        mut row: DidBindingChallengeRow,
-    ) -> Result<DidBindingChallengeRecord, DatabaseError> {
-        if let Some(sealed) = row.register_outcome.take() {
-            row.register_outcome = Some(
-                self.open_registration(
-                    row.issuing_handoff_grant_id,
-                    &row.challenge_id,
-                    row.register_request_digest
-                        .as_deref()
-                        .ok_or_else(DatabaseError::invalid_operation)?,
-                    &sealed,
-                )?,
-            );
-        }
-        did_binding_challenge_from_row(row)
     }
 
     async fn controller_gate_issuance(
@@ -262,8 +213,8 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         let suffix = if for_update { " FOR UPDATE" } else { "" };
         let query = format!(
             "SELECT local_account_id, audience_id, lease_id, holder_jkt, fence, expires_at, \
-             reserved_principal_id, reserved_registration_anchor_digest, principal_registration_anchor, reserved_binding_kind, state, \
-             registry_receipt, log_head_digest, registration_did_evidence, pcr_genesis_request_digest, \
+             reserved_principal_id, reserved_registration_anchor_digest, principal_registration_anchor, state, \
+             hosting_receipt, log_head_digest, registration_did_evidence, pcr_genesis_request_digest, \
              pcr_genesis_outcome, binding_receipt, register_handoff_grant_id, \
              register_challenge_id, register_request_digest, register_outcome, created_at, updated_at \
              FROM identity_creation_leases WHERE local_account_id = $1 AND audience_id = $2{suffix}"
@@ -327,7 +278,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
     ) -> Result<Option<IdentityBindingChallengeRecord>, DatabaseError> {
         let row = diesel::sql_query(
             "SELECT request_id, request_digest, local_account_id, challenge_id, \
-             binding_kind, account_subject, principal_id, did, registration_anchor_digest, did_version_id, method_history_head, control_key_digest, pcr_realm_id, realm_create_payload_digest, \
+             account_subject, principal_id, did, registration_anchor_digest, did_version_id, method_history_head, control_key_digest, pcr_realm_id, realm_create_payload_digest, \
              founding_authorize_payload_digest, initial_session_request_digest, lease_id, lease_fence, dpop_jkt, audience_id, \
              origin, trust_domain, issued_at, consumed_at, replaced_at \
              FROM identity_binding_challenges WHERE request_id = $1",
@@ -347,7 +298,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
         let suffix = if for_update { " FOR UPDATE" } else { "" };
         let query = format!(
             "SELECT request_id, request_digest, local_account_id, challenge_id, \
-             binding_kind, account_subject, principal_id, did, registration_anchor_digest, did_version_id, method_history_head, control_key_digest, pcr_realm_id, realm_create_payload_digest, \
+             account_subject, principal_id, did, registration_anchor_digest, did_version_id, method_history_head, control_key_digest, pcr_realm_id, realm_create_payload_digest, \
              founding_authorize_payload_digest, initial_session_request_digest, lease_id, lease_fence, dpop_jkt, audience_id, \
              origin, trust_domain, issued_at, consumed_at, replaced_at \
              FROM identity_binding_challenges WHERE challenge_id = $1{suffix}"
@@ -358,47 +309,6 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
             .await
             .optional()?;
         row.map(challenge_from_row).transpose()
-    }
-
-    async fn did_binding_challenge_by_request(
-        &mut self,
-        request_id: Uuid,
-    ) -> Result<Option<DidBindingChallengeRecord>, DatabaseError> {
-        diesel::sql_query(
-            "SELECT request_id, request_digest, issuing_handoff_grant_id, local_account_id, \
-             account_subject, principal_id, did, did_version_id, log_head_digest, \
-             control_key_digest, witness_evidence, challenge_id, challenge, dpop_jkt, audience_id, \
-             origin, trust_domain, issued_at, expires_at, consumed_at, register_request_digest, \
-             register_outcome FROM did_binding_challenges WHERE request_id = $1",
-        )
-        .bind::<SqlUuid, _>(request_id)
-        .get_result::<DidBindingChallengeRow>(self.conn)
-        .await
-        .optional()?
-        .map(|row| self.open_challenge(row))
-        .transpose()
-    }
-
-    async fn did_binding_challenge_by_id(
-        &mut self,
-        challenge_id: &str,
-        for_update: bool,
-    ) -> Result<Option<DidBindingChallengeRecord>, DatabaseError> {
-        let suffix = if for_update { " FOR UPDATE" } else { "" };
-        let query = format!(
-            "SELECT request_id, request_digest, issuing_handoff_grant_id, local_account_id, \
-             account_subject, principal_id, did, did_version_id, log_head_digest, \
-             control_key_digest, witness_evidence, challenge_id, challenge, dpop_jkt, audience_id, \
-             origin, trust_domain, issued_at, expires_at, consumed_at, register_request_digest, \
-             register_outcome FROM did_binding_challenges WHERE challenge_id = $1{suffix}"
-        );
-        diesel::sql_query(query)
-            .bind::<Text, _>(challenge_id)
-            .get_result::<DidBindingChallengeRow>(self.conn)
-            .await
-            .optional()?
-            .map(|row| self.open_challenge(row))
-            .transpose()
     }
 
     async fn suppress_reserved_identity_checkpoints(
@@ -486,13 +396,6 @@ mod quota;
 mod rows;
 use rows::*;
 
-fn registration_kind(kind: AccountBindingKind) -> &'static str {
-    match kind {
-        AccountBindingKind::IdentityCreation => "identity_creation",
-        AccountBindingKind::PublishedDid => "published_did",
-    }
-}
-
 // A committed dispatch has already crossed the live lease check. Natural expiry
 // never changes its signed input. A takeover still invalidates its holder/fence.
 fn frozen_registration(lease: &IdentityCreationLeaseRecord) -> bool {
@@ -505,7 +408,7 @@ fn frozen_registration(lease: &IdentityCreationLeaseRecord) -> bool {
 }
 
 fn accepted_registration(lease: &IdentityCreationLeaseRecord) -> bool {
-    use IdentityCreationLeaseState::{AccountBound, DidPublished, DidValidated, PcrAccepted};
+    use IdentityCreationLeaseState::{AccountBound, DidPublished, PcrAccepted};
     let (Some(reserved), Some(evidence), Some(head), Some(frozen)) = (
         lease.reserved_identity.as_ref(),
         lease.registration_did_evidence.as_ref(),
@@ -522,22 +425,11 @@ fn accepted_registration(lease: &IdentityCreationLeaseRecord) -> bool {
     {
         return false;
     }
-    match reserved.binding_kind {
-        AccountBindingKind::IdentityCreation => {
-            matches!(lease.state, DidPublished | PcrAccepted | AccountBound)
-                && lease
-                    .registry_receipt
-                    .as_ref()
-                    .is_some_and(|receipt| Some(receipt.accepted_at) == evidence.accepted_at())
-                && evidence.validated_at().is_none()
-        }
-        AccountBindingKind::PublishedDid => {
-            matches!(lease.state, DidValidated | PcrAccepted | AccountBound)
-                && lease.registry_receipt.is_none()
-                && evidence.validated_at().is_some()
-                && evidence.accepted_at().is_none()
-        }
-    }
+    matches!(lease.state, DidPublished | PcrAccepted | AccountBound)
+        && lease.hosting_receipt.as_ref().is_some_and(|receipt| {
+            receipt.accepted_at == evidence.accepted_at
+                && receipt.anchor == reserved.principal_registration_anchor
+        })
 }
 
 fn accepted_transcript(
@@ -560,8 +452,7 @@ fn accepted_transcript(
                     && reservation.challenge_id == row.challenge_id
             })
         && lease.reserved_identity.as_ref().is_some_and(|reserved| {
-            reserved.binding_kind == row.binding_kind
-                && reserved.registration_anchor_digest == row.registration_anchor_digest
+            reserved.registration_anchor_digest == row.registration_anchor_digest
                 && reserved.principal_id == row.principal_id
                 && reserved.did == row.did
         })
@@ -584,7 +475,6 @@ fn challenge_matches_context(
         && challenge.request_digest == expected.request_digest
         && challenge.local_account_id == context.grant.local_account_id
         && challenge.challenge_id == expected.challenge_id
-        && challenge.binding_kind == expected.binding_kind
         && challenge.account_subject == expected.account_subject
         && challenge.principal_id == expected.principal_id
         && challenge.did == expected.did
@@ -1990,13 +1880,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         }
 
         if lease
-            .reserved_identity
-            .as_ref()
-            .is_some_and(|reserved| reserved.binding_kind != input.binding_kind)
-        {
-            return Ok(IdentityBindingChallengeIssue::ReservationConflict);
-        }
-        if lease
             .register_reservation
             .as_ref()
             .is_some_and(|reservation| {
@@ -2008,7 +1891,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         }
         if let Some(existing) = self.challenge_by_request(input.request_id.uuid()).await? {
             if existing.request_digest != input.request_digest
-                || existing.binding_kind != input.binding_kind
                 || existing.local_account_id != input.local_account_id
                 || existing.account_subject != input.account_subject
                 || existing.audience_id != input.audience_id
@@ -2075,12 +1957,12 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
         let reserved_count = diesel::sql_query(
             "UPDATE identity_creation_leases SET reserved_principal_id = $3, \
-             reserved_registration_anchor_digest = $4, principal_registration_anchor = $5, reserved_binding_kind = $10, \
+             reserved_registration_anchor_digest = $4, principal_registration_anchor = $5, \
              state = CASE WHEN state <> 'active' THEN state ELSE 'reserved' END, \
              updated_at = $6 \
              WHERE local_account_id = $1 AND audience_id = $2 AND lease_id = $7 \
              AND fence = $8 AND holder_jkt = $9 \
-             AND (reserved_binding_kind IS NULL OR reserved_binding_kind = $10) AND state IN ('active', 'reserved', 'did_published', 'did_validated', 'pcr_accepted', 'account_bound')",
+             AND state IN ('active', 'reserved', 'did_published', 'pcr_accepted', 'account_bound')",
         )
         .bind::<SqlUuid, _>(Uuid::from(input.local_account_id))
         .bind::<Text, _>(input.audience_id.as_str())
@@ -2093,8 +1975,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .bind::<Text, _>(&input.lease_id)
         .bind::<BigInt, _>(i64::try_from(input.lease_fence)?)
         .bind::<Text, _>(&input.holder_jkt)
-        .bind::<Text,_>(registration_kind(input.binding_kind))
-        .execute(self.conn).await?;
+        .execute(self.conn)
+        .await?;
         if reserved_count != 1 {
             return Ok(IdentityBindingChallengeIssue::ReservationConflict);
         }
@@ -2116,11 +1998,11 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
         diesel::sql_query(
             "INSERT INTO identity_binding_challenges \
-             (request_id, request_digest, local_account_id, challenge_id, binding_kind, \
+             (request_id, request_digest, local_account_id, challenge_id, \
               account_subject, principal_id, did, registration_anchor_digest, did_version_id, method_history_head, control_key_digest, pcr_realm_id, realm_create_payload_digest, \
               founding_authorize_payload_digest, initial_session_request_digest, lease_id, lease_fence, dpop_jkt, audience_id, origin, \
               trust_domain, issued_at) \
-             VALUES ($1, $2, $3, $4, $23, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) \
              ON CONFLICT (request_id) DO NOTHING",
         )
         .bind::<SqlUuid, _>(input.request_id.uuid())
@@ -2145,7 +2027,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .bind::<Text, _>(&input.origin)
         .bind::<Text, _>(input.trust_domain.as_str())
         .bind::<Timestamptz, _>(issued_at)
-        .bind::<Text,_>(registration_kind(input.binding_kind))
         .execute(self.conn)
         .await?;
         let challenge = self
@@ -2153,215 +2034,11 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .await?
             .ok_or_else(DatabaseError::invalid_operation)?;
         if challenge.request_digest != input.request_digest
-            || challenge.binding_kind != input.binding_kind
             || challenge.local_account_id != input.local_account_id
         {
             return Ok(IdentityBindingChallengeIssue::DuplicateConflict);
         }
         Ok(IdentityBindingChallengeIssue::Issued(challenge))
-    }
-
-    async fn issue_did_binding_challenge(
-        &mut self,
-        input: DidBindingChallengeInput,
-    ) -> Result<DidBindingChallengeIssue, Self::Error> {
-        let input = DidBindingChallengeInput {
-            issued_at: arkret_canonical::normalize_timestamp_canonical(input.issued_at),
-            expires_at: arkret_canonical::normalize_timestamp_canonical(input.expires_at),
-            ..input
-        };
-        ensure_did_projects_to_principal(&input.did, &input.principal_id)?;
-        if let Some(existing) = self
-            .did_binding_challenge_by_request(input.request_id.uuid())
-            .await?
-        {
-            return Ok(
-                match classify_existing_did_binding_challenge(
-                    &existing.input.request_digest,
-                    existing.input.issuing_handoff_grant_id,
-                    existing.consumed_at,
-                    existing.input.expires_at,
-                    &input.request_digest,
-                    input.issuing_handoff_grant_id,
-                    input.issued_at,
-                ) {
-                    ExistingDidBindingChallengeDisposition::Replay => {
-                        DidBindingChallengeIssue::Replay(existing)
-                    }
-                    ExistingDidBindingChallengeDisposition::DuplicateConflict => {
-                        DidBindingChallengeIssue::DuplicateConflict
-                    }
-                    ExistingDidBindingChallengeDisposition::StaleRequest => {
-                        DidBindingChallengeIssue::StaleRequest
-                    }
-                },
-            );
-        }
-        diesel::sql_query(
-            "INSERT INTO did_binding_challenges \
-             (request_id, request_digest, issuing_handoff_grant_id, local_account_id, \
-              account_subject, principal_id, did, did_version_id, log_head_digest, \
-              control_key_digest, witness_evidence, challenge_id, challenge, dpop_jkt, audience_id, \
-              origin, trust_domain, issued_at, expires_at) \
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) \
-             ON CONFLICT (request_id) DO NOTHING",
-        )
-        .bind::<SqlUuid, _>(input.request_id.uuid())
-        .bind::<Text, _>(input.request_digest.as_str())
-        .bind::<SqlUuid, _>(Uuid::from(input.issuing_handoff_grant_id))
-        .bind::<SqlUuid, _>(Uuid::from(input.local_account_id))
-        .bind::<Text, _>(input.account_subject.as_str())
-        .bind::<Text, _>(input.principal_id.as_str())
-        .bind::<Text, _>(input.did.as_str())
-        .bind::<Text, _>(&input.did_version_id)
-        .bind::<Text, _>(input.log_head_digest.as_str())
-        .bind::<Text, _>(input.control_key_digest.as_str())
-        .bind::<Nullable<Text>, _>(input.witness_evidence.as_deref())
-        .bind::<Text, _>(&input.challenge_id)
-        .bind::<Text, _>(&input.challenge)
-        .bind::<Text, _>(&input.dpop_jkt)
-        .bind::<Text, _>(input.audience_id.as_str())
-        .bind::<Text, _>(&input.origin)
-        .bind::<Text, _>(input.trust_domain.as_str())
-        .bind::<Timestamptz, _>(input.issued_at)
-        .bind::<Timestamptz, _>(input.expires_at)
-        .execute(self.conn)
-        .await?;
-        let stored = self
-            .did_binding_challenge_by_request(input.request_id.uuid())
-            .await?
-            .ok_or_else(DatabaseError::invalid_operation)?;
-        if stored.input.request_digest != input.request_digest
-            || stored.input.issuing_handoff_grant_id != input.issuing_handoff_grant_id
-        {
-            return Ok(DidBindingChallengeIssue::DuplicateConflict);
-        }
-        Ok(DidBindingChallengeIssue::Issued(stored))
-    }
-
-    async fn consume_did_binding_challenge(
-        &mut self,
-        local_account_id: Ulid,
-        account_subject: &arkret_identifiers::Hash,
-        request_digest: &arkret_identifiers::Hash,
-        now: Timestamp,
-    ) -> Result<DidBindingChallengeConsume, Self::Error> {
-        // The admin adapter binds its local one-use authorization through
-        // the signed digest. A second row for that intent is ambiguous even
-        // if one of the rows expired or was already consumed.
-        #[derive(QueryableByName)]
-        struct Selector {
-            #[diesel(sql_type=Text)]
-            challenge_id: String,
-        }
-        let rows=diesel::sql_query("SELECT challenge_id FROM did_binding_challenges WHERE local_account_id=$1 AND account_subject=$2 AND request_digest=$3 ORDER BY challenge_id LIMIT 2 FOR UPDATE")
-        .bind::<SqlUuid,_>(Uuid::from(local_account_id)).bind::<Text,_>(account_subject.as_str()).bind::<Text,_>(request_digest.as_str()).load::<Selector>(self.conn).await?;
-        let [row] = rows.as_slice() else {
-            return Ok(DidBindingChallengeConsume::Mismatch);
-        };
-        let challenge_id = &row.challenge_id;
-        let Some(record) = self.did_binding_challenge_by_id(challenge_id, true).await? else {
-            return Ok(DidBindingChallengeConsume::Stale);
-        };
-        if record.consumed_at.is_some() || record.input.expires_at <= now {
-            return Ok(DidBindingChallengeConsume::Stale);
-        }
-        if record.input.local_account_id != local_account_id
-            || &record.input.account_subject != account_subject
-            || &record.input.request_digest != request_digest
-        {
-            return Ok(DidBindingChallengeConsume::Mismatch);
-        }
-        let updated = diesel::sql_query(
-            "UPDATE did_binding_challenges SET consumed_at = $2 \
-             WHERE challenge_id = $1 AND consumed_at IS NULL AND expires_at > $2",
-        )
-        .bind::<Text, _>(challenge_id)
-        .bind::<Timestamptz, _>(now)
-        .execute(self.conn)
-        .await?;
-        if updated != 1 {
-            return Ok(DidBindingChallengeConsume::Stale);
-        }
-        Ok(DidBindingChallengeConsume::Consumed(Box::new(record)))
-    }
-
-    async fn published_did_registration_replay(
-        &mut self,
-        grant: &AccountHandoffGrant,
-        challenge_id: &str,
-        request_digest: &arkret_identifiers::Hash,
-        now: Timestamp,
-    ) -> Result<PublishedDidRegisterReplay, Self::Error> {
-        let Some(record) = self.did_binding_challenge_by_id(challenge_id, true).await? else {
-            return Ok(PublishedDidRegisterReplay::Stale);
-        };
-        let input = &record.input;
-        if input.issuing_handoff_grant_id != grant.id
-            || input.local_account_id != grant.local_account_id
-            || input.dpop_jkt != grant.cnf_jkt
-            || input.audience_id.as_str() != grant.audience_id
-        {
-            return Ok(PublishedDidRegisterReplay::Stale);
-        }
-        if let Some(stored_digest) = record.register_request_digest.as_ref() {
-            if stored_digest != request_digest {
-                return Ok(PublishedDidRegisterReplay::DuplicateConflict);
-            }
-            return record
-                .register_outcome
-                .map(PublishedDidRegisterReplay::Replay)
-                .ok_or_else(DatabaseError::invalid_operation);
-        }
-        if record.consumed_at.is_some() || input.expires_at <= now {
-            return Ok(PublishedDidRegisterReplay::Stale);
-        }
-        Ok(PublishedDidRegisterReplay::Pending(Box::new(record)))
-    }
-
-    async fn commit_published_did_registration(
-        &mut self,
-        grant: &AccountHandoffGrant,
-        challenge_id: &str,
-        request_digest: &arkret_identifiers::Hash,
-        outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
-        now: Timestamp,
-    ) -> Result<PublishedDidRegisterCommit, Self::Error> {
-        match self
-            .published_did_registration_replay(grant, challenge_id, request_digest, now)
-            .await?
-        {
-            PublishedDidRegisterReplay::Replay(outcome) => {
-                return Ok(PublishedDidRegisterCommit::Replay(outcome));
-            }
-            PublishedDidRegisterReplay::DuplicateConflict => {
-                return Ok(PublishedDidRegisterCommit::DuplicateConflict);
-            }
-            PublishedDidRegisterReplay::Stale => return Ok(PublishedDidRegisterCommit::Stale),
-            PublishedDidRegisterReplay::Pending(_) => {}
-        }
-        let affected = diesel::sql_query(
-            "UPDATE did_binding_challenges SET consumed_at = $1, register_request_digest = $2, \
-             register_outcome = $3 WHERE challenge_id = $4 AND issuing_handoff_grant_id = $5 \
-             AND consumed_at IS NULL AND expires_at > $1",
-        )
-        .bind::<Timestamptz, _>(now)
-        .bind::<Text, _>(request_digest.as_str())
-        .bind::<Jsonb, _>(self.seal_registration(
-            Uuid::from(grant.id),
-            challenge_id,
-            request_digest.as_str(),
-            outcome,
-        )?)
-        .bind::<Text, _>(challenge_id)
-        .bind::<SqlUuid, _>(Uuid::from(grant.id))
-        .execute(self.conn)
-        .await?;
-        if affected == 1 {
-            Ok(PublishedDidRegisterCommit::Committed)
-        } else {
-            Ok(PublishedDidRegisterCommit::Stale)
-        }
     }
 
     async fn abandon_identity_creation(
@@ -2451,13 +2128,11 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let Some(reserved) = lease.reserved_identity.as_ref() else {
             return Ok(IdentityAbandonmentCommit::CheckpointMismatch);
         };
-        if reserved.binding_kind != arkret_models_identity::AccountBindingKind::IdentityCreation
-            || !reserved_identity_matches_abandonment_checkpoint(
-                reserved,
-                &input.principal_id,
-                &input.did_version_id,
-            )
-        {
+        if !reserved_identity_matches_abandonment_checkpoint(
+            reserved,
+            &input.principal_id,
+            &input.did_version_id,
+        ) {
             return Ok(IdentityAbandonmentCommit::CheckpointMismatch);
         }
         let dispatch_attempted = diesel::sql_query(
@@ -2502,7 +2177,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             principal_id: input.principal_id.clone(),
             did_version_id: input.did_version_id.clone(),
             abandoned_at,
-            binding_kind: arkret_models_identity::AccountBindingKind::IdentityCreation,
         };
         let inserted = diesel::sql_query(
             "INSERT INTO identity_orphan_anchor_tombstones \
@@ -2600,8 +2274,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             || challenge.lease_fence != lease_fence
             || challenge.dpop_jkt != grant.cnf_jkt
             || lease.reserved_identity.as_ref().is_none_or(|reserved| {
-                reserved.binding_kind != challenge.binding_kind
-                    || reserved.registration_anchor_digest != challenge.registration_anchor_digest
+                reserved.registration_anchor_digest != challenge.registration_anchor_digest
             })
         {
             return Ok(IdentityCreationRegistrationAdmission::ChallengeMismatch);
@@ -2788,7 +2461,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     async fn mark_did_published(
         &mut self,
         context: &IdentityCreationRegistrationContext,
-        registry_receipt: &arkret_models_identity::DidOperationSubmitResponseBody,
+        hosting_receipt: &arkret_deployment_contracts::webvh::WebvhReceipt,
         log_head_digest: &arkret_identifiers::Hash,
         registration_did_evidence: &arkret_wire::RegistrationDidEvidence,
         now: Timestamp,
@@ -2813,8 +2486,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             || (lease.state == IdentityCreationLeaseState::DidPublished
                 && !accepted_transcript(&lease, &context.challenge))
             || lease.reserved_identity.as_ref().is_none_or(|reserved| {
-                reserved.binding_kind
-                    != arkret_models_identity::AccountBindingKind::IdentityCreation
+                reserved.principal_registration_anchor != hosting_receipt.anchor
                     || reserved.registration_anchor_digest
                         != context.challenge.registration_anchor_digest
             })
@@ -2837,9 +2509,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         };
         if !challenge_matches_context(&challenge, context)
             || challenge.replaced_at.is_some()
-            || challenge.binding_kind != AccountBindingKind::IdentityCreation
-            || registration_did_evidence.accepted_at() != Some(registry_receipt.accepted_at)
-            || registration_did_evidence.validated_at().is_some()
+            || registration_did_evidence.accepted_at != hosting_receipt.accepted_at
             || registration_did_evidence.validate_shape().is_err()
             || registration_did_evidence.principal_id != challenge.principal_id
             || registration_did_evidence.did != challenge.did
@@ -2860,10 +2530,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         }
         if lease.state == IdentityCreationLeaseState::DidPublished {
             let stored = lease
-                .registry_receipt
+                .hosting_receipt
                 .as_ref()
                 .and_then(|receipt| arkret_canonical::canonical_json_bytes(receipt).ok());
-            let received = arkret_canonical::canonical_json_bytes(registry_receipt).ok();
+            let received = arkret_canonical::canonical_json_bytes(hosting_receipt).ok();
             return Ok(challenge.consumed_at.is_some()
                 && lease.log_head_digest.as_ref() == Some(log_head_digest)
                 && stored.is_some()
@@ -2874,18 +2544,18 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         {
             return Ok(false);
         }
-        let registry_receipt = serde_json::to_value(registry_receipt)?;
+        let hosting_receipt = serde_json::to_value(hosting_receipt)?;
         let updated = diesel::sql_query(
-            "WITH accepted AS (UPDATE identity_creation_leases SET state = 'did_published', registry_receipt = $1, \
+            "WITH accepted AS (UPDATE identity_creation_leases SET state = 'did_published', hosting_receipt = $1, \
              log_head_digest = $2, registration_did_evidence = $3, updated_at = $4 \
              WHERE local_account_id = $5 AND audience_id = $6 AND lease_id = $7 AND fence = $8 \
              AND holder_jkt = $9 AND reserved_registration_anchor_digest = $10 \
-             AND state='reserved' AND reserved_binding_kind='identity_creation'
+             AND state='reserved'
              RETURNING register_challenge_id)
              UPDATE identity_binding_challenges SET consumed_at=$4 WHERE challenge_id IN (SELECT register_challenge_id FROM accepted)
              AND consumed_at IS NULL AND replaced_at IS NULL",
         )
-        .bind::<Jsonb, _>(registry_receipt)
+        .bind::<Jsonb, _>(hosting_receipt)
         .bind::<Text, _>(log_head_digest.as_str())
         .bind::<Jsonb, _>(serde_json::to_value(registration_did_evidence)?)
         .bind::<Timestamptz, _>(now)
@@ -2898,102 +2568,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .execute(self.conn)
         .await?;
         Ok(updated == 1)
-    }
-
-    async fn mark_did_validated(
-        &mut self,
-        context: &IdentityCreationRegistrationContext,
-        request_digest: &arkret_identifiers::Hash,
-        log_head_digest: &arkret_identifiers::Hash,
-        evidence: &arkret_wire::RegistrationDidEvidence,
-        now: Timestamp,
-    ) -> Result<bool, Self::Error> {
-        if !self.registration_grant_active(&context.grant).await? {
-            return Ok(false);
-        }
-        let Some(lease) = self
-            .lease_for_account(
-                Uuid::from(context.grant.local_account_id),
-                &context.grant.audience_id,
-                true,
-            )
-            .await?
-        else {
-            return Ok(false);
-        };
-        if lease.lease_id != context.lease.lease_id
-            || lease.fence != context.lease.fence
-            || lease.holder_jkt != context.grant.cnf_jkt
-            || (lease.state == IdentityCreationLeaseState::Reserved && !frozen_registration(&lease))
-            || (lease.state == IdentityCreationLeaseState::DidValidated
-                && !accepted_transcript(&lease, &context.challenge))
-            || lease.reserved_identity.as_ref().is_none_or(|reserved| {
-                reserved.binding_kind != arkret_models_identity::AccountBindingKind::PublishedDid
-                    || reserved.registration_anchor_digest
-                        != context.challenge.registration_anchor_digest
-                    || reserved.principal_id != evidence.principal_id
-                    || reserved.did != evidence.did
-            })
-            || lease
-                .register_reservation
-                .as_ref()
-                .is_none_or(|reservation| {
-                    reservation.challenge_id != context.challenge.challenge_id
-                        || &reservation.request_digest != request_digest
-                })
-            || evidence.validated_at().is_none()
-            || evidence.accepted_at().is_some()
-            || evidence.validate_shape().is_err()
-            || evidence.method_history_head != log_head_digest.as_str()
-            || log_head_digest != &context.challenge.method_history_head
-            || evidence.version_id != context.challenge.did_version_id
-            || evidence.control_key_digest != context.challenge.control_key_digest
-            || lease.registry_receipt.is_some()
-        {
-            return Ok(false);
-        }
-        let Some(challenge) = self
-            .challenge_by_id(&context.challenge.challenge_id, true)
-            .await?
-        else {
-            return Ok(false);
-        };
-        if !challenge_matches_context(&challenge, context)
-            || challenge.replaced_at.is_some()
-            || challenge.binding_kind != AccountBindingKind::PublishedDid
-            || &challenge.request_digest != request_digest
-        {
-            return Ok(false);
-        }
-        if lease.state == IdentityCreationLeaseState::DidValidated {
-            return Ok(challenge.consumed_at.is_some()
-                && lease.log_head_digest.as_ref() == Some(log_head_digest)
-                && lease.registration_did_evidence.as_ref() == Some(evidence));
-        }
-        if lease.state != IdentityCreationLeaseState::Reserved
-            || context.lease.state != lease.state
-            || challenge.consumed_at.is_some()
-        {
-            return Ok(false);
-        }
-        let changed=diesel::sql_query(
-            "WITH accepted AS (UPDATE identity_creation_leases SET state='did_validated', log_head_digest=$1, registration_did_evidence=$2, updated_at=$3
-             WHERE local_account_id=$4 AND audience_id=$5 AND lease_id=$6 AND fence=$7 AND holder_jkt=$8
-             AND reserved_binding_kind='published_did' AND register_request_digest=$9 AND state='reserved'
-             AND registration_did_evidence IS NULL RETURNING register_challenge_id)
-             UPDATE identity_binding_challenges SET consumed_at=$3 WHERE challenge_id IN (SELECT register_challenge_id FROM accepted)
-             AND consumed_at IS NULL AND replaced_at IS NULL"
-        ).bind::<Text,_>(log_head_digest.as_str())
-        .bind::<Jsonb,_>(serde_json::to_value(evidence)?)
-        .bind::<Timestamptz,_>(now)
-        .bind::<SqlUuid,_>(Uuid::from(context.grant.local_account_id))
-        .bind::<Text,_>(&context.grant.audience_id)
-        .bind::<Text,_>(&context.lease.lease_id)
-        .bind::<BigInt,_>(i64::try_from(context.lease.fence)?)
-        .bind::<Text,_>(&context.grant.cnf_jkt)
-        .bind::<Text,_>(request_digest.as_str())
-        .execute(self.conn).await?;
-        Ok(changed == 1)
     }
 
     async fn reserve_pcr_genesis_dispatch(
@@ -3031,7 +2605,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let updated = diesel::sql_query(
             "UPDATE identity_creation_leases SET pcr_dispatch_request_digest = $1 \
              WHERE local_account_id = $2 AND audience_id = $3 AND lease_id = $4 AND fence = $5 \
-             AND holder_jkt = $6 AND state IN ('did_published','did_validated') AND register_request_digest = $7 \
+             AND holder_jkt = $6 AND state='did_published' AND register_request_digest = $7 \
              AND (pcr_dispatch_request_digest IS NULL OR pcr_dispatch_request_digest = $1) \
              AND register_challenge_id = $8",
         )
@@ -3042,7 +2616,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .bind::<BigInt, _>(i64::try_from(context.lease.fence)?)
         .bind::<Text, _>(&context.grant.cnf_jkt)
         .bind::<Text, _>(registration_request_digest.as_str())
-        .bind::<Text,_>(&row.challenge_id)
+        .bind::<Text, _>(&row.challenge_id)
         .execute(self.conn)
         .await?;
         Ok(updated == 1)
@@ -3076,9 +2650,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             })
             || !matches!(
                 lease.state,
-                IdentityCreationLeaseState::DidPublished
-                    | IdentityCreationLeaseState::DidValidated
-                    | IdentityCreationLeaseState::PcrAccepted
+                IdentityCreationLeaseState::DidPublished | IdentityCreationLeaseState::PcrAccepted
             )
         {
             return Ok(false);
@@ -3111,7 +2683,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             "UPDATE identity_creation_leases SET state = 'pcr_accepted', \
              pcr_genesis_request_digest = $1, pcr_genesis_outcome = $2, updated_at = $3 \
              WHERE local_account_id = $4 AND audience_id = $5 AND lease_id = $6 AND fence = $7 \
-             AND holder_jkt = $8 AND state IN ('did_published','did_validated') AND pcr_dispatch_request_digest = $1",
+             AND holder_jkt = $8 AND state='did_published' AND pcr_dispatch_request_digest = $1",
         )
         .bind::<Text, _>(request_digest.as_str())
         .bind::<Jsonb, _>(outcome)
@@ -3153,11 +2725,9 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         {
             return Ok(false);
         }
-        if lease
-            .reserved_identity
-            .as_ref()
-            .is_none_or(|reserved| reserved.binding_kind != binding_receipt.binding_kind)
-            || binding_receipt.identity_creation_lease_handle.as_str() != lease.lease_id.as_str()
+        if lease.reserved_identity.as_ref().is_none_or(|reserved| {
+            reserved.registration_anchor_digest != binding_receipt.registration_anchor_digest
+        }) || binding_receipt.identity_creation_lease_handle.as_str() != lease.lease_id.as_str()
             || binding_receipt.lease_fence != lease.fence
             || binding_receipt.registration_anchor_digest
                 != context.challenge.registration_anchor_digest

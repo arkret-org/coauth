@@ -24,7 +24,6 @@ pub fn principal_registration_anchor_fixture(
     let next_root_public_key_multibase = "z6MkjchhfUsD6mmvni8mCdXHw216Xrm9bQe2mBH1P5RDjVJG";
     let inception = arkret_signatures::webvh::prepare_principal_inception(
         &arkret_signatures::webvh::PrincipalInceptionInput {
-            provider_endpoint: &endpoint,
             principal_endpoint: &endpoint,
             local_id,
             also_known_as: &[],
@@ -38,7 +37,7 @@ pub fn principal_registration_anchor_fixture(
     )
     .expect("valid WebVH inception fixture");
     arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
-        registration_did_operation: Box::new(inception.submit_body),
+        registration_did_operation: Box::new(inception.webvh_operation),
         log_entries: vec![
             serde_json::from_value(inception.log_entry.clone()).expect("typed log entry"),
         ],
@@ -421,7 +420,6 @@ pub fn account_binding_receipt(
         .parse::<arkret_canonical::Timestamp>()
         .expect("fixture timestamp");
     let receipt = arkret_models_identity::AccountBindingReceipt {
-        binding_kind: arkret_models_identity::AccountBindingKind::IdentityCreation,
         account_authority_id: account_authority_core_id(account_authority_did),
         account_subject: arkret_identifiers::Hash::new(format!("sha256:{}", "1".repeat(64)))
             .unwrap(),

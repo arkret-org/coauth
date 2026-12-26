@@ -41,7 +41,7 @@ fn explicit_development_resolver_keeps_https_and_exact_loopback_targets() {
         guard: crate::outbound_http::egress_guard(true, &[host]),
         require_pq_hybrid_tls: false,
     };
-    let url = Url::parse("https://coland-server1.localhost/_arkret/root/identity/resolve").unwrap();
+    let url = Url::parse("https://coland-server1.localhost/.well-known/did.jsonl").unwrap();
     policy.enforce_url_policy(&url).unwrap();
     policy
         .guard
@@ -115,7 +115,6 @@ fn configured_trusted_hosts_are_the_only_loopback_widening() {
             name: "coland-alpha".to_owned(),
             endpoint: "https://coland-alpha.local.host/".parse().unwrap(),
             internal_authority_shared_secret: None,
-            embedded_webvh_registration_bearer: None,
             trust_domain: None,
         }],
         ..ArkretConfig::default()
@@ -164,222 +163,6 @@ fn configured_trusted_hosts_are_the_only_loopback_widening() {
             .is_err(),
         "IP literals are never widened"
     );
-}
-
-#[test]
-fn sdk_identity_resolve_response_preserves_method_evidence() {
-    let did = "did:webvh:ztest:resolver.example:users:alice";
-    let url = Url::parse("https://resolver.example/_arkret/root/identity/resolve").unwrap();
-    let body = serde_json::json!({
-        "did_document": {
-            "did": did,
-            "document": {
-                "id": did,
-                "verificationMethod": []
-            }
-        },
-        "method_evidence": {
-            "method": "did:webvh",
-            "resolver_state": "webvh_cache_only_degraded",
-            "cached_evidence_age_ms": 1200
-        }
-    });
-
-    let (document, evidence, closed_evidence) =
-        parse_resolution_response(did, &url, DidResolutionSource::DelegatedResolver, body)
-            .expect("SDK response should parse");
-
-    assert_eq!(document.id.as_str(), did);
-    assert!(closed_evidence.is_none());
-    assert_eq!(
-        evidence["resolver_state"],
-        serde_json::json!("webvh_cache_only_degraded")
-    );
-    assert_eq!(
-        identity_fact_rejection_for(did, &evidence),
-        Some(DidResolutionIdentityFactRejection::DegradedResolverState)
-    );
-}
-
-fn resolver_config(host: &str) -> ArkretConfig {
-    let station = |name: &str, host: &str| coauth_config::StationConfig {
-        name: name.to_owned(),
-        endpoint: format!("https://{host}/").parse().unwrap(),
-        internal_authority_shared_secret: None,
-        embedded_webvh_registration_bearer: None,
-        trust_domain: Some(format!("ak:trust_domain:{host}")),
-    };
-    ArkretConfig {
-        owning_station: Some("home".into()),
-        stations: vec![
-            station("home", "home-resolver.example"),
-            station("registry", host),
-        ],
-        runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
-            "did:web:home-resolver.example",
-        ),
-        trust_domain: Some("ak:trust_domain:home-resolver.example".into()),
-        identity_registry: Some(coauth_config::IdentityRegistryConfig {
-            resolver: format!("https://{host}/_arkret/root/identity/resolve")
-                .parse()
-                .unwrap(),
-            proof_required_for_pairwise: false,
-        }),
-        ..ArkretConfig::default()
-    }
-}
-
-#[test]
-fn delegated_resolver_rejects_mismatched_or_ambiguous_endpoints() {
-    let mut config = resolver_config("route-resolver.example");
-    let policy = ResolverEgressPolicy::from_config(&config);
-    for url in [
-        "https://unregistered.example/_arkret/root/identity/resolve",
-        "https://route-resolver.example:9443/_arkret/root/identity/resolve",
-        "https://route-resolver.example/unregistered/_arkret/root/identity/resolve",
-        "https://route-resolver.example/_arkret/root/identity/resolve?extra=1",
-        "https://route-resolver.example/_arkret/root/identity/resolve#other",
-        "https://route-resolver.example/_arkret/root/identity/did-operations",
-    ] {
-        config.identity_registry.as_mut().unwrap().resolver = url.parse().unwrap();
-        assert!(
-            matches!(
-                delegated_resolver_target(&config, &policy),
-                Err(DidResolveError::ForbiddenResolverUrl(_))
-            ),
-            "{url}"
-        );
-    }
-    let mut config = resolver_config("route-resolver.example");
-    config.stations[1].endpoint.set_path("/registry/");
-    assert!(delegated_resolver_target(&config, &policy).is_err());
-    config
-        .identity_registry
-        .as_mut()
-        .unwrap()
-        .resolver
-        .set_path("/registry/_arkret/root/identity/resolve");
-    assert!(delegated_resolver_target(&config, &policy).is_ok());
-    config.stations.push(config.stations[1].clone());
-    assert!(delegated_resolver_target(&config, &policy).is_err());
-}
-
-#[test]
-fn delegated_resolver_requires_destination_pin_and_signer() {
-    let config = resolver_config("unverified-resolver.example");
-    let (_, target) = delegated_resolver_target(&config, &default_policy()).unwrap();
-    let client = reqwest::Client::new();
-    let empty = Keyring::new(coauth_keyring::JsonWebKeySet::new(Vec::new()));
-    let build = || {
-        delegated_resolver_request(
-            &client,
-            &config,
-            target,
-            &empty,
-            "did:webvh:ztest:resolver.example:users:alice",
-            Vec::new(),
-        )
-    };
-    assert!(matches!(
-        build(),
-        Err(DidResolveError::ForbiddenResolverUrl(_))
-    ));
-    crate::services::station_trust::shared().insert_for_test(
-        &target.endpoint,
-        "ak:did_core:web:unverified-resolver.example",
-    );
-    assert!(matches!(
-        build(),
-        Err(DidResolveError::BadResolverResponse(_))
-    ));
-}
-
-#[test]
-fn delegated_resolver_signs_the_exact_canonical_post_for_each_evidence_mode() {
-    use arkret_signatures::http_signature::{
-        HttpSignatureScenario, SignatureVerificationPolicy, verify_signed_http_message,
-    };
-    use coauth_keyring::{ACCOUNT_AUTHORITY_KEY_ID, JsonWebKey, JsonWebKeySet, PrivateKey};
-    use rand_chacha::rand_core::SeedableRng;
-
-    let did = "did:webvh:ztest:resolver.example:users:alice";
-    let config = resolver_config("signed-resolver.example");
-    let (url, target) = delegated_resolver_target(&config, &default_policy()).unwrap();
-    let destination = "ak:did_core:web:signed-resolver.example";
-    crate::services::station_trust::shared().insert_for_test(&target.endpoint, destination);
-    let mut rng = rand_chacha::ChaChaRng::seed_from_u64(7);
-    let key =
-        JsonWebKey::new(PrivateKey::generate_ed25519(&mut rng)).with_kid(ACCOUNT_AUTHORITY_KEY_ID);
-    let keyring = Keyring::new(JsonWebKeySet::new(vec![key]));
-    let signer = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
-        &keyring.account_authority_seed().unwrap(),
-    );
-    let policy = SignatureVerificationPolicy::for_scenario(
-        HttpSignatureScenario::ServiceToServiceV1,
-        &[
-            "content-digest",
-            "source-trust-domain",
-            "destination-trust-domain",
-        ],
-    )
-    .unwrap();
-    let client = reqwest::Client::new();
-    for (requested, expected) in [
-        (Vec::new(), serde_json::json!({"did": did})),
-        (
-            vec![arkret_models_identity::IdentityMethodEvidenceKind::DidWebvh],
-            serde_json::json!({"did": did, "requested_evidence_kinds": ["did_webvh"]}),
-        ),
-    ] {
-        let request =
-            delegated_resolver_request(&client, &config, target, &keyring, did, requested)
-                .unwrap()
-                .build()
-                .unwrap();
-        assert_eq!(request.method(), reqwest::Method::POST);
-        assert_eq!(request.url(), url);
-        let headers = request.headers();
-        assert!(!headers.contains_key("arkret-operation"));
-        assert!(!headers.contains_key("authorization"));
-        assert_eq!(
-            headers["source-service-id"],
-            "ak:did_core:web:home-resolver.example"
-        );
-        assert_eq!(headers["destination-service-id"], destination);
-        assert_eq!(
-            headers["source-trust-domain"],
-            "ak:trust_domain:home-resolver.example"
-        );
-        assert_eq!(
-            headers["destination-trust-domain"],
-            "ak:trust_domain:signed-resolver.example"
-        );
-        assert!(
-            headers["signature-input"]
-                .to_str()
-                .unwrap()
-                .contains("did:web:home-resolver.example#account-authority")
-        );
-        let bytes = request.body().and_then(reqwest::Body::as_bytes).unwrap();
-        assert_eq!(
-            bytes,
-            arkret_canonical::canonical_json_bytes(&expected).unwrap()
-        );
-        verify_signed_http_message(
-            "POST",
-            url.as_str(),
-            "signed-resolver.example",
-            url.path(),
-            headers
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.to_str().unwrap())),
-            bytes,
-            &signer.verifying_key(),
-            &policy,
-            arkret_canonical::Timestamp::now().as_second(),
-        )
-        .expect("the AA signature must bind the target, domains and exact request body");
-    }
 }
 
 #[test]
@@ -524,82 +307,6 @@ fn verified_webvh_history_resolves_the_key_document_as_of_receipt_time() {
 }
 
 #[test]
-fn external_registration_requires_the_entire_trusted_non_self_threshold() {
-    let set = arkret_identity::VerifiedDidWebvhWitnessSet {
-        version_id: "2-published".into(),
-        threshold: 2,
-        verified_witnesses: vec!["did:key:A".into(), "did:key:B".into()],
-    };
-    let mut config = ArkretConfig {
-        deployment_profile: coauth_config::DeploymentProfileConfig::SmallTeam,
-        registration_trusted_witnesses: set.verified_witnesses.clone(),
-        ..Default::default()
-    };
-    let sets = std::slice::from_ref(&set);
-    let check = |config: &ArkretConfig, external, key: &str| {
-        require_registration_witnesses(sets, "2-published", config, external, &[key.to_string()])
-    };
-    assert!(check(&config, true, "C").is_ok());
-    assert!(check(&config, true, "B").is_err());
-    config.registration_trusted_witnesses.pop();
-    assert!(check(&config, true, "C").is_err());
-    assert!(check(&config, false, "B").is_ok());
-}
-
-#[test]
-fn published_registration_checks_organization_coverage_and_terminal_policy() {
-    let mut set = arkret_identity::VerifiedDidWebvhWitnessSet {
-        version_id: "2-head".into(),
-        threshold: 1,
-        verified_witnesses: vec!["did:key:A".into(), "did:key:B".into()],
-    };
-    let mut config = ArkretConfig {
-        registration_trusted_witnesses: set.verified_witnesses.clone(),
-        ..Default::default()
-    };
-    let check =
-        |sets: &[arkret_identity::VerifiedDidWebvhWitnessSet], config: &ArkretConfig, external| {
-            require_registration_witnesses(sets, "2-head", config, external, &["C".into()])
-        };
-    let sets = std::slice::from_ref(&set);
-    for external in [true, false] {
-        let err = check(sets, &config, external).unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("webvh_witness_controlling_organization_unverified")
-        );
-    }
-    config
-        .registration_witness_organizations
-        .insert("did:key:A".into(), "did:webvh:zFirst:old.example".into());
-    config
-        .registration_witness_organizations
-        .insert("did:key:B".into(), "did:webvh:zFirst:new.example".into());
-    assert!(check(sets, &config, true).is_err());
-    config
-        .registration_witness_organizations
-        .insert("did:key:B".into(), "did:webvh:zSecond:new.example".into());
-    check(sets, &config, true).unwrap();
-    check(sets, &config, false).unwrap();
-    let mut initial = set.clone();
-    initial.version_id = "1-old".into();
-    initial.verified_witnesses.pop();
-    assert!(
-        check(&[initial, set.clone()], &config, true)
-            .unwrap_err()
-            .to_string()
-            .contains("webvh_witness_threshold_not_met")
-    );
-    set.version_id = "1-old".into();
-    assert!(
-        check(&[set], &config, false)
-            .unwrap_err()
-            .to_string()
-            .contains("webvh_witness_proofs_unavailable")
-    );
-}
-
-#[test]
 fn historical_service_history_accepts_service_authority_keys() {
     let endpoint = Url::parse("https://principal.example/").unwrap();
     let mut rng = ChaCha20Rng::from_seed([7; 32]);
@@ -657,4 +364,18 @@ fn historical_service_history_accepts_service_authority_keys() {
         &document,
         &format!("{}#account-authority", did.as_str()),
     ));
+
+    let resolution = native_webvh_resolution(&did, &verified).unwrap();
+    assert_eq!(resolution.source, DidResolutionSource::DidWebvh);
+    let pins = resolution.closed_method_evidence.unwrap();
+    assert_eq!(pins.version_id.as_str(), verified.head_version_id);
+    assert_eq!(
+        resolution.key_log_head.unwrap().as_str(),
+        arkret_canonical::canonical_sha256(&prepared.log_entry).unwrap(),
+    );
+    let mut damaged = verified;
+    damaged.raw_entries[0]["versionId"] = serde_json::json!("1-other");
+    assert!(native_webvh_resolution(&did, &damaged).is_err());
+    damaged.raw_entries.clear();
+    assert!(native_webvh_resolution(&did, &damaged).is_err());
 }

@@ -83,14 +83,10 @@ arkret:
     - name: coland
       endpoint: https://coland.example.com/
       internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
-      embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
 
   # Required when more than one Station trust edge is configured.
   owning_station: coland
 
-  identity_registry:
-    resolver: https://resolver.example.com/
-    proof_required_for_pairwise: true
 
   admin_audience: ak:did_core:web:auth.example.com
   session_grant_ttl: 300
@@ -107,7 +103,6 @@ arkret:
   are accepted only for `personal_node`.
 - `principal_method`: principal DID method. Defaults to `did:webvh`; `did:web`
   must be explicitly paired with `deployment_profile: personal_node`.
-- `identity_registry`: delegated DID / identity resolver, typically a public DID resolver service
 - `owning_station`: selects the Station that owns this deployment-private
   Account Authority component. A single configured Station is selected
   automatically; multiple Stations require an explicit name.
@@ -252,15 +247,7 @@ rate_limiting:
     per_account:
       burst: 1800
       per_second: 0.5
-  identity_resolution:
-    per_ip:
-      burst: 60
-      per_second: 1.0
 ```
-
-`identity_resolution` independently limits public DID resolve/document reads.
-The default is 60 requests per source IP per minute and does not share a
-bucket with handle-directory lookups.
 
 ## `telemetry`
 

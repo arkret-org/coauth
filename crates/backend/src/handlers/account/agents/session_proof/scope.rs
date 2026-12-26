@@ -124,7 +124,7 @@ pub(super) fn materialize_agent_scope_details(
 pub(super) async fn station_content_authority(
     http: &reqwest::Client,
     config: &ArkretConfig,
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     requested_scope: &[String],
     resource_scope: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
     intent_digest: arkret_identifiers::Hash,
@@ -206,7 +206,7 @@ pub(super) async fn station_content_authority(
 pub(super) async fn station_content_scope(
     http: &reqwest::Client,
     config: &ArkretConfig,
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     requested_scope: &[String],
     resource_scope: arkret_models_kernel::session_grants::RequestedAgentSessionGrantScope,
     intent_digest: arkret_identifiers::Hash,
@@ -302,7 +302,7 @@ pub(super) fn qualify_station_content_scope(
 pub(crate) async fn revalidate_content_session_scope(
     http: &reqwest::Client,
     config: &ArkretConfig,
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     scopes: &[String],
     details: &serde_json::Map<String, Value>,
     intent_digest: arkret_identifiers::Hash,

@@ -90,9 +90,8 @@ pub fn build_router(
             // NOTE: coauth deliberately hosts NO DID documents
             // (`/.well-known/did.json`, `/did.json`, `/users/{id}/did.json`
             // were removed). DID hosting is the Station's job —
-            // coland's embedded webvh provider serves
-            // `did:webvh` documents under its own authority; coauth only
-            // mints/registers against it. coauth-issued artefacts (session
+            // Coland hosts the WebVH log at the Station origin.
+            // coauth-issued artefacts (session
             // grants, handle claims) are verified via the introspection
             // endpoints and the OAuth JWKS, never by resolving a
             // coauth-hosted DID document.
@@ -385,7 +384,9 @@ mod tests {
         assert!(json["paths"]["/_coauth/admin/accounts/{id}"].is_object());
         assert!(json["paths"]["/_coauth/admin/accounts/{id}/lock"].is_object());
         assert!(json["paths"]["/_coauth/admin/accounts/{id}/disable"].is_object());
-        assert!(json["paths"]["/_coauth/admin/accounts/{id}/dids"].is_object());
+        let did_inventory = &json["paths"]["/_coauth/admin/accounts/{id}/dids"];
+        assert!(did_inventory["get"].is_object());
+        assert!(did_inventory.get("post").is_none());
         assert!(json["paths"]["/_coauth/admin/accounts/{id}/devices"].is_object());
         assert!(
             json["paths"]["/_coauth/admin/accounts/{id}/devices/{device_id}/revoke"].is_object()

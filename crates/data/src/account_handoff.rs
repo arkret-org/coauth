@@ -364,7 +364,7 @@ pub struct IdentityCreationLeaseRecord {
     pub expires_at: Timestamp,
     pub reserved_identity: Option<arkret_models_identity::ReservedIdentityCreation>,
     pub state: arkret_models_identity::IdentityCreationLeaseState,
-    pub registry_receipt: Option<arkret_models_identity::DidOperationSubmitResponseBody>,
+    pub hosting_receipt: Option<arkret_deployment_contracts::webvh::WebvhReceipt>,
     pub log_head_digest: Option<arkret_identifiers::Hash>,
     /// Complete historical registration evidence frozen at the registry's
     /// original acceptance time.  Renewed handoffs and replacement devices
@@ -465,7 +465,6 @@ pub enum AccountHandoffCreation {
 
 #[derive(Clone, Debug)]
 pub struct IdentityBindingChallengeInput {
-    pub binding_kind: arkret_models_identity::AccountBindingKind,
     pub request_id: arkret_identifiers::RequestId,
     pub request_digest: arkret_identifiers::Hash,
     pub local_account_id: Ulid,
@@ -497,7 +496,6 @@ pub struct IdentityBindingChallengeRecord {
     pub request_digest: arkret_identifiers::Hash,
     pub local_account_id: Ulid,
     pub challenge_id: String,
-    pub binding_kind: arkret_models_identity::AccountBindingKind,
     pub account_subject: arkret_identifiers::Hash,
     pub principal_id: arkret_identifiers::DidCoreId,
     pub did: arkret_identifiers::Did,
@@ -531,70 +529,6 @@ pub enum IdentityBindingChallengeIssue {
     Consumed,
     RiskRejected,
     RateLimited { retry_after_ms: u64 },
-}
-
-/// Durable challenge for proving control of an already-published DID.
-#[derive(Clone, Debug)]
-pub struct DidBindingChallengeInput {
-    pub request_id: arkret_identifiers::RequestId,
-    pub request_digest: arkret_identifiers::Hash,
-    pub issuing_handoff_grant_id: Ulid,
-    pub local_account_id: Ulid,
-    pub account_subject: arkret_identifiers::Hash,
-    pub principal_id: arkret_identifiers::DidCoreId,
-    pub did: arkret_identifiers::Did,
-    pub did_version_id: String,
-    pub log_head_digest: arkret_identifiers::Hash,
-    pub control_key_digest: arkret_identifiers::Hash,
-    pub witness_evidence: Option<String>,
-    pub challenge_id: String,
-    pub challenge: String,
-    pub dpop_jkt: String,
-    pub audience_id: arkret_identifiers::DidCoreId,
-    pub origin: WebOrigin,
-    pub trust_domain: arkret_identifiers::TrustDomainId,
-    pub issued_at: Timestamp,
-    pub expires_at: Timestamp,
-}
-
-#[derive(Clone, Debug)]
-pub struct DidBindingChallengeRecord {
-    pub input: DidBindingChallengeInput,
-    pub consumed_at: Option<Timestamp>,
-    pub register_request_digest: Option<arkret_identifiers::Hash>,
-    pub register_outcome:
-        Option<Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>>,
-}
-
-#[derive(Clone, Debug)]
-pub enum DidBindingChallengeIssue {
-    Issued(DidBindingChallengeRecord),
-    Replay(DidBindingChallengeRecord),
-    DuplicateConflict,
-    StaleRequest,
-}
-
-#[derive(Clone, Debug)]
-pub enum DidBindingChallengeConsume {
-    Consumed(Box<DidBindingChallengeRecord>),
-    Mismatch,
-    Stale,
-}
-
-#[derive(Clone, Debug)]
-pub enum PublishedDidRegisterReplay {
-    Pending(Box<DidBindingChallengeRecord>),
-    Replay(Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>),
-    DuplicateConflict,
-    Stale,
-}
-
-#[derive(Clone, Debug)]
-pub enum PublishedDidRegisterCommit {
-    Committed,
-    Replay(Box<arkret_models_kernel::account_operations::AccountRegisterResponseBody>),
-    DuplicateConflict,
-    Stale,
 }
 
 #[derive(Clone, Debug)]

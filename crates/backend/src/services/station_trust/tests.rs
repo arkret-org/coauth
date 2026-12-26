@@ -5,7 +5,6 @@ fn server(endpoint: &str) -> StationConfig {
         name: "coland".to_owned(),
         endpoint: Url::parse(endpoint).unwrap(),
         internal_authority_shared_secret: None,
-        embedded_webvh_registration_bearer: None,
         trust_domain: None,
     }
 }

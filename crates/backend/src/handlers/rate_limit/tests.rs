@@ -209,17 +209,6 @@ async fn test_directory_lookup_limiter() {
     );
 }
 
-#[tokio::test]
-async fn test_identity_resolution_limiter() {
-    let limiter = Limiter::new(&RateLimitingConfig::default()).unwrap();
-    let requester = RequesterFingerprint::new([203, 0, 113, 12].into());
-
-    for _ in 0..60 {
-        assert!(limiter.check_identity_resolution(requester).await.is_ok());
-    }
-    assert!(limiter.check_identity_resolution(requester).await.is_err());
-}
-
 fn test_user(name: &str) -> User {
     let now = MockClock::default().now();
     let mut rng = rand_chacha::ChaChaRng::seed_from_u64(u64::from(name.len() as u32));

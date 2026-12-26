@@ -110,12 +110,6 @@ pub enum DirectoryLookupLimitedError {
     Requester(RequesterFingerprint),
 }
 
-#[derive(Debug, Clone, thiserror::Error)]
-pub enum IdentityResolutionLimitedError {
-    #[error("Too many identity resolution requests for requester {0}")]
-    Requester(RequesterFingerprint),
-}
-
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("Account {account} is locked out after {failures} consecutive failed password logins")]
 pub struct LoginLockedOutError {
@@ -411,7 +405,6 @@ struct LimiterInner {
     phone_authentication_sms_per_session: KeyedLimiter<Ulid>,
     phone_authentication_attempt_per_session: KeyedLimiter<Ulid>,
     directory_lookup_per_requester: KeyedLimiter<RequesterFingerprint>,
-    identity_resolution_per_requester: KeyedLimiter<RequesterFingerprint>,
     did_binding_per_requester: KeyedLimiter<RequesterFingerprint>,
     did_binding_per_account: KeyedLimiter<Ulid>,
     device_pairing_per_requester: KeyedLimiter<RequesterFingerprint>,
@@ -459,9 +452,6 @@ impl LimiterInner {
             )?,
             directory_lookup_per_requester: KeyedLimiter::from_config(
                 &config.directory_lookup.per_ip,
-            )?,
-            identity_resolution_per_requester: KeyedLimiter::from_config(
-                &config.identity_resolution.per_ip,
             )?,
             did_binding_per_requester: KeyedLimiter::from_config(&config.did_binding.per_ip)?,
             did_binding_per_account: KeyedLimiter::from_config(&config.did_binding.per_account)?,
@@ -779,24 +769,6 @@ impl Limiter {
             return Err(DirectoryLookupLimitedError::Requester(requester));
         }
 
-        Ok(())
-    }
-
-    /// Check whether a public DID resolve/document read may proceed for the
-    /// requester. This is a separate bucket from handle discovery so the two
-    /// public lookup surfaces cannot starve one another.
-    pub async fn check_identity_resolution(
-        &self,
-        requester: RequesterFingerprint,
-    ) -> Result<(), IdentityResolutionLimitedError> {
-        if !self
-            .inner
-            .identity_resolution_per_requester
-            .check(&requester)
-            .await
-        {
-            return Err(IdentityResolutionLimitedError::Requester(requester));
-        }
         Ok(())
     }
 

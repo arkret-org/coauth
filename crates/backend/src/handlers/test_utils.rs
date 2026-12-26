@@ -462,7 +462,6 @@ impl TestState {
                 name: "principal-test".to_owned(),
                 endpoint: "https://principal.example/".parse()?,
                 internal_authority_shared_secret: None,
-                embedded_webvh_registration_bearer: None,
                 trust_domain: Some("ak:trust_domain:principal.example".to_owned()),
             }]),
         )
@@ -994,10 +993,6 @@ impl TestState {
             coauth_config::RuntimeOwningStationIdentity::fixture(&prepared.did);
         self.arkret_config.stations[0].endpoint = endpoint.clone();
         self.arkret_config.owning_station = Some(self.arkret_config.stations[0].name.clone());
-        self.arkret_config.identity_registry = Some(coauth_config::IdentityRegistryConfig {
-            resolver: endpoint.join("resolver").unwrap(),
-            proof_required_for_pairwise: true,
-        });
         let authority = crate::services::station_trust::owning_station_id_for(&self.arkret_config);
         crate::services::station_trust::shared().insert_for_test(&endpoint, authority.as_str());
         self.did_resolver_service_override = Some(

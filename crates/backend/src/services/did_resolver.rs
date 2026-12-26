@@ -13,9 +13,6 @@ use thiserror::Error;
 use url::Url;
 
 use crate::outbound_http::RequestBuilderExt as _;
-use crate::services::peer_protocol_client::{
-    PeerProtocolClient, PeerProtocolClientError, identity_resolve_url,
-};
 use crate::services::session_grant::SessionGrantError;
 use crate::services::station_trust::{owning_station_did_for, owning_station_id_for};
 
@@ -24,9 +21,8 @@ pub type DidResolverServiceHandle = Arc<dyn DidResolverService>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DidResolutionSource {
     DidWeb,
-    DidPlc,
     DidKey,
-    DelegatedResolver,
+    DidWebvh,
 }
 
 impl DidResolutionSource {
@@ -34,11 +30,17 @@ impl DidResolutionSource {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::DidWeb => "did_web",
-            Self::DidPlc => "did_plc",
             Self::DidKey => "did_key",
-            Self::DelegatedResolver => "delegated_resolver",
+            Self::DidWebvh => "did_webvh",
         }
     }
+}
+
+/// Derived exclusively from a verified native WebVH history.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WebvhBindingPins {
+    pub version_id: arkret_wire::NonEmptyString,
+    pub control_key_digest: arkret_identifiers::Hash,
 }
 
 #[derive(Clone, Debug)]
@@ -48,8 +50,8 @@ pub struct DidResolution {
     pub verified_local_binding: bool,
     pub key_log_head: Option<arkret_identifiers::Hash>,
     pub method_evidence: Value,
-    /// Closed method-native evidence returned only when explicitly requested.
-    pub closed_method_evidence: Option<arkret_models_identity::IdentityMethodEvidence>,
+    /// Pins derived from the same verified history as the returned document.
+    pub closed_method_evidence: Option<WebvhBindingPins>,
     pub identity_fact_rejection: Option<DidResolutionIdentityFactRejection>,
 }
 
@@ -205,119 +207,58 @@ async fn fetch_verified_webvh_pair(
     verified.map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))
 }
 
-/// Fetch the live head independently of all caller-supplied evidence. Verify
-/// the complete native log before allowing the reservation to become durable.
-pub(crate) async fn observe_registration_head(
+async fn resolve_native_webvh(
+    did: &str,
     egress: &ResolverEgressPolicy,
-    anchor: &arkret_models_identity::PrincipalRegistrationAnchor,
-    station: &Url,
-    config: &ArkretConfig,
-) -> Result<(), DidResolveError> {
-    use arkret_identity::DidWebvhResolver;
-    let did = anchor.did();
-    let log_url = Url::parse(
-        &DidWebvhResolver::log_url(did).map_err(|e| DidResolveError::InvalidDid(e.to_string()))?,
-    )?;
-    let external = log_url.origin() != station.origin();
-    let pair = fetch_verified_webvh_pair(egress, did).await?;
-    let entries = pair.log.raw_entries;
-    let records = pair.matched_witness_records;
-    let arkret_models_identity::PrincipalRegistrationAnchor::WebvhRegistration {
-        log_entries,
-        witness_records,
-        ..
-    } = anchor;
-    if serde_json::to_value(log_entries)? != serde_json::Value::Array(entries.clone()) {
-        return Err(DidResolveError::BadResolverResponse(
-            "registration anchor differs from the current native history".into(),
-        ));
-    }
-    if serde_json::to_value(witness_records)? != serde_json::to_value(&records)? {
-        return Err(DidResolveError::BadResolverResponse(
-            "native witness records differ from registration anchor".into(),
-        ));
-    }
-    let current = arkret_identity::verify_did_webvh_v1_history_and_witness_records_at(
-        did,
-        &entries,
-        &records,
-        arkret_canonical::Timestamp::now(),
-        true,
-    )
-    .map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))?;
-    if current.log.entries.len() != entries.len()
-        || current.log.active_update_keys.is_empty()
-        || current
-            .log
-            .entries
-            .last()
-            .is_none_or(|e| e.parameters["deactivated"] == true)
-    {
-        return Err(DidResolveError::BadResolverResponse(
-            "missing active registration head".into(),
-        ));
-    }
-    require_registration_witnesses(
-        &current.witness_sets,
-        &current.log.head_version_id,
-        config,
-        external,
-        &current.log.active_update_keys,
-    )
+) -> Result<DidResolution, DidResolveError> {
+    let did = Did::new(did.to_owned()).map_err(|e| DidResolveError::InvalidDid(e.to_string()))?;
+    let verified = fetch_verified_webvh_pair(egress, &did).await?;
+    native_webvh_resolution(&did, &verified.log)
 }
 
-/// Only initial acceptance of a published DID uses this registration policy.
-/// The publication author cannot assert who operates a signing key.
-fn require_registration_witnesses(
-    sets: &[arkret_identity::VerifiedDidWebvhWitnessSet],
-    head: &str,
-    config: &ArkretConfig,
-    external: bool,
-    update_keys: &[String],
-) -> Result<(), DidResolveError> {
-    use coauth_config::DeploymentProfileConfig::{PersonalNode, SmallTeam};
-
-    if update_keys.is_empty() {
-        return Err(DidResolveError::BadResolverResponse(
-            "missing registration update keys".into(),
-        ));
+fn native_webvh_resolution(
+    did: &Did,
+    log: &arkret_identity::VerifiedDidWebvhLog,
+) -> Result<DidResolution, DidResolveError> {
+    let unavailable =
+        || DidResolveError::BadResolverResponse("missing current active WebVH head".into());
+    let terminal = log.raw_entries.last().ok_or_else(unavailable)?;
+    if log.entries.len() != log.raw_entries.len()
+        || log.entries.last().is_none_or(|e| {
+            e.parameters["deactivated"] == true
+                || e.version_created_at > arkret_canonical::Timestamp::now()
+        })
+        || terminal.get("versionId").and_then(Value::as_str) != Some(log.head_version_id.as_str())
+    {
+        return Err(unavailable());
     }
-    if sets.last().is_none_or(|set| set.version_id != head) {
-        return Err(DidResolveError::BadResolverResponse(
-            "webvh_witness_proofs_unavailable: missing witnessed registration head".into(),
-        ));
+    let document: W3cDidDocument = serde_json::from_value(log.head_state.clone())?;
+    if &document.id != did {
+        return Err(DidResolveError::DocumentIdMismatch {
+            expected: did.to_string(),
+            actual: document.id.to_string(),
+        });
     }
-    let (minimum, organizations) = match config.deployment_profile {
-        PersonalNode | SmallTeam => (1, 0),
-        _ => (2, 2),
-    };
-    for set in sets {
-        let external_head = external && set.version_id == head;
-        set.require_overlay(
-            minimum,
-            organizations,
-            |id| {
-                !external_head
-                    || (config
-                        .registration_trusted_witnesses
-                        .iter()
-                        .any(|w| w == id)
-                        && !update_keys
-                            .iter()
-                            .any(|key| id.strip_prefix("did:key:") == Some(key.as_str())))
-            },
-            |id| {
-                let owner = config.registration_witness_organizations.get(id)?;
-                let did = Did::new(owner.clone()).ok()?;
-                // Relocation must not turn one operator into two votes.
-                arkret_identifiers::project_did_to_core_id(&did)
-                    .ok()
-                    .map(|core| core.to_string())
-            },
-        )
-        .map_err(|e| DidResolveError::BadResolverResponse(e.to_string()))?;
-    }
-    Ok(())
+    let update_key = log.active_update_keys.first().ok_or_else(unavailable)?;
+    let raw = arkret_canonical::decode_ed25519_multibase(update_key).map_err(|_| unavailable())?;
+    let control_key_digest =
+        arkret_identifiers::Hash::new(format!("sha256:{}", arkret_canonical::sha256_hex(raw)))
+            .map_err(|_| unavailable())?;
+    let head = arkret_canonical::canonical_sha256(terminal).map_err(|_| unavailable())?;
+    let version_id =
+        arkret_wire::NonEmptyString::new(log.head_version_id.clone()).map_err(|_| unavailable())?;
+    Ok(DidResolution {
+        document,
+        source: DidResolutionSource::DidWebvh,
+        verified_local_binding: false,
+        key_log_head: Some(arkret_identifiers::Hash::new(head).map_err(|_| unavailable())?),
+        method_evidence: serde_json::json!({"method":"did:webvh", "version_id": version_id, "control_key_digest":control_key_digest}),
+        closed_method_evidence: Some(WebvhBindingPins {
+            version_id,
+            control_key_digest,
+        }),
+        identity_fact_rejection: None,
+    })
 }
 
 async fn fetch_native_artifact(
@@ -402,9 +343,6 @@ pub trait DidResolverService: Send + Sync {
         station_id: &arkret_identifiers::DidCoreId,
         user: &User,
     ) -> Result<Did, SessionGrantError>;
-    fn delegated_resolver(&self, arkret_config: &ArkretConfig) -> Option<String>;
-    fn proof_required_for_pairwise(&self, arkret_config: &ArkretConfig) -> bool;
-
     async fn resolve_did_document(
         &self,
         _http_client: &reqwest::Client,
@@ -415,8 +353,7 @@ pub trait DidResolverService: Send + Sync {
         did: &str,
     ) -> Result<DidResolution, DidResolveError>;
 
-    /// Resolve a published DID while requiring the closed method-native pins
-    /// needed to issue an account-registration control challenge.
+    /// Resolve the native WebVH history and current control key for admin approvals.
     ///
     /// Required, not defaulted. A default body delegating to
     /// `resolve_did_document` would hand back an ordinary resolution — with no
@@ -470,26 +407,12 @@ impl DidResolverService for DefaultDidResolverService {
         Err(SessionGrantError::PrincipalUnknown)
     }
 
-    fn delegated_resolver(&self, arkret_config: &ArkretConfig) -> Option<String> {
-        arkret_config
-            .identity_registry
-            .as_ref()
-            .map(|registry| registry.resolver.to_string())
-    }
-
-    fn proof_required_for_pairwise(&self, arkret_config: &ArkretConfig) -> bool {
-        arkret_config
-            .identity_registry
-            .as_ref()
-            .is_some_and(|registry| registry.proof_required_for_pairwise)
-    }
-
     async fn resolve_did_document(
         &self,
         _http_client: &reqwest::Client,
         _url_builder: &UrlBuilder,
-        arkret_config: &ArkretConfig,
-        keyring: &Keyring,
+        _arkret_config: &ArkretConfig,
+        _keyring: &Keyring,
         _repo: &mut BoxRepository,
         did: &str,
     ) -> Result<DidResolution, DidResolveError> {
@@ -503,33 +426,13 @@ impl DidResolverService for DefaultDidResolverService {
                 )
                 .await
             }
-            Some("plc") => {
-                resolve_http_did(
-                    did,
-                    did_plc_document_url(did)?,
-                    DidResolutionSource::DidPlc,
-                    &self.egress,
-                )
-                .await
-            }
             Some("key") => Ok(local_resolution(
                 serde_json::from_value(serde_json::json!({ "id": did }))?,
                 DidResolutionSource::DidKey,
                 false,
             )),
-            // RULING (2026-07 review, CAU-SPEC-02 closed): coauth deliberately
-            // does NOT resolve/verify `did:webvh` natively. identity-did.md
-            // §3.5 places webvh hosting and log/history verification authority
-            // on the Station (coland); every other method —
-            // including `did:webvh` — is delegated to the configured
-            // `identity_registry.resolver`, and deployments without one
-            // fail closed with `UnsupportedMethod`. Do not add a local webvh
-            // history verifier here without a spec-level ruling moving that
-            // authority boundary.
-            Some(_) => {
-                resolve_delegated_did(did, Vec::new(), &self.egress, arkret_config, keyring).await
-            }
-            None => Err(DidResolveError::InvalidDid(did.to_owned())),
+            Some("webvh") => resolve_native_webvh(did, &self.egress).await,
+            _ => Err(DidResolveError::UnsupportedMethod),
         }
     }
 
@@ -537,22 +440,15 @@ impl DidResolverService for DefaultDidResolverService {
         &self,
         _http_client: &reqwest::Client,
         _url_builder: &UrlBuilder,
-        arkret_config: &ArkretConfig,
-        keyring: &Keyring,
+        _arkret_config: &ArkretConfig,
+        _keyring: &Keyring,
         _repo: &mut BoxRepository,
         did: &str,
     ) -> Result<DidResolution, DidResolveError> {
         if !did.starts_with("did:webvh:") {
             return Err(DidResolveError::UnsupportedMethod);
         }
-        resolve_delegated_did(
-            did,
-            vec![arkret_models_identity::IdentityMethodEvidenceKind::DidWebvh],
-            &self.egress,
-            arkret_config,
-            keyring,
-        )
-        .await
+        resolve_native_webvh(did, &self.egress).await
     }
 }
 
@@ -650,8 +546,8 @@ async fn parse_resolution_http_response(
 
     let body: Value = serde_json::from_slice(&bytes)?;
     let key_log_head = parse_key_log_head(&body)?;
-    let (document, method_evidence, closed_method_evidence) =
-        parse_resolution_response(did, url, source, body)?;
+    let document: W3cDidDocument = serde_json::from_value(body)?;
+    let method_evidence = default_method_evidence(source, url);
     if document.id.as_str() != did {
         return Err(DidResolveError::DocumentIdMismatch {
             expected: did.to_owned(),
@@ -666,7 +562,7 @@ async fn parse_resolution_http_response(
         verified_local_binding: false,
         key_log_head,
         method_evidence,
-        closed_method_evidence,
+        closed_method_evidence: None,
         identity_fact_rejection,
     })
 }
@@ -683,115 +579,6 @@ fn parse_key_log_head(body: &Value) -> Result<Option<arkret_identifiers::Hash>, 
         )),
         None => Ok(None),
     }
-}
-
-async fn resolve_delegated_did(
-    did: &str,
-    requested_evidence_kinds: Vec<arkret_models_identity::IdentityMethodEvidenceKind>,
-    egress: &ResolverEgressPolicy,
-    config: &ArkretConfig,
-    keyring: &Keyring,
-) -> Result<DidResolution, DidResolveError> {
-    let (url, target) = delegated_resolver_target(config, egress)?;
-    let request_client = egress.request_client(url).await?;
-    let response = delegated_resolver_request(
-        &request_client,
-        config,
-        target,
-        keyring,
-        did,
-        requested_evidence_kinds,
-    )?
-    .send_traced()
-    .await?
-    .error_for_status()?;
-    parse_resolution_http_response(response, did, url, DidResolutionSource::DelegatedResolver).await
-}
-
-fn delegated_resolver_request(
-    http_client: &reqwest::Client,
-    config: &ArkretConfig,
-    target: &coauth_config::StationConfig,
-    keyring: &Keyring,
-    did: &str,
-    requested_evidence_kinds: Vec<arkret_models_identity::IdentityMethodEvidenceKind>,
-) -> Result<reqwest::RequestBuilder, DidResolveError> {
-    let typed_did = arkret_identifiers::Did::new(did.to_owned())
-        .map_err(|error| DidResolveError::InvalidDid(error.to_string()))?;
-    let body = arkret_models_identity::IdentityResolveRequestBody {
-        did: typed_did,
-        requested_evidence_kinds: if requested_evidence_kinds.is_empty() {
-            Default::default()
-        } else {
-            requested_evidence_kinds.into()
-        },
-    };
-    PeerProtocolClient::new_for_verified_station(config, target, http_client, keyring)
-        .and_then(|peer| peer.identity_resolve_request(&body))
-        .map_err(|error| match error {
-            PeerProtocolClientError::InvalidUrl(reason) => {
-                DidResolveError::ForbiddenResolverUrl(reason)
-            }
-            other => DidResolveError::BadResolverResponse(other.to_string()),
-        })
-}
-
-fn parse_resolution_response(
-    did: &str,
-    url: &Url,
-    source: DidResolutionSource,
-    body: Value,
-) -> Result<
-    (
-        W3cDidDocument,
-        Value,
-        Option<arkret_models_identity::IdentityMethodEvidence>,
-    ),
-    DidResolveError,
-> {
-    if let Ok(outcome) =
-        serde_json::from_value::<arkret_models_identity::IdentityResolveResponseBody>(body.clone())
-    {
-        let document =
-            serde_json::from_value::<W3cDidDocument>(serde_json::to_value(&outcome.did_document)?)?;
-        let method_evidence = outcome
-            .method_evidence
-            .as_ref()
-            .map(serde_json::to_value)
-            .transpose()?
-            .unwrap_or_else(|| default_method_evidence(source, url));
-        return Ok((document, method_evidence, outcome.method_evidence));
-    }
-    if let Some(ref_value) = body.get("did_document") {
-        if let Some(ref_did) = ref_value.get("did").and_then(Value::as_str)
-            && ref_did != did
-        {
-            return Err(DidResolveError::DocumentIdMismatch {
-                expected: did.to_owned(),
-                actual: ref_did.to_owned(),
-            });
-        }
-        let document_value = ref_value.get("document").cloned().ok_or_else(|| {
-            DidResolveError::BadResolverResponse("did_document.document missing".to_owned())
-        })?;
-        let document = serde_json::from_value::<W3cDidDocument>(document_value)?;
-        let method_evidence = body
-            .get("method_evidence")
-            .cloned()
-            .unwrap_or_else(|| default_method_evidence(source, url));
-        return Ok((document, method_evidence, None));
-    }
-
-    let document_value = body
-        .get("didDocument")
-        .cloned()
-        .unwrap_or_else(|| body.clone());
-    let document = serde_json::from_value::<W3cDidDocument>(document_value)?;
-    let method_evidence = body
-        .get("method_evidence")
-        .cloned()
-        .unwrap_or_else(|| default_method_evidence(source, url));
-    Ok((document, method_evidence, None))
 }
 
 fn default_method_evidence(source: DidResolutionSource, url: &Url) -> Value {
@@ -923,8 +710,8 @@ fn contains_key(value: &Value, key: &str) -> bool {
 /// Outbound egress posture for every DID-resolution fetch.
 ///
 /// Constructed once from the startup [`ArkretConfig`] and injected into the
-/// resolver service, so every fetch path — direct `did:web` / `did:plc`,
-/// the delegated resolver, and historical service-document reads — shares one
+/// resolver service, so every fetch path — native `did:web` / `did:webvh`,
+/// and historical service-document reads — shares one
 /// guard instead of re-reading process-wide environment state per request.
 ///
 /// Rules:
@@ -935,9 +722,9 @@ fn contains_key(value: &Value, key: &str) -> bool {
 ///   returned address is non-public; the request is then dispatched through a client pinned to that
 ///   validated address set, closing the DNS rebinding window.
 /// - The single widening is [`ArkretConfig::trusted_outbound_hosts`] — exact operator-owned host
-///   names (configured station endpoints, identity services, and the delegated resolver) that may
-///   resolve *wholly* to loopback. IP literals, `localhost`, `.local` / `.internal` names, private
-///   addresses, and mixed public+loopback answers stay rejected.
+///   names (configured station endpoints) that may resolve *wholly* to loopback. IP literals,
+///   `localhost`, `.local` / `.internal` names, private addresses, and mixed public+loopback
+///   answers stay rejected.
 /// - The existing debug-only test-endpoint and loopback-transport switches select the shared
 ///   loopback-only development posture at startup. Exact configured names must still resolve wholly
 ///   to loopback, and this resolver continues to require HTTPS even in that posture.
@@ -1002,29 +789,6 @@ impl ResolverEgressPolicy {
     }
 }
 
-fn delegated_resolver_target<'a>(
-    config: &'a ArkretConfig,
-    egress: &ResolverEgressPolicy,
-) -> Result<(&'a Url, &'a coauth_config::StationConfig), DidResolveError> {
-    let url = &config
-        .identity_registry
-        .as_ref()
-        .ok_or(DidResolveError::UnsupportedMethod)?
-        .resolver;
-    egress.enforce_url_policy(url)?;
-    // No separate service pin exists on a bare resolver URL. Only an exact
-    // configured endpoint may supply the destination identity and domain.
-    let mut matches = config.stations.iter().filter(|station| {
-        identity_resolve_url(&station.endpoint).is_ok_and(|candidate| &candidate == url)
-    });
-    match (matches.next(), matches.next()) {
-        (Some(target), None) => Ok((url, target)),
-        _ => Err(DidResolveError::ForbiddenResolverUrl(
-            "resolver must match exactly one configured Station identity route".into(),
-        )),
-    }
-}
-
 fn did_method(did: &str) -> Option<String> {
     // Round 4 (spec a77b995) — delegate DID acceptance to the SDK's
     // tightened regex `^did:[a-z0-9]+:[^\s]+$`. The method-name segment
@@ -1045,16 +809,6 @@ fn did_web_document_url(did: &str) -> Result<Url, DidResolveError> {
     let url = arkret_models_identity::did_web_document_url(&did)
         .map_err(|_| DidResolveError::InvalidDid(did.to_string()))?;
     Ok(Url::parse(&url)?)
-}
-
-fn did_plc_document_url(did: &str) -> Result<Url, DidResolveError> {
-    let method_id = did
-        .strip_prefix("did:plc:")
-        .ok_or_else(|| DidResolveError::InvalidDid(did.to_owned()))?;
-    if method_id.is_empty() || method_id.contains(':') {
-        return Err(DidResolveError::InvalidDid(did.to_owned()));
-    }
-    Ok(Url::parse(&format!("https://plc.directory/{did}"))?)
 }
 
 #[cfg(test)]

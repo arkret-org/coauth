@@ -317,7 +317,6 @@ fn personal_node_did_web_config() -> ArkretConfig {
             internal_authority_shared_secret: Some(
                 INTERNAL_AUTHORITY_SHARED_SECRET.to_owned().into(),
             ),
-            embedded_webvh_registration_bearer: None,
             trust_domain: Some("ak:trust_domain:principal.example.com".to_owned()),
         }],
         deployment_profile: DeploymentProfileConfig::PersonalNode,
@@ -388,7 +387,6 @@ pub(super) fn config_with_internal_authority_shared_secret(bearer: &str) -> Arkr
             name: "coland-dev".to_owned(),
             endpoint: "https://session-grant-static.test/".parse().unwrap(),
             internal_authority_shared_secret: Some(bearer.to_owned().into()),
-            embedded_webvh_registration_bearer: None,
             trust_domain: Some("ak:trust_domain:station.example".to_owned()),
         }],
         ..ArkretConfig::default()
@@ -416,7 +414,6 @@ fn shared_static_bearer_is_rejected_as_ambiguous() {
         name: "coland-beta".to_owned(),
         endpoint: "https://session-grant-static-beta.test/".parse().unwrap(),
         internal_authority_shared_secret: Some("shared-cluster-token".to_owned().into()),
-        embedded_webvh_registration_bearer: None,
         trust_domain: Some("ak:trust_domain:station-beta.example".to_owned()),
     });
     crate::services::station_trust::shared().insert_for_test(
@@ -1062,7 +1059,6 @@ async fn auth_session_logout_rejects_unbound_bearers_without_state_change() {
         name: "other-station".to_owned(),
         endpoint: "https://other-station.example/".parse().unwrap(),
         internal_authority_shared_secret: Some("other-station-channel".to_owned().into()),
-        embedded_webvh_registration_bearer: None,
         trust_domain: Some("ak:trust_domain:other-station.example".to_owned()),
     });
     crate::services::station_trust::shared().insert_for_test(
@@ -1512,6 +1508,9 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
     state.arkret_config = ArkretConfig {
         deployment_profile: DeploymentProfileConfig::PersonalNode,
         principal_method: PrincipalMethodConfig::DidWebvh,
+        runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
+            "did:web:session-grant-static.test",
+        ),
         ..config_with_internal_authority_shared_secret(bearer)
     };
 
@@ -1523,10 +1522,16 @@ async fn session_grant_http_introspection_rejects_agent_without_current_authorit
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     let station = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/_arkret/self/agents/ak:did_core:web:agent.example"))
+    Mock::given(method("POST"))
+        .and(path(
+            arkret_deployment_contracts::agent_runtime_key::AGENT_RUNTIME_KEY_PATH,
+        ))
+        .and(wiremock::matchers::header(
+            "authorization",
+            format!("Bearer {bearer}"),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(
-            crate::handlers::account::agents::test_issuer_view(
+            crate::handlers::account::agents::test_runtime_key_snapshot(
                 "active",
                 "ak:did_core:web:session-grant-static.test",
             ),

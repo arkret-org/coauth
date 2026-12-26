@@ -7,13 +7,11 @@ use coauth_data::{
     AccountHandoffGrantInput, ControllerGateAttestationCommit, ControllerGateAttestationReserve,
     DevicePairingAdmissionCommit, DevicePairingAdmissionReserve, DevicePairingFailureRecord,
     DevicePairingFinalizeCommit, DevicePairingPendingRecord, DevicePairingStageInsert,
-    DidBindingChallengeConsume, DidBindingChallengeInput, DidBindingChallengeIssue,
     IdentityAbandonmentCommit, IdentityAbandonmentCommitInput, IdentityBindingChallengeInput,
     IdentityBindingChallengeIssue, IdentityCreationBindingCommit, IdentityCreationRegisterReplay,
     IdentityCreationRegisterReserve, IdentityCreationRegistrationAdmission,
     IdentityCreationRegistrationContext, NewAccountHandoffCreationAttempt,
     NewControllerGateAttestationIssuance, NewDevicePairingAdmission, NewDevicePairingPendingRecord,
-    PublishedDidRegisterCommit, PublishedDidRegisterReplay, Ulid,
 };
 
 use crate::repository_impl;
@@ -259,44 +257,6 @@ repository_impl! {
             input: IdentityBindingChallengeInput,
         ) -> Result<IdentityBindingChallengeIssue, Self::Error>;
 
-        /// Persist or exactly replay the high-freshness challenge for an
-        /// already-published DID.
-        async fn issue_did_binding_challenge(
-            &mut self,
-            input: DidBindingChallengeInput,
-        ) -> Result<DidBindingChallengeIssue, Self::Error>;
-
-        /// Consume an exact challenge for the target service account inside the
-        /// caller's account-binding transaction.
-        async fn consume_did_binding_challenge(
-            &mut self,
-            local_account_id: Ulid,
-            account_subject: &arkret_identifiers::Hash,
-            request_digest: &arkret_identifiers::Hash,
-            now: Timestamp,
-        ) -> Result<DidBindingChallengeConsume, Self::Error>;
-
-        /// Lock and classify a published-DID registration retry against its
-        /// durable challenge and canonical request digest.
-        async fn published_did_registration_replay(
-            &mut self,
-            grant: &AccountHandoffGrant,
-            challenge_id: &str,
-            request_digest: &arkret_identifiers::Hash,
-            now: Timestamp,
-        ) -> Result<PublishedDidRegisterReplay, Self::Error>;
-
-        /// Consume the published-DID challenge and retain the exact registration
-        /// outcome in the caller's account-binding transaction.
-        async fn commit_published_did_registration(
-            &mut self,
-            grant: &AccountHandoffGrant,
-            challenge_id: &str,
-            request_digest: &arkret_identifiers::Hash,
-            outcome: &arkret_models_kernel::account_operations::AccountRegisterResponseBody,
-            now: Timestamp,
-        ) -> Result<PublishedDidRegisterCommit, Self::Error>;
-
         /// Atomically verify fresh authentication, reserve the orphan anchor,
         /// record the terminal replay outcome and release the creation lease.
         async fn abandon_identity_creation(
@@ -337,19 +297,9 @@ repository_impl! {
         async fn mark_did_published(
             &mut self,
             context: &IdentityCreationRegistrationContext,
-            registry_receipt: &arkret_models_identity::DidOperationSubmitResponseBody,
+            hosting_receipt: &arkret_deployment_contracts::webvh::WebvhReceipt,
             log_head_digest: &arkret_identifiers::Hash,
             registration_did_evidence: &arkret_wire::RegistrationDidEvidence,
-            now: Timestamp,
-        ) -> Result<bool, Self::Error>;
-
-        /// Freeze the independently validated terminal DID evidence before PCR dispatch.
-        async fn mark_did_validated(
-            &mut self,
-            context: &IdentityCreationRegistrationContext,
-            request_digest: &arkret_identifiers::Hash,
-            log_head_digest: &arkret_identifiers::Hash,
-            evidence: &arkret_wire::RegistrationDidEvidence,
             now: Timestamp,
         ) -> Result<bool, Self::Error>;
 

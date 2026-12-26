@@ -20,7 +20,6 @@ mod did_document;
 mod erasure_request;
 #[cfg(test)]
 mod handle_claim;
-mod identity;
 mod recovery_authority;
 mod recovery_policy_approval;
 mod session_grant;
@@ -38,7 +37,6 @@ pub use did_document::*;
 pub use erasure_request::*;
 #[cfg(test)]
 pub use handle_claim::*;
-pub use identity::*;
 pub use recovery_authority::*;
 pub use recovery_policy_approval::*;
 pub use session_grant::*;

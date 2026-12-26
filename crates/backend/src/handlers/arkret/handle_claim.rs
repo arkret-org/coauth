@@ -47,10 +47,7 @@ fn did_url_for_handle_claim(value: String) -> Result<arkret_wire::DidUrl, Sessio
     })
 }
 
-/// Mint a handle-claim JWT bound to `audience`. The claim's
-/// Signs with the same preferred ed25519 key used for session grants, so
-/// downstream verifiers can use coauth's published DID Document
-/// `verificationMethod` to validate both artefacts.
+/// Mint a handle-claim JWT bound to `audience` using the issuer signing key.
 pub(crate) fn issue_handle_claim(
     clock: &dyn Clock,
     url_builder: &UrlBuilder,

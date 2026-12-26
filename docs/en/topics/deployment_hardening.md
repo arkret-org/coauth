@@ -71,8 +71,7 @@ has no process-wide private-network escape hatch because a hostname-only allow
 list cannot express the purpose, service identity, CIDR, port, expiry, and audit
 requirements of a controlled-network exception.
 
-Prefer public, routable service endpoints for upstream OIDC, the configured
-`identity_registry` resolver, coland webvh registration, and policy decision
+Prefer public, routable service endpoints for upstream OIDC and policy decision
 calls. If a deployment truly needs
 private service URLs, route them through a dedicated egress proxy whose policy
 binds the target service identity, trust domain, CIDR, port, expiry, and audit

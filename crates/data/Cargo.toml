@@ -15,6 +15,7 @@ arkret-canonical = { workspace = true }
 arkret-identifiers = { workspace = true }
 arkret-locale = { workspace = true, features = ["serde"] }
 arkret-models-identity = { workspace = true }
+arkret-deployment-contracts = { workspace = true }
 arkret-wire = { workspace = true }
 async-trait = { workspace = true }
 jiff = { workspace = true }

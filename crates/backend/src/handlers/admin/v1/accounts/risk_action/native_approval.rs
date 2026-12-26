@@ -21,7 +21,7 @@ pub(in crate::handlers::admin::v1) fn verify_native_approval_jws(
     {
         return Err("current native authority does not bind the accepted admin principal".into());
     }
-    let Some(arkret_models_identity::IdentityMethodEvidence::DidWebvh {
+    let Some(crate::services::did_resolver::WebvhBindingPins {
         version_id: _,
         control_key_digest,
     }) = &resolution.closed_method_evidence
@@ -118,23 +118,21 @@ mod tests {
         );
         DidResolution {
             document,
-            source: DidResolutionSource::DelegatedResolver,
+            source: DidResolutionSource::DidWebvh,
             verified_local_binding: false,
             key_log_head: Some(
                 Hash::new(arkret_canonical::canonical_sha256(entries.last().unwrap()).unwrap())
                     .unwrap(),
             ),
             method_evidence: json!({}),
-            closed_method_evidence: Some(
-                arkret_models_identity::IdentityMethodEvidence::DidWebvh {
-                    version_id: NonEmptyString::new(verified.log.head_version_id).unwrap(),
-                    control_key_digest: Hash::new(format!(
-                        "sha256:{}",
-                        arkret_canonical::sha256_hex(key)
-                    ))
-                    .unwrap(),
-                },
-            ),
+            closed_method_evidence: Some(crate::services::did_resolver::WebvhBindingPins {
+                version_id: NonEmptyString::new(verified.log.head_version_id).unwrap(),
+                control_key_digest: Hash::new(format!(
+                    "sha256:{}",
+                    arkret_canonical::sha256_hex(key)
+                ))
+                .unwrap(),
+            }),
             identity_fact_rejection: None,
         }
     }
@@ -147,7 +145,6 @@ mod tests {
         let at = "2026-10-01T00:00:00Z".parse().unwrap();
         let inception =
             arkret_signatures::webvh::prepare_principal_inception(&PrincipalInceptionInput {
-                provider_endpoint: &endpoint,
                 principal_endpoint: &endpoint,
                 local_id: "admin",
                 also_known_as: &[],

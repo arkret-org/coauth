@@ -54,7 +54,6 @@ fn build_local_identity_creation_fixture(
         arkret_crypto::identity_root::derive_identity_recovery_key_material(&entropy, 0).unwrap();
     let draft = arkret_signatures::webvh::prepare_principal_inception(
         &arkret_signatures::webvh::PrincipalInceptionInput {
-            provider_endpoint: &endpoint,
             principal_endpoint: &endpoint,
             local_id: &handoff_request_id
                 .as_str()
@@ -75,7 +74,7 @@ fn build_local_identity_creation_fixture(
     let did_document = draft.log_entry.get("state").cloned().unwrap();
     let normalized_did_document: W3cDidDocument = serde_json::from_value(did_document).unwrap();
     let principal_registration_anchor = PrincipalRegistrationAnchor::WebvhRegistration {
-        registration_did_operation: Box::new(draft.submit_body.clone()),
+        registration_did_operation: Box::new(draft.webvh_operation.clone()),
         log_entries: vec![serde_json::from_value(draft.log_entry.clone()).unwrap()],
         witness_records: Vec::new(),
         normalized_did_document: normalized_did_document.try_into().unwrap(),
@@ -331,10 +330,8 @@ fn build_identity_creation_register_request(
     )
     .map_err(|error| error.to_string())?;
     let request = AccountRegisterRequestBody {
-        published_identity: None,
         display_name: None,
-        proof: None,
-        identity_creation: Some(IdentityCreationRegistration {
+        identity_creation: IdentityCreationRegistration {
             identity_creation_lease_handle: fixture.identity_creation_lease_handle.clone(),
             lease_fence: fixture.lease_fence,
             principal_registration_anchor: principal_registration_anchor.clone(),
@@ -342,7 +339,7 @@ fn build_identity_creation_register_request(
             control_proof,
             pcr_genesis_unit: creation_events,
             initial_session,
-        }),
+        },
         policy_evidence: None,
     };
     request.validate().map_err(|error| error.to_string())?;
@@ -684,54 +681,77 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     assert_eq!(table_count(&state, "identity_binding_challenges").await, 0);
     // Submit the untouched original body under the new bearer.
     let lease = renewed_lease;
-    let registry_calls = Arc::new(AtomicUsize::new(0));
-    let registry_bodies = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let hosting_calls = Arc::new(AtomicUsize::new(0));
+    let hosting_bodies = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
     let accepted_at =
         arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
-    let registry_calls_for_mock = registry_calls.clone();
-    let registry_bodies_for_mock = registry_bodies.clone();
+    let hosting_calls_for_mock = hosting_calls.clone();
+    let hosting_bodies_for_mock = hosting_bodies.clone();
     Mock::given(method("POST"))
-        .and(path("/_arkret/root/identity/did-operations"))
+        .and(path(arkret_deployment_contracts::webvh::WEBVH_ADMIT_PATH))
         .and(wiremock::matchers::header(
-            "source-service-id",
-            REGISTRATION_STATION_ID,
+            "authorization",
+            "Bearer registration-internal-channel",
         ))
-        .and(wiremock::matchers::header(
-            "destination-service-id",
-            REGISTRATION_STATION_ID,
-        ))
-        .and(wiremock::matchers::header_exists("signature-input"))
-        .and(wiremock::matchers::header_exists("signature"))
-        .and(wiremock::matchers::header_exists("content-digest"))
-        .and(|request: &wiremock::Request| !request.headers.contains_key("authorization"))
+        .and(|request: &wiremock::Request| !request.headers.contains_key("signature-input"))
         .respond_with(move |request: &wiremock::Request| {
-            registry_bodies_for_mock
+            hosting_bodies_for_mock
                 .lock()
                 .unwrap()
                 .push(request.body.clone());
-            if registry_calls_for_mock.fetch_add(1, Ordering::SeqCst) < 2 {
+            if hosting_calls_for_mock.fetch_add(1, Ordering::SeqCst) < 2 {
                 return ResponseTemplate::new(503);
             }
-            let operation: arkret_models_identity::DidOperationSubmitRequestBody =
+            let admission: arkret_deployment_contracts::webvh::WebvhAdmitRequest =
                 request.body_json().unwrap();
-            let validated =
-                arkret_signatures::webvh::validate_principal_inception_operation(&operation)
-                    .unwrap();
+            assert_eq!(
+                admission.account_authority_id.as_str(),
+                REGISTRATION_STATION_ID
+            );
+            arkret_identity::validate_principal_registration_anchor(&admission.anchor).unwrap();
             ResponseTemplate::new(200).set_body_json(
-                arkret_models_identity::DidOperationSubmitResponseBody {
-                    status: arkret_models_identity::DidOperationSubmitStatus::Accepted,
-                    did: operation.did.clone(),
+                arkret_deployment_contracts::webvh::WebvhReceipt {
+                    status: arkret_models_identity::IdentityCreationOperationStatus::Accepted,
+                    anchor: admission.anchor,
                     accepted_at,
-                    sequence: Some(1),
-                    operation_ref: format!(
-                        "{}?versionId={}",
-                        operation.did, validated.did_version_id
-                    ),
-                    receipts: Default::default(),
                 },
             )
         })
         .expect(3)
+        .mount(&peer)
+        .await;
+    let anchor = request_body
+        .identity_creation
+        .principal_registration_anchor
+        .clone();
+    let reads = AtomicUsize::new(0);
+    Mock::given(method("POST"))
+        .and(path(arkret_deployment_contracts::webvh::WEBVH_READ_PATH))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer registration-internal-channel",
+        ))
+        .and(wiremock::matchers::body_json(
+            arkret_deployment_contracts::webvh::WebvhReadRequest {
+                account_authority_id: REGISTRATION_STATION_ID.parse().unwrap(),
+                did: anchor.did().clone(),
+            },
+        ))
+        .respond_with(move |_: &wiremock::Request| {
+            let accepted_at = if reads.fetch_add(1, Ordering::SeqCst) == 1 {
+                accepted_at + jiff::SignedDuration::from_secs(1)
+            } else {
+                accepted_at
+            };
+            ResponseTemplate::new(200).set_body_json(
+                arkret_deployment_contracts::webvh::WebvhReceipt {
+                    status: arkret_models_identity::IdentityCreationOperationStatus::Duplicate,
+                    anchor: anchor.clone(),
+                    accepted_at,
+                },
+            )
+        })
+        .expect(3..)
         .mount(&peer)
         .await;
     let pcr_calls = Arc::new(AtomicUsize::new(0));
@@ -821,7 +841,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     assert_eq!(problem["reason_code"], "proof_invalid");
     assert!(peer.received_requests().await.unwrap().is_empty());
     assert_eq!(table_count(&state, "identity_binding_challenges").await, 0);
-    // The first registry call accepts the exact dispatch in the remote world,
+    // The first hosting call accepts the exact dispatch in the remote world,
     // but its response is lost. Coauth must retain a durable request fence,
     // remain resumable, and resend byte-identical operation bytes.
     let uncertain = state
@@ -852,7 +872,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     conflict.assert_status(StatusCode::CONFLICT);
     let problem: arkret_wire::Problem = conflict.json();
     assert_eq!(problem.code(), "duplicate_conflict");
-    // The exact registry replay succeeds, then the PCR receiver accepts while
+    // The exact hosting replay succeeds, then the PCR receiver accepts while
     // its response is lost. The durable phase remains did_published and the
     // next attempt must replay the same PCR request without republishing DID.
     let pcr_uncertain = state
@@ -876,6 +896,20 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .unwrap();
     assert_eq!(phase.state, "did_published");
     drop(conn);
+    // A changed first-acceptance time on readback must stop recovery before PCR.
+    let attempts = pcr_calls.load(Ordering::SeqCst);
+    let changed_time = state
+        .request(authenticated_request(
+            REGISTER_PATH,
+            &reauthenticated.account_handoff_grant,
+            &signing,
+            &body,
+        ))
+        .await;
+    changed_time.assert_status(StatusCode::CONFLICT);
+    let problem: arkret_wire::Problem = changed_time.json();
+    assert_eq!(problem.code(), "failed_precondition");
+    assert_eq!(pcr_calls.load(Ordering::SeqCst), attempts);
     // Deliberately leave the subsequent account projection unavailable. Both
     // native identity effects must remain committed and never be reminted.
     let unavailable_projection = Mock::given(method("POST"))
@@ -945,16 +979,12 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         serde_json::from_value(body.clone()).unwrap();
     let authorization_event_id = register
         .identity_creation
-        .as_ref()
-        .unwrap()
         .pcr_genesis_unit
         .founding_authorize()
         .event_id
         .clone();
     let projection_principal = register
         .identity_creation
-        .as_ref()
-        .unwrap()
         .control_proof
         .principal_id
         .clone();
@@ -1172,10 +1202,10 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     // Scoped rather than `drop`ped: the guards must not be part of this async
     // block's state across the `await` below.
     {
-        let registry_bodies = registry_bodies.lock().unwrap();
-        assert_eq!(registry_bodies.len(), 3);
-        assert_eq!(registry_bodies[0], registry_bodies[1]);
-        assert_eq!(registry_bodies[1], registry_bodies[2]);
+        let hosting_bodies = hosting_bodies.lock().unwrap();
+        assert_eq!(hosting_bodies.len(), 3);
+        assert_eq!(hosting_bodies[0], hosting_bodies[1]);
+        assert_eq!(hosting_bodies[1], hosting_bodies[2]);
     }
     {
         let pcr_bodies = pcr_bodies.lock().unwrap();

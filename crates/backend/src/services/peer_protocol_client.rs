@@ -7,11 +7,7 @@
 use std::time::Duration;
 
 use arkret_canonical::canonical_json_bytes;
-use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
 use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
-use arkret_models_identity::{
-    DidOperationSubmitRequestBody, DidOperationSubmitResponseBody, IdentityResolveRequestBody,
-};
 use arkret_models_kernel::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
@@ -37,15 +33,6 @@ pub(crate) const ACCOUNT_AUTHORITY_VERIFICATION_METHOD_FRAGMENT: &str =
     arkret_models_identity::service_identity::ACCOUNT_AUTHORITY_ASSERTION_METHOD_FRAGMENT;
 const SOURCE_SERVICE_ID_HEADER: &str = "Source-Service-ID";
 const DESTINATION_SERVICE_ID_HEADER: &str = "Destination-Service-ID";
-
-/// Match and sign the full registered endpoint, including any base path.
-pub(super) fn identity_resolve_url(base: &Url) -> Result<Url, PeerProtocolClientError> {
-    arkret_models_identity::service_identity::CanonicalServiceUrl::canonicalize(base.as_str())
-        .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?
-        .as_url()
-        .join("_arkret/root/identity/resolve")
-        .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))
-}
 
 #[derive(Debug, Error)]
 pub enum PeerProtocolClientError {
@@ -134,100 +121,6 @@ impl<'a> PeerProtocolClient<'a> {
         })
     }
 
-    /// Build the signed service client for this Account Authority's one
-    /// explicitly configured owning Station.
-    ///
-    /// Resolve the signing authority and original Station independently.
-    /// Only a verified endpoint pin supplies the destination service ID.
-    pub fn new_for_owning_station(
-        arkret_config: &'a coauth_config::ArkretConfig,
-        http_client: &'a reqwest::Client,
-        keyring: &'a Keyring,
-    ) -> Result<Self, PeerProtocolClientError> {
-        let target = arkret_config.owning_station().ok_or_else(|| {
-            PeerProtocolClientError::InvalidUrl(
-                "owning Station peer is not explicitly selected".to_owned(),
-            )
-        })?;
-        Self::new_for_verified_station(arkret_config, target, http_client, keyring)
-    }
-
-    pub(super) fn new_for_verified_station(
-        arkret_config: &'a coauth_config::ArkretConfig,
-        target: &'a coauth_config::StationConfig,
-        http_client: &'a reqwest::Client,
-        keyring: &'a Keyring,
-    ) -> Result<Self, PeerProtocolClientError> {
-        let delegated = arkret_config
-            .runtime_owning_station_identity
-            .get()
-            .ok_or_else(|| {
-                PeerProtocolClientError::InvalidUrl(
-                    "owning Station identity is not verified".to_owned(),
-                )
-            })?;
-        let destination_id = crate::services::station_trust::effective_audience_shared(target)
-            .ok_or_else(|| {
-                PeerProtocolClientError::InvalidUrl(
-                    "destination Station endpoint pin is missing or stale".into(),
-                )
-            })?;
-        let source_trust_domain = arkret_identifiers::TrustDomainId::new(
-            arkret_config
-                .trust_domain
-                .as_deref()
-                .ok_or_else(|| {
-                    PeerProtocolClientError::InvalidUrl(
-                        "Account Authority trust_domain is not configured".to_owned(),
-                    )
-                })?
-                .to_owned(),
-        )
-        .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?;
-        Self::new(
-            target,
-            http_client,
-            keyring,
-            delegated.did,
-            KeyPackagesClaimServiceBinding {
-                source_id: delegated.station_id,
-                destination_id,
-            },
-            source_trust_domain,
-        )
-    }
-
-    /// The resolver owns its DNS-pinned client and bounded response reader.
-    pub(super) fn identity_resolve_request(
-        &self,
-        request: &IdentityResolveRequestBody,
-    ) -> Result<reqwest::RequestBuilder, PeerProtocolClientError> {
-        let bytes = canonical_json_bytes(request)
-            .map_err(|error| PeerProtocolClientError::Canonical(error.to_string()))?;
-        self.signed_request_builder(
-            &identity_resolve_url(self.base_url)?,
-            ServiceOperationId::ROOT_IDENTITY_READ_RESOLVE_V1,
-            Some(&bytes),
-            None,
-        )
-    }
-
-    /// Forward the original client-signed operation under the owning
-    /// Station's delegated Account Authority HTTP signature.
-    pub async fn submit_did_operation(
-        &self,
-        request: &DidOperationSubmitRequestBody,
-    ) -> Result<DidOperationSubmitResponseBody, PeerProtocolClientError> {
-        self.post_json(
-            "identity_submit_did_operation",
-            self.join_absolute("/_arkret/root/identity/did-operations")?,
-            ServiceOperationId::ROOT_IDENTITY_DID_OPERATION_COMMAND_SUBMIT_V1,
-            request,
-            None,
-        )
-        .await
-    }
-
     /// Deliver one exact account-status publication through its dedicated
     /// peer operation. The idempotency key is a signed header and never part
     /// of the canonical body.
@@ -245,58 +138,6 @@ impl<'a> PeerProtocolClient<'a> {
             Some(idempotency_key),
         )
         .await
-    }
-
-    /// Read the owning Station's exact Agent projection using the ordinary
-    /// RFC 9421 service contract. This is not one of the four deployment
-    /// bearer operations in §2.2.3.
-    pub async fn get_agent_projection(
-        &self,
-        agent_id: &arkret_identifiers::DidCoreId,
-        authorization: &arkret_identifiers::EventId,
-    ) -> Result<AgentIssuerView, PeerProtocolClientError> {
-        let mut url = self.join_absolute("/_arkret/self/agents")?;
-        url.path_segments_mut()
-            .map_err(|_| {
-                PeerProtocolClientError::InvalidUrl(
-                    "owning Station endpoint cannot carry path segments".to_owned(),
-                )
-            })?
-            .push(agent_id.as_str());
-        url.query_pairs_mut()
-            .append_pair("authorization_event_id", authorization.as_str());
-        let body: AgentGetResponseBody = self
-            .get_json(
-                "self_agent_resource_get",
-                url,
-                ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1,
-            )
-            .await?;
-        match body {
-            AgentGetResponseBody::Issuer(view) => {
-                view.validate_for_request(Some(authorization))
-                    .map_err(|error| PeerProtocolClientError::Response(error.to_string()))?;
-                if &view.agent_account_id.principal_id != agent_id
-                    || view.agent_account_id.station_id != self.identity.destination_id
-                    || view.controller_account_id == view.agent_account_id
-                    || view.verified_birth.provision_event_ref
-                        == view.verified_birth.genesis_event_ref
-                    || view.principal_control_realm_id
-                        != arkret_wire::RealmId::from_event_id(
-                            &view.verified_birth.genesis_event_ref,
-                        )
-                    || view.controller_account_id.station_id != view.agent_account_id.station_id
-                {
-                    return Err(PeerProtocolClientError::Response(
-                        "issuer account binding mismatch".to_owned(),
-                    ));
-                }
-                Ok(*view)
-            }
-            _ => Err(PeerProtocolClientError::Response(
-                "owning Station returned non-issuer Agent projection".to_owned(),
-            )),
-        }
     }
 
     fn join_absolute(&self, path: &str) -> Result<Url, PeerProtocolClientError> {
@@ -319,44 +160,14 @@ impl<'a> PeerProtocolClient<'a> {
     {
         let bytes = canonical_json_bytes(body)
             .map_err(|error| PeerProtocolClientError::Canonical(error.to_string()))?;
-        self.signed_json(policy_name, url, operation_id, Some(bytes), idempotency_key)
-            .await
-    }
-
-    async fn get_json<R: serde::de::DeserializeOwned>(
-        &self,
-        policy_name: &'static str,
-        url: Url,
-        operation_id: &str,
-    ) -> Result<R, PeerProtocolClientError> {
-        self.signed_json(policy_name, url, operation_id, None, None)
-            .await
-    }
-
-    async fn signed_json<R: serde::de::DeserializeOwned>(
-        &self,
-        policy_name: &'static str,
-        url: Url,
-        operation_id: &str,
-        body: Option<Vec<u8>>,
-        idempotency_key: Option<&str>,
-    ) -> Result<R, PeerProtocolClientError> {
-        let method = if body.is_some() { "POST" } else { "GET" };
-        let policy = outbound_http::coland_policy(policy_name);
-        let policy =
-            if operation_id == ServiceOperationId::ROOT_IDENTITY_DID_OPERATION_COMMAND_SUBMIT_V1 {
-                // Preserve registration's bounded transport retry and timeout.
-                policy.with_timeout(Duration::from_secs(15))
-            } else {
-                policy
-                    .with_timeout(Duration::from_secs(5))
-                    .with_max_attempts(1)
-            };
+        let policy = outbound_http::coland_policy(policy_name)
+            .with_timeout(Duration::from_secs(5))
+            .with_max_attempts(1);
         let mut attempts = 0;
         loop {
             // A peer can consume the nonce even if it later returns 503.
             let response = outbound_http::try_send_with_policy(policy, || {
-                self.signed_request_builder(&url, operation_id, body.as_deref(), idempotency_key)
+                self.signed_request_builder(&url, operation_id, &bytes, idempotency_key)
             })
             .await?;
             let ambiguous = response
@@ -370,7 +181,7 @@ impl<'a> PeerProtocolClient<'a> {
             }) = &result
                 && !ambiguous
                 && problem.diagnostic_code() == arkret_wire::ReasonCode::SIGNATURE_WINDOW_INVALID
-                && let Some(operation) = ServiceOperationId::from_http_request(method, url.path())
+                && let Some(operation) = ServiceOperationId::from_http_request("POST", url.path())
                 && matches!(
                     arkret_wire::recovery::select(
                         operation,
@@ -398,19 +209,15 @@ impl<'a> PeerProtocolClient<'a> {
         &self,
         url: &Url,
         operation_id: &str,
-        body: Option<&[u8]>,
+        body: &[u8],
         idempotency_key: Option<&str>,
     ) -> Result<reqwest::RequestBuilder, PeerProtocolClientError> {
-        let method = if body.is_some() { "POST" } else { "GET" };
-        let signed = self.signed_request(method, url, operation_id, body, idempotency_key)?;
-        let mut request = if let Some(bytes) = body {
-            self.http_client
-                .post(url.clone())
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(bytes.to_vec())
-        } else {
-            self.http_client.get(url.clone())
-        };
+        let signed = self.signed_request("POST", url, operation_id, body, idempotency_key)?;
+        let mut request = self
+            .http_client
+            .post(url.clone())
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body.to_vec());
         for (name, value) in &signed.headers {
             request = request.header(name.as_str(), value.as_str());
         }
@@ -422,7 +229,7 @@ impl<'a> PeerProtocolClient<'a> {
         method: &str,
         url: &Url,
         operation_id: &str,
-        body: Option<&[u8]>,
+        body: &[u8],
         idempotency_key: Option<&str>,
     ) -> Result<SignedPeerRequest, PeerProtocolClientError> {
         let path = url.path();
@@ -460,26 +267,16 @@ impl<'a> PeerProtocolClient<'a> {
             ]);
             applicable_components.extend(["source-trust-domain", "destination-trust-domain"]);
         }
-        let body_digest =
-            body.map(|bytes| ContentDigest::compute(bytes, ContentDigestAlgorithm::Sha256));
-        if let Some(digest) = &body_digest {
-            headers.push(("Content-Digest".to_owned(), digest.wire_value.clone()));
-            applicable_components.push("content-digest");
-        }
+        let body_digest = ContentDigest::compute(body, ContentDigestAlgorithm::Sha256);
+        headers.push(("Content-Digest".to_owned(), body_digest.wire_value.clone()));
+        applicable_components.push("content-digest");
 
         if let Some(key) = idempotency_key.filter(|key| !key.trim().is_empty()) {
             headers.push(("Idempotency-Key".to_owned(), key.to_owned()));
             applicable_components.push("idempotency-key");
         }
-        if operation_id == ServiceOperationId::SELF_AGENT_RESOURCE_GET_V1
-            && url
-                .query_pairs()
-                .any(|(key, _)| key == "authorization_event_id")
-        {
-            applicable_components.push("@query");
-        }
         let created = arkret_canonical::Timestamp::now().as_second();
-        let request_parts = request_parts(method, url, &headers, body_digest.as_ref());
+        let request_parts = request_parts(method, url, &headers, Some(&body_digest));
         let signing_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
             &self
                 .keyring
@@ -603,8 +400,13 @@ impl<'a> InternalAuthorityChannel<'a> {
             .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?;
         let body_bytes = canonical_json_bytes(body)
             .map_err(|error| PeerProtocolClientError::Canonical(error.to_string()))?;
+        let timeout = if path == arkret_deployment_contracts::webvh::WEBVH_ADMIT_PATH {
+            Duration::from_secs(15)
+        } else {
+            Duration::from_secs(5)
+        };
         let response = outbound_http::send_with_policy(
-            outbound_http::coland_policy(policy_name).with_timeout(Duration::from_secs(5)),
+            outbound_http::coland_policy(policy_name).with_timeout(timeout),
             || {
                 let mut request = self
                     .http_client
@@ -709,89 +511,12 @@ mod tests {
             name: "receiver".to_owned(),
             endpoint,
             internal_authority_shared_secret: None,
-            embedded_webvh_registration_bearer: None,
             trust_domain: Some("ak:trust_domain:receiver.example".to_owned()),
         }
     }
 
     fn trust_domain() -> arkret_identifiers::TrustDomainId {
         arkret_identifiers::TrustDomainId::new("ak:trust_domain:auth.example".to_owned()).unwrap()
-    }
-
-    #[tokio::test]
-    async fn did_operation_transport_retry_resigns_the_same_client_operation() {
-        use arkret_models_identity::{DidMethodName, DidOperationSubmitStatus};
-        use wiremock::matchers::{method, path};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
-
-        let server = MockServer::start().await;
-        let client = reqwest::Client::new();
-        let keyring = test_keyring();
-        let mut target = station(Url::parse(&server.uri()).unwrap());
-        target.embedded_webvh_registration_bearer = Some("obsolete".into());
-        let peer = PeerProtocolClient::new(
-            &target,
-            &client,
-            &keyring,
-            source_did(),
-            peer_identity(),
-            trust_domain(),
-        )
-        .unwrap();
-        let body = DidOperationSubmitRequestBody {
-            did: Did::new("did:webvh:z6mkfixture:local.host").unwrap(),
-            did_method: DidMethodName::Webvh,
-            sequence: Some(0),
-            previous_event_digest: None,
-            operation: Default::default(),
-        };
-        let route = "/_arkret/root/identity/did-operations";
-        Mock::given(method("POST"))
-            .and(path(route))
-            .respond_with(ResponseTemplate::new(503))
-            .up_to_n_times(1)
-            .expect(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path(route))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "status": "accepted",
-                "did": body.did,
-                "accepted_at": "2026-08-27T00:00:00.000Z",
-                "operation_ref": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-        let accepted = peer.submit_did_operation(&body).await.unwrap();
-        assert_eq!(accepted.status, DidOperationSubmitStatus::Accepted);
-        let sent = server.received_requests().await.unwrap();
-        assert_eq!(sent.len(), 2);
-        let canonical = canonical_json_bytes(&body).unwrap();
-        let digest = ContentDigest::compute(&canonical, ContentDigestAlgorithm::Sha256);
-        for request in &sent {
-            assert_eq!(request.body, canonical);
-            assert!(!request.headers.contains_key("authorization"));
-            assert_eq!(
-                request.headers["content-digest"],
-                digest.wire_value.as_str()
-            );
-            let input = request.headers["signature-input"].to_str().unwrap();
-            for covered in [
-                "source-service-id",
-                "destination-service-id",
-                "content-digest",
-                "did:web:auth.example#account-authority",
-            ] {
-                assert!(input.contains(covered));
-            }
-        }
-        assert_ne!(
-            sent[0].headers["signature-input"],
-            sent[1].headers["signature-input"]
-        );
-        assert_ne!(sent[0].headers["signature"], sent[1].headers["signature"]);
     }
 
     #[tokio::test]
@@ -851,7 +576,7 @@ mod tests {
 
     #[tokio::test]
     async fn signed_requests_preserve_revision_unavailable_without_replaying_a_nonce() {
-        use wiremock::matchers::{header_exists, method, query_param};
+        use wiremock::matchers::{header_exists, method};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let server = MockServer::start().await;
@@ -867,34 +592,18 @@ mod tests {
             trust_domain(),
         )
         .unwrap();
-        let agent = arkret_identifiers::DidCoreId::new("ak:did_core:web:agent.example").unwrap();
-        let authorization = arkret_identifiers::EventId::from_digest(
-            arkret_canonical::DigestSuite::Sha256,
-            [12; 32],
-        );
         let unavailable = || {
             ResponseTemplate::new(503).set_body_json(arkret_wire::Problem::from_code(
                 arkret_wire::ReasonCode::REVISION_UNAVAILABLE,
                 "revision not readable",
             ))
         };
-        Mock::given(method("GET"))
-            .and(query_param(
-                "authorization_event_id",
-                authorization.as_str(),
-            ))
-            .and(header_exists("signature-input"))
-            .respond_with(unavailable())
-            .expect(1)
-            .mount(&server)
-            .await;
         Mock::given(method("POST"))
             .and(header_exists("signature-input"))
             .respond_with(unavailable())
             .expect(1)
             .mount(&server)
             .await;
-        let lookup = peer.get_agent_projection(&agent, &authorization).await;
         let publish: Result<serde_json::Value, _> = peer
             .post_json(
                 "peer_account_status_submit",
@@ -904,7 +613,8 @@ mod tests {
                 Some("stable-key"),
             )
             .await;
-        for error in [lookup.unwrap_err(), publish.unwrap_err()] {
+        {
+            let error = publish.unwrap_err();
             assert!(matches!(
                 error,
                 PeerProtocolClientError::Status { status: 503, problem: Some(problem) }
@@ -915,7 +625,6 @@ mod tests {
         let sent = server.received_requests().await.unwrap();
         let components = sent[0].headers["signature-input"].to_str().unwrap();
         assert!(components.contains("\"@target-uri\""));
-        assert!(components.contains("\"@query\""));
     }
 
     #[tokio::test]
@@ -992,7 +701,7 @@ mod tests {
                 "POST",
                 &base.join("/_arkret/peer/account-status").unwrap(),
                 ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
-                Some(b"{}"),
+                b"{}",
                 Some("idem-1"),
             )
             .unwrap();
@@ -1031,7 +740,7 @@ mod tests {
                 "POST",
                 &url,
                 ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
-                Some(body),
+                body,
                 Some("idem-1"),
             )
             .unwrap();
@@ -1172,7 +881,7 @@ mod tests {
                 "POST",
                 &base.join("/_arkret/peer/account-status").unwrap(),
                 ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
-                Some(br#"{}"#),
+                br#"{}"#,
                 Some("status-publication-1"),
             )
             .unwrap();
@@ -1216,7 +925,7 @@ mod tests {
                 "POST",
                 &url,
                 ServiceOperationId::PEER_COMMITTED_EVENT_READ_SCAN_V1,
-                Some(body),
+                body,
                 None,
             )
             .unwrap();

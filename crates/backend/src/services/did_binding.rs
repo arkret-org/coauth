@@ -48,12 +48,7 @@
 //! extensions are gone rather than smuggled through a local digest of coauth's
 //! own invention.
 //!
-//! ## What is deliberately NOT here
-//!
-//! No local `did:webvh` history verifier. `did_resolver.rs` carries the
-//! CAU-SPEC-02 ruling that webvh log/history authority belongs to the
-//! Station; this module consumes whatever history evidence the
-//! delegated resolver returned and pins it, but never re-derives it.
+//! Native WebVH evidence comes from the complete history checked by the DID resolver.
 
 use std::sync::Arc;
 
@@ -208,36 +203,17 @@ pub fn trust_domain_id(
 
 /// The [`ResolverPolicy`] this deployment's DID resolver enforces.
 ///
-/// coauth resolves `did:web`, `did:plc` and `did:key` natively, but the base
-/// principal-binding policy admits only the v1 active `did:web` / `did:key`
-/// adapters. Native PLC resolution remains available for external interop
-/// claims; it MUST NOT become a long-lived principal binding unless a future
-/// explicit PLC interop profile extends this policy snapshot. coauth delegates
-/// **every** other method — `did:webvh` included, per the CAU-SPEC-02 ruling in
-/// `did_resolver.rs` — to `identity_registry.resolver`. A deployment without a
-/// delegated resolver therefore accepts exactly the base two and fails
-/// closed with `UnsupportedMethod` on anything else.
-///
-/// The delegated arm is written out as `did:webvh:` rather than as "any
-/// method": §5.3 rejects an empty `accepted_did_methods` list outright, because
-/// an unrestricted method list is a fail-open policy that a snapshot cannot
-/// honestly declare. `did:webvh` is the one method delegation exists for (the
-/// CAU-SPEC-02 ruling names it), so this list is what the deployment actually
-/// admits today. A future delegated method has to be added here — which changes
-/// the policy digest, and therefore retires every acceptance made under the old
-/// policy, which is exactly the §5.3 obligation.
+/// WebVH resolution verifies native history and witness proofs at the DID's
+/// own HTTPS location. No deployment-specific service supplies DID facts.
 fn resolver_policy(arkret_config: &ArkretConfig) -> ResolverPolicy {
-    let delegated = delegated_resolver(arkret_config);
-    let mut allowed_methods = vec!["did:web:".to_owned(), "did:key:".to_owned()];
-    if delegated.is_some() {
-        allowed_methods.push("did:webvh:".to_owned());
-    }
     ResolverPolicy {
-        allowed_methods,
+        allowed_methods: vec![
+            "did:web:".to_owned(),
+            "did:key:".to_owned(),
+            "did:webvh:".to_owned(),
+        ],
         default_principal_method: Some(arkret_config.principal_method.as_str().to_owned()),
-        // The delegated resolver is the trust root for every method coauth does
-        // not resolve itself.
-        trust_root_ids: delegated.into_iter().collect(),
+        trust_root_ids: Vec::new(),
         // coauth's resolver holds no cache of its own: the binding store is the
         // only reuse layer, and it carries `refresh_at` / `expires_at`.
         ttl: None,
@@ -245,13 +221,6 @@ fn resolver_policy(arkret_config: &ArkretConfig) -> ResolverPolicy {
         // ever served on error.
         fail_mode: ResolverFailMode::FailClosed,
     }
-}
-
-fn delegated_resolver(arkret_config: &ArkretConfig) -> Option<String> {
-    arkret_config
-        .identity_registry
-        .as_ref()
-        .map(|registry| registry.resolver.to_string())
 }
 
 /// The §5.3 canonical snapshot of the resolver policy in force.
@@ -324,11 +293,6 @@ pub enum DidBindingError {
     /// accepted as a binding (see [`is_storable`]).
     #[error("resolution for {did} is not authority-grade ({reason}) and was not accepted")]
     NotAuthorityGrade { did: String, reason: &'static str },
-
-    /// No accepted binding exists and the call site is not allowed to resolve
-    /// (§3 ordinary read path).
-    #[error("no accepted DID binding for {did} (purpose {purpose})")]
-    NoAcceptedBinding { did: String, purpose: &'static str },
 
     /// The DID method is not admissible for the requested binding purpose.
     #[error("DID {did} uses a method that is not allowed for purpose {purpose}")]
@@ -426,9 +390,9 @@ fn method_evidence(resolution: &DidResolution) -> MethodEvidence {
             .map(|head| head.as_str().to_owned()),
         // Only the closed WebVH evidence can supply a version pin.
         version_id: match &resolution.closed_method_evidence {
-            Some(arkret_models_identity::IdentityMethodEvidence::DidWebvh {
-                version_id, ..
-            }) if method_is_evidence_bearing(resolution.document.id.as_str()) => {
+            Some(crate::services::did_resolver::WebvhBindingPins { version_id, .. })
+                if method_is_evidence_bearing(resolution.document.id.as_str()) =>
+            {
                 Some(version_id.as_str().to_owned())
             }
             _ => None,
@@ -613,11 +577,7 @@ impl CoauthBindingRequest<'_> {
 ///
 /// **This reads the synchronous face of the store only** — for
 /// [`DurableVerifiedDidBindingStore`] that is the in-process mirror, which is
-/// populated by `load` and is empty after a restart. Production code must use
-/// [`ordinary_read_document`], which reads the durable row and then applies
-/// exactly this predicate. Kept as a separate function so the predicate is
-/// unit-testable against any [`VerifiedDidBindingStore`] without a live
-/// repository.
+/// populated by `load` and is empty after a restart. Load the durable row first.
 pub fn accepted_binding(
     store: &dyn VerifiedDidBindingStore,
     key: &VerifiedDidBindingKey,
@@ -686,7 +646,7 @@ pub async fn resolve_and_accept_binding(
             .is_usable_for_authority(&requirement, now)
     }) {
         // Step 2: binding hit. `did_resolver` is not touched — this is the
-        // "did:web / did:plc / delegated resolver do not re-fetch" guarantee.
+        // "did:web / did:webvh do not re-fetch" guarantee.
         return Ok(accepted);
     }
 
@@ -879,7 +839,7 @@ pub struct AuthorityDocument {
 /// is not a `<algo>:<hex>` digest. Every head coauth files went in as a
 /// [`Hash`] (`DidResolution::key_log_head` is typed that way and
 /// `parse_key_log_head` rejects anything else), and the outward
-/// `IdentityResolveResponseBody` / `IdentityDocumentView` shapes are typed as
+/// Native DID document shapes are typed as
 /// digests, so the round trip back is total for rows this deployment wrote. A
 /// row that somehow carries a non-digest head is reported rather than silently
 /// dropped: it means the acceptance was written by something other than this
@@ -894,94 +854,7 @@ fn history_head_digest(accepted: &AcceptedDidBinding) -> Result<Option<Hash>, Di
         .transpose()
 }
 
-/// §3 ordinary read: serve a **previously accepted** binding's pinned document
-/// or nothing.
-///
-/// There is no resolver parameter, so this cannot live-fallback — it takes a
-/// repository (to read the durable acceptance) and nothing that can reach the
-/// network. Before the acceptance was persisted this was process-local, which
-/// meant that between a cold start and the next account-DID registration every
-/// session read was factually a not-found; reading the row removes that window.
-///
-/// # Errors
-///
-/// Returns [`DidBindingError::NoAcceptedBinding`] when no usable acceptance
-/// exists, which every caller maps to its own not-found / blinded response.
-pub async fn ordinary_read_document(
-    url_builder: &UrlBuilder,
-    arkret_config: &ArkretConfig,
-    repo: &mut BoxRepository,
-    store: &DurableVerifiedDidBindingStore,
-    did: &str,
-    purpose: DidBindingPurpose,
-    now: Timestamp,
-) -> Result<AuthorityDocument, DidBindingError> {
-    enforce_purpose_did_method(did, purpose)?;
-    let key = VerifiedDidBindingKey {
-        did: Did::new(did.to_owned())
-            .map_err(|error| DidBindingError::Document(error.to_string()))?,
-        trust_domain: trust_domain_id(url_builder, arkret_config)?,
-        purpose,
-        policy_digest: policy_digest(arkret_config)?,
-        verification_method: None,
-    };
-    let accepted = store
-        .load(repo, &key, now)
-        .await?
-        .filter(|accepted| accepted.binding().is_usable_for_ordinary_verification())
-        .ok_or_else(|| DidBindingError::NoAcceptedBinding {
-            did: did.to_owned(),
-            purpose: purpose.as_str(),
-        })?;
-    Ok(AuthorityDocument {
-        document: accepted.document().clone(),
-        history_head: history_head_digest(&accepted)?,
-        accepted,
-    })
-}
-
-/// Mint a **second, independently scoped** acceptance for `purpose` from the
-/// same verified evidence, without any further network access.
-///
-/// This is not cross-purpose reuse — the thing the task forbids is one
-/// acceptance *serving* several purposes, and that stays impossible: the
-/// purpose is part of `VerifiedDidBindingKey`, and a lookup for a purpose the
-/// binding was not filed under still misses. What this does is record that the
-/// evidence which satisfied one §4 trigger also satisfies another at the same
-/// instant.
-///
-/// The only caller is account-DID registration: `add_account_did` verifies a
-/// *current* controller proof over the principal's DID document (§4 row 2),
-/// which is simultaneously the moment that principal DID first crosses into
-/// this trust domain (§4 row 1). Recording the `Principal` acceptance there is
-/// what lets §3 ordinary reads (`identity_resolve` / `identity_document` /
-/// `directory_resolve_handle`) serve a pinned document at all — without it they
-/// would have no accepted binding to read and would be permanently blind,
-/// since none of them is allowed to resolve.
-///
-/// Every digest, pin, limited-trust reason, status and freshness window is
-/// copied verbatim, so the mirrored acceptance can never be *stronger* than the
-/// one it was derived from.
-///
-/// # Errors
-///
-/// Returns [`DidBindingError`] when the mirrored acceptance cannot be built or
-/// persisted.
-pub async fn accept_for_additional_purpose(
-    repo: &mut BoxRepository,
-    store: &DurableVerifiedDidBindingStore,
-    source: &AcceptedDidBinding,
-    purpose: DidBindingPurpose,
-    now: Timestamp,
-) -> Result<(), DidBindingError> {
-    let Some(accepted) = mirrored_acceptance(source, purpose)? else {
-        return Ok(());
-    };
-    store.persist(repo, &accepted, now).await
-}
-
-/// Build (but do not store) the acceptance [`accept_for_additional_purpose`]
-/// would file. `Ok(None)` when `purpose` is the source's own purpose.
+/// Build a distinct acceptance from the same verified evidence for a second authorized purpose.
 ///
 /// Split out so the "the mirror copies evidence but never authority" property
 /// is testable without a live repository.
@@ -1054,9 +927,9 @@ mod tests;
 pub(crate) fn test_webvh_evidence(
     version: String,
     update_key: &str,
-) -> arkret_models_identity::IdentityMethodEvidence {
+) -> crate::services::did_resolver::WebvhBindingPins {
     let key = arkret_canonical::decode_ed25519_multibase(update_key).unwrap();
-    arkret_models_identity::IdentityMethodEvidence::DidWebvh {
+    crate::services::did_resolver::WebvhBindingPins {
         version_id: arkret_wire::NonEmptyString::new(version).unwrap(),
         control_key_digest: Hash::new(format!("sha256:{}", arkret_canonical::sha256_hex(key)))
             .unwrap(),

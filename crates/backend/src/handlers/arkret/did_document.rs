@@ -1,9 +1,8 @@
 //! Wire types and formal key-admission helpers for DID documents coauth
-//! consumes as a resolver client (`did:webvh`, external `did:web` / `did:plc`,
-//! delegated-registry documents).
+//! consumes through native DID resolution.
 //!
 //! coauth deliberately provides NO DID-document hosting: DID hosting is the
-//! Station's job (coland's embedded webvh provider); coauth artefacts are
+//! owning Station's job; coauth artefacts are
 //! verified via introspection + OAuth JWKS instead.
 //!
 //! Uses `arkret_models_identity::W3cDidDocument` directly as the single DID

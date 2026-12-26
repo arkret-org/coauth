@@ -464,15 +464,13 @@ pub(super) struct LeaseRow {
     #[diesel(sql_type = Nullable<Text>)]
     pub(super) reserved_principal_id: Option<arkret_identifiers::DidCoreId>,
     #[diesel(sql_type = Nullable<Text>)]
-    pub(super) reserved_binding_kind: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     pub(super) reserved_registration_anchor_digest: Option<String>,
     #[diesel(sql_type = Nullable<Jsonb>)]
     pub(super) principal_registration_anchor: Option<serde_json::Value>,
     #[diesel(sql_type = Text)]
     pub(super) state: String,
     #[diesel(sql_type = Nullable<Jsonb>)]
-    pub(super) registry_receipt: Option<serde_json::Value>,
+    pub(super) hosting_receipt: Option<serde_json::Value>,
     #[diesel(sql_type = Nullable<Text>)]
     pub(super) log_head_digest: Option<String>,
     #[diesel(sql_type = Nullable<Jsonb>)]
@@ -506,16 +504,8 @@ pub(super) fn lease_from_row(row: LeaseRow) -> Result<IdentityCreationLeaseRecor
         (None, None, None) => None,
         (Some(principal_id), Some(registration_anchor_digest), Some(anchor)) => {
             let anchor = serde_json::from_value(anchor)?;
-            let mut reserved =
-                arkret_models_identity::ReservedIdentityCreation::from_anchor(anchor)
-                    .map_err(|_| DatabaseError::invalid_operation())?;
-            reserved.binding_kind = match row.reserved_binding_kind.as_deref() {
-                Some("identity_creation") => {
-                    arkret_models_identity::AccountBindingKind::IdentityCreation
-                }
-                Some("published_did") => arkret_models_identity::AccountBindingKind::PublishedDid,
-                _ => return Err(DatabaseError::invalid_operation()),
-            };
+            let reserved = arkret_models_identity::ReservedIdentityCreation::from_anchor(anchor)
+                .map_err(|_| DatabaseError::invalid_operation())?;
             if reserved.principal_id != principal_id
                 || reserved.registration_anchor_digest.as_str() != registration_anchor_digest
             {
@@ -568,8 +558,8 @@ pub(super) fn lease_from_row(row: LeaseRow) -> Result<IdentityCreationLeaseRecor
         reserved_identity,
         state: IdentityCreationLeaseState::try_from(row.state.as_str())
             .map_err(|_| DatabaseError::invalid_operation())?,
-        registry_receipt: row
-            .registry_receipt
+        hosting_receipt: row
+            .hosting_receipt
             .map(serde_json::from_value)
             .transpose()
             .map_err(|_| DatabaseError::invalid_operation())?,
@@ -610,8 +600,6 @@ pub(super) struct ChallengeRow {
     pub(super) local_account_id: Uuid,
     #[diesel(sql_type = Text)]
     pub(super) challenge_id: String,
-    #[diesel(sql_type = Text)]
-    pub(super) binding_kind: String,
     #[diesel(sql_type = Text)]
     pub(super) account_subject: String,
     #[diesel(sql_type = Text)]
@@ -655,97 +643,6 @@ pub(super) struct ChallengeRow {
 }
 
 #[derive(QueryableByName)]
-pub(super) struct DidBindingChallengeRow {
-    #[diesel(sql_type = SqlUuid)]
-    pub(super) request_id: Uuid,
-    #[diesel(sql_type = Text)]
-    pub(super) request_digest: String,
-    #[diesel(sql_type = SqlUuid)]
-    pub(super) issuing_handoff_grant_id: Uuid,
-    #[diesel(sql_type = SqlUuid)]
-    pub(super) local_account_id: Uuid,
-    #[diesel(sql_type = Text)]
-    pub(super) account_subject: String,
-    #[diesel(sql_type = Text)]
-    pub(super) principal_id: arkret_identifiers::DidCoreId,
-    #[diesel(sql_type = Text)]
-    pub(super) did: String,
-    #[diesel(sql_type = Text)]
-    pub(super) did_version_id: String,
-    #[diesel(sql_type = Text)]
-    pub(super) log_head_digest: String,
-    #[diesel(sql_type = Text)]
-    pub(super) control_key_digest: String,
-    #[diesel(sql_type = Nullable<Text>)]
-    pub(super) witness_evidence: Option<String>,
-    #[diesel(sql_type = Text)]
-    pub(super) challenge_id: String,
-    #[diesel(sql_type = Text)]
-    pub(super) challenge: String,
-    #[diesel(sql_type = Text)]
-    pub(super) dpop_jkt: String,
-    #[diesel(sql_type = Text)]
-    pub(super) audience_id: arkret_identifiers::DidCoreId,
-    #[diesel(sql_type = Text)]
-    pub(super) origin: arkret_identifiers::WebOrigin,
-    #[diesel(sql_type = Text)]
-    pub(super) trust_domain: String,
-    #[diesel(sql_type = Timestamptz)]
-    pub(super) issued_at: Timestamp,
-    #[diesel(sql_type = Timestamptz)]
-    pub(super) expires_at: Timestamp,
-    #[diesel(sql_type = Nullable<Timestamptz>)]
-    pub(super) consumed_at: Option<Timestamp>,
-    #[diesel(sql_type = Nullable<Text>)]
-    pub(super) register_request_digest: Option<String>,
-    #[diesel(sql_type = Nullable<Jsonb>)]
-    pub(super) register_outcome: Option<serde_json::Value>,
-}
-
-pub(super) fn did_binding_challenge_from_row(
-    row: DidBindingChallengeRow,
-) -> Result<DidBindingChallengeRecord, DatabaseError> {
-    let did = arkret_identifiers::Did::new(row.did)?;
-    ensure_did_projects_to_principal(&did, &row.principal_id)?;
-    Ok(DidBindingChallengeRecord {
-        input: DidBindingChallengeInput {
-            request_id: arkret_identifiers::RequestId::new(format!(
-                "ak:request:{}",
-                row.request_id
-            ))?,
-            request_digest: arkret_identifiers::Hash::new(row.request_digest)?,
-            issuing_handoff_grant_id: Ulid::from(row.issuing_handoff_grant_id),
-            local_account_id: Ulid::from(row.local_account_id),
-            account_subject: arkret_identifiers::Hash::new(row.account_subject)?,
-            principal_id: row.principal_id,
-            did,
-            did_version_id: row.did_version_id,
-            log_head_digest: arkret_identifiers::Hash::new(row.log_head_digest)?,
-            control_key_digest: arkret_identifiers::Hash::new(row.control_key_digest)?,
-            witness_evidence: row.witness_evidence,
-            challenge_id: row.challenge_id,
-            challenge: row.challenge,
-            dpop_jkt: row.dpop_jkt,
-            audience_id: row.audience_id,
-            origin: row.origin,
-            trust_domain: arkret_identifiers::TrustDomainId::new(row.trust_domain)?,
-            issued_at: row.issued_at,
-            expires_at: row.expires_at,
-        },
-        consumed_at: row.consumed_at,
-        register_request_digest: row
-            .register_request_digest
-            .map(arkret_identifiers::Hash::new)
-            .transpose()?,
-        register_outcome: row
-            .register_outcome
-            .map(serde_json::from_value)
-            .transpose()?
-            .map(Box::new),
-    })
-}
-
-#[derive(QueryableByName)]
 pub(super) struct AbandonmentRow {
     #[diesel(sql_type = Text)]
     pub(super) request_digest: String,
@@ -769,11 +666,6 @@ pub(super) fn challenge_from_row(
         request_digest: arkret_identifiers::Hash::new(row.request_digest)?,
         local_account_id: Ulid::from(row.local_account_id),
         challenge_id: row.challenge_id,
-        binding_kind: match row.binding_kind.as_str() {
-            "identity_creation" => AccountBindingKind::IdentityCreation,
-            "published_did" => AccountBindingKind::PublishedDid,
-            _ => return Err(DatabaseError::invalid_operation()),
-        },
         account_subject: arkret_identifiers::Hash::new(row.account_subject)?,
         principal_id: row.principal_id,
         did,

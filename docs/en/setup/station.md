@@ -25,7 +25,7 @@ arkret:
   deployment boundaries for the fixed internal channel. A file is read only
   once during startup.
 
-The optional `embedded_webvh_registration_bearer` may accompany a forwarded client-signed DID operation. The private calls below use the internal channel credential.
+The private calls below share the owning Station's internal channel credential.
 
 ## Automatic verified durable binding
 
@@ -88,6 +88,9 @@ Both directions use the same `Authorization: Bearer` credential for this Station
 | Coland → Coauth | `/_coauth/internal/controller-gate-attestations` | Issue a controller account attestation |
 | Coland → Coauth | `/_coauth/internal/device-pairing/resolutions` | Resolve a pairing token |
 | Coland → Coauth | `/_coauth/internal/device-pairing/status-queries` | Read pairing status |
+| Coauth → Coland | `/_coland/account-authority/webvh/admit` | Admit the client-signed WebVH genesis |
+| Coauth → Coland | `/_coland/account-authority/webvh/read` | Read the genesis and its original acceptance time |
+| Coauth → Coland | `/_coland/account-authority/agent-runtime-key/read` | Read current Agent key evidence and authorization status |
 | Coauth → Coland | `/_coland/account-authority/principal-genesis/admit` | Admit principal genesis |
 | Coauth → Coland | `/_coland/account-authority/events/admit` | Admit the device authorization event at pairing completion |
 | Coauth → Coland | `/_coland/account-authority/current-device/check` | Check current device authorization, generation and possession |
@@ -110,10 +113,4 @@ coauth publishes only its standard OpenID Provider discovery document at
 Describe document and its `authentication_metadata.account_authority` entry; coauth does
 not expose a role-local `/_arkret/describe` endpoint.
 
-When first binding a published DID, Coauth independently retrieves the log and witness records. It checks every version with an active witness policy and requires a witnessed terminal entry. Each applicable version must meet the higher of its method threshold and the deployment minimum.
-
-- `personal_node` and `small_team` require one approval. Self-witnessing on the owning Station provides degraded assurance.
-- The default `organization` profile and higher profiles require at least two approvals from at least two independently verified controlling organizations.
-- For an external host, only configured Ed25519 `did:key` signers in `arkret.registration_trusted_witnesses` distinct from the active update keys count at the terminal entry. An empty list disables external registration.
-
-Independently verify control of each trusted key and map its `did:key` to the controlling organization's `did:webvh` in `arkret.registration_witness_organizations`. Multiple keys and relocated DIDs with the same stable organization ID count once. Never rely on bindings asserted by the applicant. Update the mapping when control changes or is revoked. Insufficient independent bindings block registrations that require them. This check does not apply to new DID publication, replay of accepted evidence or ordinary PCR operations.
+Account registration requires a client-signed `identity_creation`. The owning Station hosts the WebVH history. Coauth checks the complete original genesis and its first acceptance time before admitting a principal control record, including on retries.

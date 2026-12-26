@@ -25,10 +25,8 @@ separate coauth process does not create an Arkret service role or peer
 discovery target. Station-local identity is the complete
 `AccountId {principal_id, station_id}`.
 
-`coauth` is not a DID registry. It proves who authenticated to which local
-account, device, and session, then publishes that state to Stations
-and admin tooling. DID documents, key logs, and registry receipts belong to
-delegated/public DID resolver services.
+Coauth authenticates local accounts, devices and sessions. The owning Station
+hosts its WebVH histories and provides their native verification material.
 
 ## Realm vs Space
 
@@ -85,7 +83,6 @@ work that affects wire shape is tracked in [`../arkret/spec/v1/`](../arkret/spec
   metadata from `coauth`.
 - `codmin` uses the admin API with `urn:coauth:admin` or
   `urn:arkret:admin:*`.
-- A delegated/public DID resolver remains the identity registry / resolver source.
 
 ## Current status
 
@@ -100,12 +97,9 @@ an independent role-local Describe. Its `/_coauth/account/integration/describe`
 manifest is deployment-private administration metadata, not an Arkret
 ServiceDescribe or public service-kind registration.
 
-coauth hosts **no** DID documents (`/.well-known/did.json`, `/did.json`, and
-`/users/{id}/did.json` were removed): DID hosting is the Station's
-job — coland's embedded webvh provider serves
-`did:webvh` documents under its own authority, and coauth only mints/registers
-against it. coauth-issued artefacts (session grants, handle claims) are
-verified via the introspection endpoints and the OAuth JWKS.
+The owning Station hosts the native `did:webvh` history and documents. Coauth
+uses the Station's verified identity for delegated duties. Session grants and
+handle claims are verified through introspection and the OAuth JWKS.
 
 ## Features
 
@@ -166,10 +160,6 @@ arkret:
       trust_domain: ak:trust_domain:coland.example.com
       internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
       endpoint: https://coland.example.com/
-      embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
-  identity_registry:
-    resolver: https://resolver.example.com/
-    proof_required_for_pairwise: true
   admin_audience: ak:did_core:web:auth.example.com
 
 secrets:
@@ -181,11 +171,10 @@ passwords:
   enabled: true
 ```
 
-Coauth resolves and persists its service DID through the one configured
-registration-capable entry. A standalone Provider uses the product-neutral
-`identity_services[]` shape (`name`, `endpoint`, `registration_bearer`). If
-more than one entry can register identities, set `arkret.identity_provider` to
-the selected entry name.
+Account registration accepts only a client-signed `identity_creation`. Coauth uses
+the owning Station's private Account Authority channel to admit the WebVH
+genesis, verify the original operation on readback, and request PCR genesis.
+The same channel provides runtime key evidence for Agent authorization.
 
 ### 3. Start the server
 

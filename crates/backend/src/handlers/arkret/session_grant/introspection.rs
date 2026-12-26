@@ -298,7 +298,6 @@ pub(super) async fn inspect_input(
     let clock = crate::handlers::make_clock();
     let arkret_config = depot.arkret_config()?;
     let http_client = depot.http_client()?;
-    let keyring = depot.keyring()?;
 
     let issuer_id = crate::services::station_trust::owning_station_id_for(&arkret_config);
     let exact = matches!(&body, SessionGrantValidationInput::BySecret(_));
@@ -444,7 +443,6 @@ pub(super) async fn inspect_input(
                     fetch_authoritative_agent_view(
                         &http_client,
                         &arkret_config,
-                        &keyring,
                         grant.subject_id.as_str(),
                         agent_key_authorization_ref,
                     )

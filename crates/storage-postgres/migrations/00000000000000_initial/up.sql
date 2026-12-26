@@ -812,12 +812,11 @@ CREATE TABLE public.identity_creation_leases (
     fence bigint NOT NULL,
     expires_at timestamp with time zone NOT NULL,
     reserved_principal_id text,
-    reserved_binding_kind text,
     reserved_registration_anchor_digest text,
     principal_registration_anchor jsonb,
     registration_did_evidence jsonb,
     state text NOT NULL,
-    registry_receipt jsonb,
+    hosting_receipt jsonb,
     log_head_digest text,
     pcr_dispatch_request_digest text CHECK (pcr_dispatch_request_digest IS NULL OR pcr_dispatch_request_digest ~ '^sha256:[0-9a-f]{64}$'),
     pcr_genesis_request_digest text,
@@ -846,23 +845,18 @@ CREATE TABLE public.identity_creation_leases (
     CONSTRAINT identity_creation_leases_register_challenge_id_valid CHECK (((register_challenge_id IS NULL) OR (register_challenge_id ~ '^[A-Za-z0-9_-]{22,128}$'::text))),
     CONSTRAINT identity_creation_leases_register_request_digest_valid CHECK (((register_request_digest IS NULL) OR (register_request_digest ~ '^sha256:[0-9a-f]{64}$'::text))),
     CONSTRAINT identity_creation_leases_register_outcome_object CHECK (((register_outcome IS NULL) OR (jsonb_typeof(register_outcome) = 'object'::text))),
-    CONSTRAINT identity_creation_leases_state_valid CHECK ((state = ANY (ARRAY['active'::text, 'reserved'::text, 'did_published'::text, 'did_validated'::text, 'pcr_accepted'::text, 'account_bound'::text, 'completed'::text]))),
+    CONSTRAINT identity_creation_leases_state_valid CHECK ((state = ANY (ARRAY['active'::text, 'reserved'::text, 'did_published'::text, 'pcr_accepted'::text, 'account_bound'::text, 'completed'::text]))),
     CONSTRAINT identity_creation_leases_reservation_complete CHECK ((((state = 'active'::text) AND (reserved_principal_id IS NULL) AND (reserved_registration_anchor_digest IS NULL) AND (principal_registration_anchor IS NULL)) OR ((state <> 'active'::text) AND (reserved_principal_id IS NOT NULL) AND (reserved_registration_anchor_digest IS NOT NULL) AND (principal_registration_anchor IS NOT NULL)))),
-    CONSTRAINT identity_creation_leases_binding_kind CHECK (
-        (state = 'active' AND reserved_binding_kind IS NULL) OR
-        (state <> 'active' AND reserved_binding_kind IS NOT NULL AND reserved_binding_kind IN ('identity_creation', 'published_did'))
+    CONSTRAINT identity_creation_leases_hosting_complete CHECK (
+        (state IN ('active','reserved') AND hosting_receipt IS NULL AND log_head_digest IS NULL AND registration_did_evidence IS NULL) OR
+        (state IN ('did_published','pcr_accepted','account_bound','completed')
+            AND log_head_digest IS NOT NULL AND registration_did_evidence IS NOT NULL
+            AND hosting_receipt IS NOT NULL AND jsonb_typeof(hosting_receipt)='object'
+            AND hosting_receipt ? 'anchor' AND hosting_receipt->'anchor' = principal_registration_anchor
+            AND hosting_receipt ? 'accepted_at' AND registration_did_evidence ? 'accepted_at'
+            AND hosting_receipt->'accepted_at' = registration_did_evidence->'accepted_at')
     ),
-    CONSTRAINT identity_creation_leases_registry_complete CHECK (
-        (state IN ('active','reserved') AND registry_receipt IS NULL AND log_head_digest IS NULL AND registration_did_evidence IS NULL) OR
-        (log_head_digest IS NOT NULL AND registration_did_evidence IS NOT NULL AND (
-            (state IN ('did_published','pcr_accepted','account_bound','completed') AND reserved_binding_kind='identity_creation'
-             AND registry_receipt IS NOT NULL AND jsonb_typeof(registry_receipt)='object'
-             AND registration_did_evidence ? 'accepted_at' AND NOT registration_did_evidence ? 'validated_at') OR
-            (state IN ('did_validated','pcr_accepted','account_bound','completed') AND reserved_binding_kind='published_did'
-             AND registry_receipt IS NULL AND registration_did_evidence ? 'validated_at' AND NOT registration_did_evidence ? 'accepted_at')
-        ))
-    ),
-    CONSTRAINT identity_creation_leases_pcr_complete CHECK ((((state = ANY (ARRAY['active'::text, 'reserved'::text, 'did_published'::text, 'did_validated'::text])) AND (pcr_genesis_request_digest IS NULL) AND (pcr_genesis_outcome IS NULL)) OR ((state = ANY (ARRAY['pcr_accepted'::text, 'account_bound'::text, 'completed'::text])) AND (pcr_genesis_request_digest IS NOT NULL) AND (pcr_genesis_outcome IS NOT NULL)))),
+    CONSTRAINT identity_creation_leases_pcr_complete CHECK ((((state = ANY (ARRAY['active'::text, 'reserved'::text, 'did_published'::text])) AND (pcr_genesis_request_digest IS NULL) AND (pcr_genesis_outcome IS NULL)) OR ((state = ANY (ARRAY['pcr_accepted'::text, 'account_bound'::text, 'completed'::text])) AND (pcr_genesis_request_digest IS NOT NULL) AND (pcr_genesis_outcome IS NOT NULL)))),
     CONSTRAINT identity_creation_leases_binding_complete CHECK ((((state <> ALL (ARRAY['account_bound'::text, 'completed'::text])) AND (binding_receipt IS NULL)) OR ((state = ANY (ARRAY['account_bound'::text, 'completed'::text])) AND (binding_receipt IS NOT NULL)))),
     CONSTRAINT identity_creation_leases_register_ledger_complete CHECK (((register_handoff_grant_id IS NULL) AND (register_challenge_id IS NULL) AND (register_request_digest IS NULL) AND (register_outcome IS NULL)) OR ((state <> 'active'::text) AND (register_handoff_grant_id IS NOT NULL) AND (register_challenge_id IS NOT NULL) AND (register_request_digest IS NOT NULL) AND (((state <> 'completed'::text) AND (register_outcome IS NULL)) OR ((state = 'completed'::text) AND (register_outcome IS NOT NULL)))))
 );
@@ -888,7 +882,6 @@ CREATE TABLE public.identity_binding_challenges (
     request_digest text NOT NULL,
     local_account_id uuid NOT NULL,
     challenge_id text NOT NULL,
-    binding_kind text NOT NULL,
     account_subject text NOT NULL,
     principal_id text NOT NULL,
     did text NOT NULL,
@@ -911,7 +904,6 @@ CREATE TABLE public.identity_binding_challenges (
     replaced_at timestamp with time zone,
     CONSTRAINT identity_binding_challenges_request_digest_valid CHECK ((request_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT identity_binding_challenges_challenge_id_valid CHECK ((challenge_id ~ '^[A-Za-z0-9_-]{22,128}$'::text)),
-    CONSTRAINT identity_binding_challenges_binding_kind_valid CHECK (binding_kind IN ('identity_creation', 'published_did')),
     CONSTRAINT identity_binding_challenges_registration_anchor_digest_valid CHECK ((registration_anchor_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT identity_binding_challenges_account_subject_valid CHECK ((account_subject ~ '^sha256:[0-9a-f]{64}$'::text)),
     CONSTRAINT identity_binding_challenges_principal_core_valid CHECK ((principal_id ~ '^ak:did_core:[a-z0-9]+:[^[:space:]/?#]+$'::text)),
@@ -926,48 +918,6 @@ CREATE TABLE public.identity_binding_challenges (
     CONSTRAINT identity_binding_challenges_lease_id_valid CHECK ((lease_id ~ '^[A-Za-z0-9_-]{22,128}$'::text)),
     CONSTRAINT identity_binding_challenges_lease_fence_positive CHECK ((lease_fence >= 1)),
     CONSTRAINT identity_binding_challenges_dpop_jkt_valid CHECK ((dpop_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text))
-);
-
-CREATE TABLE public.did_binding_challenges (
-    request_id uuid PRIMARY KEY,
-    request_digest text NOT NULL,
-    issuing_handoff_grant_id uuid NOT NULL,
-    local_account_id uuid NOT NULL,
-    account_subject text NOT NULL,
-    principal_id text NOT NULL,
-    did text NOT NULL,
-    did_version_id text NOT NULL,
-    log_head_digest text NOT NULL,
-    control_key_digest text NOT NULL,
-    witness_evidence text,
-    challenge_id text NOT NULL UNIQUE,
-    challenge text NOT NULL,
-    dpop_jkt text NOT NULL,
-    audience_id text NOT NULL,
-    origin text NOT NULL,
-    trust_domain text NOT NULL,
-    issued_at timestamp with time zone NOT NULL,
-    expires_at timestamp with time zone NOT NULL,
-    consumed_at timestamp with time zone,
-    register_request_digest text,
-    register_outcome jsonb CHECK (register_outcome IS NULL OR (
-        register_outcome ?& ARRAY['sealed', 'outcome_digest']
-        AND register_outcome - 'sealed' - 'outcome_digest' = '{}'::jsonb
-        AND (register_outcome ->> 'sealed') ~ '^sg1:[A-Za-z0-9+/]+={0,2}$'
-        AND (register_outcome ->> 'outcome_digest') ~ '^sha256:[0-9a-f]{64}$'
-    )),
-    CONSTRAINT did_binding_challenges_request_digest_valid CHECK ((request_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
-    CONSTRAINT did_binding_challenges_account_subject_valid CHECK ((account_subject ~ '^sha256:[0-9a-f]{64}$'::text)),
-    CONSTRAINT did_binding_challenges_principal_core_valid CHECK ((principal_id ~ '^ak:did_core:[a-z0-9]+:[^[:space:]/?#]+$'::text)),
-    CONSTRAINT did_binding_challenges_did_bare CHECK ((did ~ '^did:[a-z0-9]+:[^[:space:]/?#]+$'::text)),
-    CONSTRAINT did_binding_challenges_version_nonempty CHECK ((btrim(did_version_id) <> ''::text)),
-    CONSTRAINT did_binding_challenges_log_head_valid CHECK ((log_head_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
-    CONSTRAINT did_binding_challenges_control_key_valid CHECK ((control_key_digest ~ '^sha256:[0-9a-f]{64}$'::text)),
-    CONSTRAINT did_binding_challenges_challenge_id_valid CHECK ((challenge_id ~ '^[A-Za-z0-9_-]{22,128}$'::text)),
-    CONSTRAINT did_binding_challenges_challenge_nonempty CHECK ((length(challenge) >= 22)),
-    CONSTRAINT did_binding_challenges_dpop_jkt_valid CHECK ((dpop_jkt ~ '^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$'::text)),
-    CONSTRAINT did_binding_challenges_expiry_valid CHECK ((expires_at > issued_at AND expires_at <= (issued_at + '00:05:00'::interval))),
-    CONSTRAINT did_binding_challenges_register_complete CHECK (((register_request_digest IS NULL AND register_outcome IS NULL) OR (consumed_at IS NOT NULL AND register_request_digest ~ '^sha256:[0-9a-f]{64}$'::text AND jsonb_typeof(register_outcome) = 'object'::text)))
 );
 
 -- Exact terminal replay ledger for explicit provisional-identity abandonment.

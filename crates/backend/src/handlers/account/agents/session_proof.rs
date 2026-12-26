@@ -139,7 +139,7 @@ pub struct AgentSessionAuthorization {
 async fn require_controller(
     repo: &mut coauth_data::BoxRepository,
     config: &ArkretConfig,
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
 ) -> Result<ulid::Ulid, AgentAuthRejection> {
     use arkret_models_kernel::objects::account_status::AccountStatus;
     use arkret_wire::ReasonCode;
@@ -207,7 +207,7 @@ async fn require_controller(
 pub(crate) async fn validate_agent_session_refresh_proof(
     repo: &mut coauth_data::BoxRepository,
     clock: &dyn coauth_data::Clock,
-    authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    authoritative_agent: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     encrypter: &coauth_keyring::Encrypter,
     arkret_config: &ArkretConfig,
     prior_claims: &arkret_models_identity::SessionGrantMetadata,
@@ -348,7 +348,7 @@ pub(crate) async fn authenticate_agent_issue_proof(
     url_builder: &coauth_data::UrlBuilder,
     arkret_config: &ArkretConfig,
     encrypter: &coauth_keyring::Encrypter,
-    authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    authoritative_agent: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
 ) -> Result<(CurrentAgentAuthorization, String, ulid::Ulid), AgentAuthRejection> {
     let now = clock.now();
@@ -456,7 +456,7 @@ pub async fn validate_agent_session_proof(
     url_builder: &coauth_data::UrlBuilder,
     arkret_config: &ArkretConfig,
     encrypter: &coauth_keyring::Encrypter,
-    authoritative_agent: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    authoritative_agent: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     body: &arkret_models_kernel::session_grants::AgentSessionGrantRequestBody,
     reservation: &coauth_data::SessionGrantOperation,
     http_client: &reqwest::Client,
@@ -656,7 +656,7 @@ fn canonical_session_grant_request_digest_without_signature(
 /// A replacement remains an accepted Station Event, never a fabricated row or
 /// a second pairing request in this issuer ledger.
 fn validate_issuer_signer_evidence_delivery(
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
 ) -> Result<(), AgentAuthRejection> {
     view.current_signer_evidence
         .as_ref()
@@ -745,7 +745,7 @@ pub(crate) struct CurrentAgentAuthorization {
 /// Verify possession against the exact evaluated instance, including historical
 /// instances. Never disclose lifecycle or loss of authority before this check.
 fn verify_evaluated_proof(
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     account: &arkret_wire::AccountId,
     event: &arkret_identifiers::EventId,
     method: &arkret_wire::DidUrl,
@@ -803,13 +803,12 @@ pub(crate) fn verify_retained_refresh_key(
 }
 
 fn require_live_instance(
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     authorization_ref: &str,
     now: arkret_canonical::Timestamp,
 ) -> Result<(), AgentAuthRejection> {
-    use arkret_models_collaboration::agent_operations::{
-        AgentIssuerAuthorizationStatus as Status, AgentLifecycleState,
-    };
+    use arkret_deployment_contracts::agent_runtime_key::RuntimeKeyStatus as Status;
+    use arkret_models_collaboration::agent_operations::AgentLifecycleState;
     let row = view
         .evaluated_authorization
         .as_ref()
@@ -848,7 +847,7 @@ fn require_live_instance(
 }
 
 pub(crate) fn current_agent_authorization(
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     authorization_ref: &str,
     agent_id: &str,
     method: &str,
@@ -894,7 +893,7 @@ pub(crate) fn current_agent_authorization(
 
 fn validate_current_agent_key_binding(
     retained: &CurrentAgentAuthorization,
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     now: arkret_canonical::Timestamp,
     agent_id: &str,
     method: &str,
@@ -968,7 +967,7 @@ fn validate_agent_key_authorization_binding(
 
 pub(crate) fn validate_authoritative_agent_session_evidence(
     authorization: &CurrentAgentAuthorization,
-    view: &arkret_models_collaboration::agent_operations::AgentIssuerView,
+    view: &arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
     session_scope: &[String],
     _encrypter: &coauth_keyring::Encrypter,
     _arkret_config: &ArkretConfig,
@@ -1099,20 +1098,46 @@ use scope::*;
 pub(crate) async fn fetch_authoritative_agent_view(
     http_client: &reqwest::Client,
     arkret_config: &ArkretConfig,
-    keyring: &coauth_keyring::Keyring,
     agent_id: &str,
     authorization: &arkret_identifiers::EventId,
-) -> Result<arkret_models_collaboration::agent_operations::AgentIssuerView, AgentAuthRejection> {
+) -> Result<
+    arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot,
+    AgentAuthRejection,
+> {
     let agent_id = arkret_identifiers::DidCoreId::new(agent_id.to_owned())
         .map_err(|_| AgentAuthRejection::ProofInvalid)?;
-    let client = crate::services::peer_protocol_client::PeerProtocolClient::new_for_owning_station(
-        arkret_config,
+    use arkret_deployment_contracts::agent_runtime_key::{
+        AGENT_RUNTIME_KEY_PATH, AgentRuntimeKeyRequest, AgentRuntimeKeySnapshot,
+    };
+    let station = arkret_config
+        .owning_station()
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
+    let station_id = crate::services::station_trust::effective_audience_shared(station)
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
+    let authority = arkret_config
+        .runtime_owning_station_identity
+        .get()
+        .filter(|identity| identity.station_id == station_id)
+        .ok_or(AgentAuthRejection::PolicyUnavailable)?;
+    let channel = crate::services::peer_protocol_client::InternalAuthorityChannel::new(
+        &station.endpoint,
         http_client,
-        keyring,
+        station.internal_authority_shared_secret(),
+        station_id.clone(),
     )
     .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
-    let view = client
-        .get_agent_projection(&agent_id, authorization)
+    let request = AgentRuntimeKeyRequest {
+        agent_account_id: arkret_wire::AccountId::new(agent_id, station_id),
+        account_authority_id: authority.station_id,
+        authorization_event_id: Some(authorization.clone()),
+    };
+    let view: AgentRuntimeKeySnapshot = channel
+        .post_private_json(
+            "private_agent_runtime_key",
+            AGENT_RUNTIME_KEY_PATH,
+            &request,
+            None,
+        )
         .await
         .map_err(|error| match error {
             crate::services::peer_protocol_client::PeerProtocolClientError::Status {
@@ -1137,15 +1162,26 @@ pub(crate) async fn fetch_authoritative_agent_view(
             }
             _ => AgentAuthRejection::PolicyUnavailable,
         })?;
+    view.validate_for_request(Some(authorization))
+        .map_err(|_| AgentAuthRejection::PolicyUnavailable)?;
+    if view.agent_account_id != request.agent_account_id
+        || view.controller_account_id == view.agent_account_id
+        || view.verified_birth.provision_event_ref == view.verified_birth.genesis_event_ref
+        || view.principal_control_realm_id
+            != arkret_wire::RealmId::from_event_id(&view.verified_birth.genesis_event_ref)
+        || view.controller_account_id.station_id != view.agent_account_id.station_id
+    {
+        return Err(AgentAuthRejection::PolicyUnavailable);
+    }
     Ok(view)
 }
 
 #[cfg(test)]
-pub(crate) fn test_issuer_view(status: &str, station: &str) -> serde_json::Value {
-    use arkret_models_collaboration::agent_operations::{
-        AgentGetResponseBody, AgentIssuerAuthorizationStatus, AgentIssuerEvaluatedAuthorization,
-        AgentIssuerProjectionKind, AgentIssuerView, AgentLifecycleState, AgentVerifiedBirth,
+pub(crate) fn test_runtime_key_snapshot(status: &str, station: &str) -> serde_json::Value {
+    use arkret_deployment_contracts::agent_runtime_key::{
+        AgentBirthAnchors, AgentRuntimeKeySnapshot, RuntimeKeyEvaluation, RuntimeKeyStatus,
     };
+    use arkret_models_collaboration::agent_operations::AgentLifecycleState;
     let agent_id = arkret_identifiers::DidCoreId::new("ak:did_core:web:agent.example").unwrap();
     let controller_id =
         arkret_identifiers::DidCoreId::new("ak:did_core:web:controller.example").unwrap();
@@ -1161,8 +1197,7 @@ pub(crate) fn test_issuer_view(status: &str, station: &str) -> serde_json::Value
         arkret_wire::Hash::new(arkret_canonical::canonical_sha256(&seed).unwrap()).unwrap()
     };
     let lifecycle: AgentLifecycleState = serde_json::from_value(serde_json::json!(status)).unwrap();
-    serde_json::to_value(AgentGetResponseBody::Issuer(Box::new(AgentIssuerView {
-        projection_kind: AgentIssuerProjectionKind::Issuer,
+    serde_json::to_value(AgentRuntimeKeySnapshot {
         agent_account_id: arkret_wire::AccountId::new(agent_id, station_id.clone()),
         controller_account_id: arkret_wire::AccountId::new(controller_id, station_id),
         principal_control_realm_id: realm_id,
@@ -1171,15 +1206,15 @@ pub(crate) fn test_issuer_view(status: &str, station: &str) -> serde_json::Value
         current_key_authorization: None,
         current_signer_evidence: None,
         current_effective_expires_at: None,
-        evaluated_authorization: Some(AgentIssuerEvaluatedAuthorization {
+        evaluated_authorization: Some(RuntimeKeyEvaluation {
             authorization_event_id: auth_event_ref,
-            status: AgentIssuerAuthorizationStatus::Unknown,
+            status: RuntimeKeyStatus::Unknown,
             verification_method: None,
             public_key: None,
             accepted_at: None,
             effective_expires_at: None,
         }),
-        verified_birth: AgentVerifiedBirth {
+        verified_birth: AgentBirthAnchors {
             provision_event_ref: arkret_identifiers::EventId::from_digest(
                 arkret_canonical::DigestSuite::Sha256,
                 [11; 32],
@@ -1187,7 +1222,7 @@ pub(crate) fn test_issuer_view(status: &str, station: &str) -> serde_json::Value
             genesis_event_ref,
             requested_scope_digest: sample_hash(13),
         },
-    })))
+    })
     .unwrap()
 }
 

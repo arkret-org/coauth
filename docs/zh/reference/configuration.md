@@ -80,14 +80,10 @@ arkret:
     - name: coland
       endpoint: https://coland.example.com/
       internal_authority_shared_secret_file: /run/secrets/coland_internal_authority_shared_secret
-      embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
 
   # 配置多个 Station trust edge 时必须显式指定。
   owning_station: coland
 
-  identity_registry:
-    resolver: https://resolver.example.com/
-    proof_required_for_pairwise: true
 
   admin_audience: ak:did_core:web:auth.example.com
   session_grant_ttl: 300
@@ -102,7 +98,6 @@ arkret:
   `did:web` principal DID。
 - `principal_method`：principal DID 方法。默认 `did:webvh`；`did:web`
   必须显式搭配 `deployment_profile: personal_node`。
-- `identity_registry`：委托的 DID / identity resolver，通常是 public DID resolver 服务
 - `owning_station`：选择拥有此部署私有 Account Authority 组件的 Station。
   仅配置一个 Station 时自动选择；配置多个 Station 时必须显式填写名称。
 - Coauth 没有独立的 Arkret service DID 或 service registration。trust preflight
@@ -235,14 +230,7 @@ rate_limiting:
     per_account:
       burst: 1800
       per_second: 0.5
-  identity_resolution:
-    per_ip:
-      burst: 60
-      per_second: 1.0
 ```
-
-`identity_resolution` 独立限制公共 DID resolve/document 读取；默认每个来源 IP 每分钟 60 次，
-不会与 handle directory 查询共享配额。
 
 ## `telemetry`
 

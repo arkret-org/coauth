@@ -50,7 +50,6 @@ async fn cold_start_state() -> (AppState, CancellationToken, TaskTracker) {
             name: "unverified".to_owned(),
             endpoint: "https://unverified.example/".parse().unwrap(),
             internal_authority_shared_secret: None,
-            embedded_webvh_registration_bearer: None,
             trust_domain: None,
         }],
         ..ArkretConfig::default()

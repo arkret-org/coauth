@@ -16,7 +16,6 @@ async fn authenticated_owner_read_replaces_observation_and_rejects_wrong_agent()
             internal_authority_shared_secret: Some(coauth_config::ClientSecret::Value(
                 "owner-credential".into(),
             )),
-            embedded_webvh_registration_bearer: None,
             trust_domain: Some("ak:trust_domain:owner.example".into()),
         }],
         ..ArkretConfig::default()

@@ -158,8 +158,6 @@ pub(super) fn account_api_subrouters() -> (Router, Router) {
         // Account Authority is a Station capability. This deployment-private
         // process does not publish a role-local Describe or service-resolution
         // endpoint; the owning Station advertises the Account Authority URL.
-        .push(Router::with_path("root/identity/resolve").post(arkret::identity_resolve))
-        .push(Router::with_path("root/identity/documents/resolve").get(arkret::identity_document))
         // Protocol surface for DPoP-bound session-grant rotation. The grant is
         // the (minutes-to-hours) refresh credential; an authorized device
         // proves possession of the key bound into the grant's `cnf.jkt` and
@@ -877,7 +875,6 @@ fn admin_subrouter() -> Router {
                         .push(
                             Router::with_path("dids")
                                 .get(account_dids::list_account_dids)
-                                .post(account_dids::add_account_did)
                                 .push(
                                     Router::with_path("{did_id}")
                                         .delete(account_dids::remove_account_did),

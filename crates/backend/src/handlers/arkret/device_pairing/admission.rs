@@ -626,36 +626,15 @@ async fn verify_recorded_pairing_commit(
 
 fn map_pairing_peer_error(error: PeerProtocolClientError) -> ArkretRouteError {
     if let PeerProtocolClientError::Status {
-        status,
-        problem: Some(ref problem),
+        status: 409,
+        problem: Some(problem),
     } = error
     {
-        let relation = arkret_wire::coordination_relation_descriptor(
-            arkret_wire::CoordinationRelation::AccountAuthorityDevicePairingAdmission,
-        );
-        for rule in relation.error_translations {
-            if rule.sub_operation == "ak.peer.events.command.submit.v1"
-                && rule.downstream_http_status == status
-                && rule.downstream_error_code == problem.code()
-                && rule.downstream_reason_code.is_none_or(|reason| {
-                    problem
-                        .extensions
-                        .get("reason_code")
-                        .and_then(serde_json::Value::as_str)
-                        == Some(reason)
-                })
-            {
-                return match (rule.entry_http_status, rule.entry_error_code) {
-                    (409, arkret_wire::ErrorCode::FAILED_PRECONDITION) => {
-                        pairing_failed_precondition()
-                    }
-                    (409, arkret_wire::ErrorCode::DUPLICATE_CONFLICT) => {
-                        pairing_duplicate_conflict()
-                    }
-                    _ => pairing_temporarily_unavailable(),
-                };
-            }
-        }
+        return match problem.code() {
+            arkret_wire::ErrorCode::FAILED_PRECONDITION => pairing_failed_precondition(),
+            arkret_wire::ErrorCode::DUPLICATE_CONFLICT => pairing_duplicate_conflict(),
+            _ => pairing_temporarily_unavailable(),
+        };
     }
     pairing_temporarily_unavailable()
 }

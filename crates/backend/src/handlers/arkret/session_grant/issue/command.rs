@@ -1115,7 +1115,6 @@ async fn validate_agent_before_reservation(
         authenticate_agent_issue_proof, fetch_authoritative_agent_view,
     };
     let config = depot.arkret_config()?;
-    let keyring = depot.keyring()?;
     let urls = depot.url_builder()?;
     let clock = crate::handlers::make_clock();
     if body.proof.holder_jkt != holder_jkt {
@@ -1125,7 +1124,6 @@ async fn validate_agent_before_reservation(
     let view = fetch_authoritative_agent_view(
         &depot.http_client()?,
         &config,
-        &keyring,
         body.agent_account_id.principal_id.as_str(),
         &body.agent_key_authorization_ref,
     )
@@ -1164,7 +1162,6 @@ async fn issue_agent_key_proof_session_grant(
 
     let url_builder = depot.url_builder()?;
     let arkret_config = depot.arkret_config()?;
-    let keyring = depot.keyring()?;
     let http_client = depot.http_client()?;
     let clock = crate::handlers::make_clock();
     let mut rng = crate::handlers::make_rng();
@@ -1196,7 +1193,6 @@ async fn issue_agent_key_proof_session_grant(
     let authoritative_agent = match fetch_authoritative_agent_view(
         &http_client,
         &arkret_config,
-        &keyring,
         agent_id,
         &body.agent_key_authorization_ref,
     )

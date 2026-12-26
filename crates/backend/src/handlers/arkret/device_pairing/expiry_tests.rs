@@ -74,7 +74,6 @@ async fn current_observation(
                 internal_authority_shared_secret: Some(coauth_config::ClientSecret::Value(
                     "pairing-expiry-registered-channel".into(),
                 )),
-                embedded_webvh_registration_bearer: None,
                 trust_domain: Some("ak:trust_domain:station.example".into()),
             }],
             ..coauth_config::ArkretConfig::default()

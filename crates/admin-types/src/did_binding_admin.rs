@@ -6,8 +6,6 @@
 //! - `GET    /_coauth/admin/accounts/{account_id}/dids` — full per-binding inventory
 //!   (`AccountDidBinding`) plus a meta block describing the resolver mode and which proof shapes
 //!   the deployment accepts.
-//! - `POST   /_coauth/admin/accounts/{account_id}/dids` — request body used to add a binding
-//!   (`AddAccountDidBindingRequestBody`).
 //! - `DELETE /_coauth/admin/accounts/{account_id}/dids/{did}` — request body for revoke
 //!   (`RemoveAccountDidBindingRequestBody`).
 //!
@@ -160,8 +158,7 @@ impl DidBindingVerificationStatus {
     }
 }
 
-/// Whether the deployment resolves DIDs locally or delegates to a
-/// public DID resolver.
+/// How the deployment stores DID bindings.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(
     feature = "openapi",
@@ -172,7 +169,6 @@ impl DidBindingVerificationStatus {
 pub enum DidBindingResolverMode {
     #[default]
     LocalBindings,
-    DelegatedResolver,
 }
 
 impl DidBindingResolverMode {
@@ -180,7 +176,6 @@ impl DidBindingResolverMode {
     pub fn label(&self) -> &'static str {
         match self {
             DidBindingResolverMode::LocalBindings => "Local bindings",
-            DidBindingResolverMode::DelegatedResolver => "Delegated resolver",
         }
     }
 
@@ -188,13 +183,12 @@ impl DidBindingResolverMode {
     pub fn from_wire(s: &str) -> Option<Self> {
         match s {
             "local_bindings" => Some(DidBindingResolverMode::LocalBindings),
-            "delegated_resolver" => Some(DidBindingResolverMode::DelegatedResolver),
             _ => None,
         }
     }
 }
 
-/// Resolver/delegation metadata for one binding (or for the meta block
+/// Resolver metadata for one binding (or for the meta block
 /// at the top of the response).
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[cfg_attr(
@@ -202,15 +196,11 @@ impl DidBindingResolverMode {
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct DidBindingResolverDescriptor {
-    /// Whether coauth resolves locally or delegates to a public DID service.
+    /// The local DID verification mode.
     #[serde(default)]
     pub mode: DidBindingResolverMode,
 
-    /// Delegated/public DID resolver endpoint when coauth is not authoritative.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resolver: Option<String>,
-
-    /// Whether pairwise bindings require resolver-side proof validation.
+    /// Whether pairwise bindings require proof validation.
     #[serde(default)]
     pub proof_required_for_pairwise: bool,
 }
@@ -257,11 +247,11 @@ pub struct AdminAccountDidBinding {
     #[serde(default)]
     pub active: bool,
 
-    /// Verification status of the delegated/public DID control proof.
+    /// Verification status of the DID control proof.
     #[serde(default)]
     pub verification_status: DidBindingVerificationStatus,
 
-    /// Resolver/delegation metadata for this binding.
+    /// Resolver metadata for this binding.
     #[serde(default)]
     pub resolver: DidBindingResolverDescriptor,
 
@@ -290,7 +280,7 @@ pub struct AdminAccountDidBinding {
     derive(schemars::JsonSchema, salvo::oapi::ToSchema)
 )]
 pub struct AdminAccountDidBindingsMeta {
-    /// Resolver/delegation mode for this deployment.
+    /// Resolver mode for this deployment.
     #[serde(default)]
     pub resolver: DidBindingResolverDescriptor,
 
@@ -359,10 +349,7 @@ mod tests {
             let raw = s.trim_matches('"');
             assert_eq!(DidBindingVerificationStatus::from_wire(raw), Some(v));
         }
-        for m in [
-            DidBindingResolverMode::LocalBindings,
-            DidBindingResolverMode::DelegatedResolver,
-        ] {
+        for m in [DidBindingResolverMode::LocalBindings] {
             let s = serde_json::to_string(&m).unwrap();
             let back: DidBindingResolverMode = serde_json::from_str(&s).unwrap();
             assert_eq!(m, back);
@@ -392,7 +379,6 @@ mod tests {
     fn resolver_descriptor_omits_resolver_url_when_none() {
         let d = DidBindingResolverDescriptor {
             mode: DidBindingResolverMode::LocalBindings,
-            resolver: None,
             proof_required_for_pairwise: false,
         };
         let s = serde_json::to_string(&d).unwrap();

@@ -1302,7 +1302,7 @@ pub async fn integration_describe() -> Result<Json<IntegrationManifest>, RouteEr
                 service: "public_did_resolver".to_owned(),
                 purpose: "principal_id_resolution".to_owned(),
                 required_contract: "did_method_resolution".to_owned(),
-                discovery_path: "deployment-configured identity_registry.resolver".to_owned(),
+                discovery_path: "native DID resolution".to_owned(),
                 mode: "remote_public_resolver".to_owned(),
             },
         ],

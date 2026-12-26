@@ -1333,17 +1333,6 @@
             }
           ]
         },
-        "identity_registry": {
-          "description": "External DID / identity registry resolver used for Arkret identity\nbinding workflows.",
-          "anyOf": [
-            {
-              "$ref": "#/definitions/IdentityRegistryConfig"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "session_grant_ttl": {
           "description": "Lifetime of Arkret session grants, in seconds.\n\nThese are the DPoP-bound JWT grants returned by the REST auth bridge\nlogin/exchange paths and rotated through\n`/_arkret/gate/account/session-grants/refresh`. Default: 28800 (8h) —\naccess bearers minted from a grant are short-lived (capped Station\nside), so a multi-hour grant gives a normal working session without\nlong-lived bearers, within the spec ceiling (minutes-to-hours).",
           "type": "integer",
@@ -1431,13 +1420,6 @@
             "null"
           ]
         },
-        "embedded_webvh_registration_bearer": {
-          "description": "Optional static bearer token coauth should send when writing embedded\n`did:webvh` registration records into this Station.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "trust_domain": {
           "description": "This Station's trust domain, as a registered deployment fact.\n\nThis is a fact of the Station peer entry, never something derived from\nthe endpoint URL, hostname or `arkret.trust_domain` (coauth's own\ndomain). When an internal authority shared secret is present, this\nvalue is mandatory and is never repeated in request headers.\n\nWire form: `ak:trust_domain:<scope>`, validated by\n[`ArkretConfig::validate_trust_domain`].",
           "type": [
@@ -1496,26 +1478,6 @@
       "description": "Principal DID method selected for coauth-managed principals.",
       "type": "string",
       "const": "did:webvh"
-    },
-    "IdentityRegistryConfig": {
-      "description": "External identity-registry resolver configuration.",
-      "type": "object",
-      "properties": {
-        "resolver": {
-          "description": "Base URL of the resolver, for example a public DID resolver deployment.",
-          "type": "string",
-          "format": "uri"
-        },
-        "proof_required_for_pairwise": {
-          "description": "Whether pairwise or private DID lookups require proof material before\nthe resolver should be queried.",
-          "type": "boolean",
-          "default": false
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "resolver"
-      ]
     },
     "TelemetryConfig": {
       "description": "Observability and monitoring knobs",
@@ -2912,20 +2874,6 @@
             }
           ]
         },
-        "identity_resolution": {
-          "description": "Public identity-resolution read limits. Applies to the DID resolve and\npinned-document read surfaces.",
-          "default": {
-            "per_ip": {
-              "burst": 60,
-              "per_second": 1.0
-            }
-          },
-          "allOf": [
-            {
-              "$ref": "#/definitions/IdentityResolutionRateLimitingConfig"
-            }
-          ]
-        },
         "did_binding": {
           "description": "DID-binding rate limits. Applies to admin-driven attach/remove\nof principal DIDs on accounts.",
           "default": {
@@ -3205,23 +3153,6 @@
           "default": {
             "burst": 20,
             "per_second": 0.3333333333333333
-          },
-          "allOf": [
-            {
-              "$ref": "#/definitions/RateLimiterConfiguration"
-            }
-          ]
-        }
-      }
-    },
-    "IdentityResolutionRateLimitingConfig": {
-      "type": "object",
-      "properties": {
-        "per_ip": {
-          "description": "Controls how many public identity reads are permitted from one source\nIP over the sliding window.",
-          "default": {
-            "burst": 60,
-            "per_second": 1.0
           },
           "allOf": [
             {

@@ -47,7 +47,6 @@ arkret:
     trust_domain: ak:trust_domain:coland.acme.example
     internal_authority_shared_secret_file: /etc/coauth/station-channel
     endpoint: https://coland.acme.example/
-    embedded_webvh_registration_bearer: ${COLAND_WEBVH_REGISTRATION_BEARER}
 ```
 
 The KeyStore master key, OIDC client secrets, and DB password MUST come from

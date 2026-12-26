@@ -59,7 +59,6 @@ async fn seed(
     let reserved =
         arkret_models_identity::ReservedIdentityCreation::from_anchor(anchor.clone()).unwrap();
     let challenge = IdentityBindingChallengeInput {
-        binding_kind: arkret_models_identity::AccountBindingKind::IdentityCreation,
         request_id: request(2),
         request_digest: hash('3'),
         local_account_id: user.id,

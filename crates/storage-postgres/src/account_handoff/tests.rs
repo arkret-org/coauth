@@ -1,11 +1,7 @@
-use coauth_data::Ulid;
-use jiff::SignedDuration;
-
 use super::quota::lease_quota_advisory_key;
 use super::{
-    ExistingDidBindingChallengeDisposition, PrincipalRow, classify_device_pairing_stage_replay,
-    classify_existing_did_binding_challenge, ensure_did_projects_to_principal, principal_from_row,
-    reserved_identity_matches_abandonment_checkpoint,
+    PrincipalRow, classify_device_pairing_stage_replay, ensure_did_projects_to_principal,
+    principal_from_row, reserved_identity_matches_abandonment_checkpoint,
 };
 
 #[test]
@@ -78,51 +74,4 @@ fn account_handoff_bound_principal_row_rejects_cross_binding_mismatch() {
     let principal_id =
         arkret_identifiers::DidCoreId::new("ak:did_core:webvh:expected".to_owned()).unwrap();
     assert!(ensure_did_projects_to_principal(&did, &principal_id).is_err());
-}
-
-#[test]
-fn did_binding_challenge_reissue_replays_only_the_exact_live_request() {
-    let now = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).expect("time");
-    let digest =
-        arkret_identifiers::Hash::new(format!("sha256:{}", "1".repeat(64))).expect("digest");
-    let other_digest =
-        arkret_identifiers::Hash::new(format!("sha256:{}", "2".repeat(64))).expect("digest");
-    let grant_id = Ulid::from(1_u128);
-
-    assert_eq!(
-        classify_existing_did_binding_challenge(
-            &digest,
-            grant_id,
-            None,
-            now + SignedDuration::from_mins(5),
-            &digest,
-            grant_id,
-            now,
-        ),
-        ExistingDidBindingChallengeDisposition::Replay,
-    );
-    assert_eq!(
-        classify_existing_did_binding_challenge(
-            &digest,
-            grant_id,
-            None,
-            now + SignedDuration::from_mins(5),
-            &other_digest,
-            grant_id,
-            now,
-        ),
-        ExistingDidBindingChallengeDisposition::DuplicateConflict,
-    );
-    assert_eq!(
-        classify_existing_did_binding_challenge(
-            &digest,
-            grant_id,
-            Some(now),
-            now + SignedDuration::from_mins(5),
-            &digest,
-            grant_id,
-            now,
-        ),
-        ExistingDidBindingChallengeDisposition::StaleRequest,
-    );
 }

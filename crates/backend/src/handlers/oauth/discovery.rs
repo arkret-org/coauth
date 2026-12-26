@@ -41,17 +41,6 @@ struct DiscoveryDocument {
     #[serde(rename = "org.arkret.admin_audience")]
     #[serde(skip_serializing_if = "Option::is_none")]
     arkret_admin_audience: Option<String>,
-
-    #[serde(rename = "org.arkret.identity_registry")]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    arkret_identity_registry: Option<IdentityRegistryMetadata>,
-}
-
-#[derive(Debug, Serialize)]
-struct IdentityRegistryMetadata {
-    kind: &'static str,
-    resolver: String,
-    proof_required_for_pairwise: bool,
 }
 
 /// Process-wide cache of the serialized OIDC discovery document.
@@ -288,16 +277,6 @@ fn build_response(depot: &Depot) -> Json<DiscoveryDocument> {
         ..ProviderMetadata::default()
     };
 
-    let arkret_identity_registry =
-        arkret_config
-            .identity_registry
-            .as_ref()
-            .map(|registry| IdentityRegistryMetadata {
-                kind: "public_did_resolver",
-                resolver: registry.resolver.to_string(),
-                proof_required_for_pairwise: registry.proof_required_for_pairwise,
-            });
-
     Json(DiscoveryDocument {
         standard,
         bound_sessions_uri: site_config
@@ -319,7 +298,6 @@ fn build_response(depot: &Depot) -> Json<DiscoveryDocument> {
             scope::ARKRET_STATION.to_string(),
         ],
         arkret_admin_audience: discovery_admin_audience(&arkret_config),
-        arkret_identity_registry,
     })
 }
 

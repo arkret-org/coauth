@@ -135,16 +135,14 @@ pub use self::account_handoff::{
     AccountHandoffRepository, ControllerGateAttestationCommit, ControllerGateAttestationReserve,
     DevicePairingAdmissionCommit, DevicePairingAdmissionRecord, DevicePairingAdmissionReserve,
     DevicePairingAdmissionState, DevicePairingFailureRecord, DevicePairingFinalizeCommit,
-    DevicePairingPendingRecord, DevicePairingStageInsert, DidBindingChallengeConsume,
-    DidBindingChallengeInput, DidBindingChallengeIssue, DidBindingChallengeRecord,
-    IdentityAbandonmentCommit, IdentityAbandonmentCommitInput, IdentityBindingChallengeInput,
-    IdentityBindingChallengeIssue, IdentityBindingChallengeRecord, IdentityCreationBindingCommit,
-    IdentityCreationLeaseRecord, IdentityCreationLeaseRiskDecision, IdentityCreationRegisterReplay,
+    DevicePairingPendingRecord, DevicePairingStageInsert, IdentityAbandonmentCommit,
+    IdentityAbandonmentCommitInput, IdentityBindingChallengeInput, IdentityBindingChallengeIssue,
+    IdentityBindingChallengeRecord, IdentityCreationBindingCommit, IdentityCreationLeaseRecord,
+    IdentityCreationLeaseRiskDecision, IdentityCreationRegisterReplay,
     IdentityCreationRegisterReservation, IdentityCreationRegisterReserve,
     IdentityCreationRegistrationAdmission, IdentityCreationRegistrationContext,
     NewAccountHandoffCreationAttempt, NewControllerGateAttestationIssuance,
-    NewDevicePairingAdmission, NewDevicePairingPendingRecord, PublishedDidRegisterCommit,
-    PublishedDidRegisterReplay,
+    NewDevicePairingAdmission, NewDevicePairingPendingRecord,
 };
 pub use self::audit::{AccountSecurityEvent, AdminOperation, AdminOperationLog, SecurityEventType};
 pub use self::clock::{Clock, SystemClock};

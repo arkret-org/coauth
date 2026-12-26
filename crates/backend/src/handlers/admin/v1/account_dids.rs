@@ -16,53 +16,15 @@ use coauth_data::{BoxRepository, RepositoryAccess, User};
 use salvo::prelude::*;
 use serde::Deserialize;
 
-use crate::handlers::admin::CreatedJson;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
-use crate::services::did_binding_proof::{
-    DidBindingProofError, normalize_did_for_binding, validate_account_registration_control_proof,
-};
 use crate::services::did_resolver::DidResolverService;
-use crate::{AppError, CreatedJsonResult, JsonResult};
+use crate::{AppError, JsonResult};
 
 const DID_BINDING_ADDED_OPERATION: &str = "account_did_binding_added";
 const DID_BINDING_REVOKED_OPERATION: &str = "account_did_binding_revoked";
-
-#[cfg(test)]
-mod tests;
-
-#[derive(Deserialize)]
-#[cfg_attr(feature = "openapi", derive(salvo::oapi::ToSchema))]
-#[serde(rename = "AddAccountDidBindingRequestBody", deny_unknown_fields)]
-pub struct AddAccountDidBindingRequestBody {
-    /// DID to bind to the account.
-    pub did: String,
-
-    /// Binding purpose.
-    pub kind: DidBindingKind,
-
-    /// Closed, challenge-bound proof signed by the WebVH update key active at
-    /// the exact method-native resolution pins carried by the challenge.
-    #[cfg_attr(feature = "openapi", salvo(schema(value_type = Object)))]
-    pub control_proof: arkret_models_identity::AccountRegistrationControlProof,
-
-    /// Whether the new binding should become the primary DID when accepted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub make_primary: Option<bool>,
-
-    /// Optional operator note for audit and admin UI surfaces.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub operator_note: Option<String>,
-
-    /// Solved CAPTCHA token. Verified when the deployment has a CAPTCHA
-    /// provider configured (`site.captcha`) so admin-on-behalf-of-user
-    /// or self-service binding flows can be abuse-gated. Optional and
-    /// ignored when no provider is configured.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub captcha_token: Option<String>,
-}
 
 #[derive(Default, Deserialize)]
 #[cfg_attr(
@@ -125,319 +87,6 @@ pub async fn list_account_dids(
         data,
         meta: did_bindings_meta(&arkret_config, did_resolver.as_ref()),
     }))
-}
-
-#[endpoint]
-#[tracing::instrument(name = "handler.admin.v1.account_dids.add", skip_all)]
-pub async fn add_account_did(
-    req: &mut Request,
-    depot: &Depot,
-) -> CreatedJsonResult<AccountDidBindingsOutcome> {
-    let body: AddAccountDidBindingRequestBody = req
-        .parse_json()
-        .await
-        .map_err(|error| AppError::bad_request(error.to_string()))?;
-    let id = extract_ulid_param(req)?;
-    enforce_did_binding_rate_limit(req, depot, id).await?;
-    enforce_captcha(req, depot, body.captcha_token.as_deref()).await?;
-
-    // Phase P2 (B-D): all DID binding writes round-trip through the SDK
-    // `Did::new` validator (Round-4 regex `^did:[a-z0-9]+:[^\s]+$`). Reject
-    // malformed DIDs BEFORE invoking the resolver chain so network I/O
-    // never fires on a non-canonical value.
-    let did = normalize_did_for_binding(&body.did)
-        .map_err(|error| AppError::bad_request(format!("did_invalid: {error}")))?;
-
-    let ctx = extract_call_context(req, depot).await?;
-    let crate::handlers::admin::call_context::CallContext {
-        mut repo,
-        clock,
-        user: admin_user,
-        ..
-    } = ctx;
-    let Some(admin_user) = admin_user.as_ref() else {
-        repo.cancel().await?;
-        return Err(AppError::forbidden(
-            "account DID binding addition requires a user-bound admin token",
-        ));
-    };
-    let admin_user_id = admin_user.id;
-    let admin_user_handle = admin_user.localpart.clone();
-
-    // Verify the account exists before doing the (expensive) resolver call.
-    let account = repo
-        .user()
-        .lookup(id)
-        .await?
-        .ok_or_else(|| AppError::not_found(format!("Account ID {id} not found")))?;
-
-    let url_builder = depot.url_builder()?;
-    let arkret_config = depot.arkret_config()?;
-    let keyring = depot.keyring()?;
-    let http_client = depot.http_client()?;
-    let did_resolver = depot.did_resolver_service()?;
-    let binding_store = depot.verified_did_binding_store()?;
-    let resolver = resolver_descriptor(&arkret_config, did_resolver.as_ref());
-    let events = did_binding_event_logs(&mut repo, id).await?;
-    let current_bindings = apply_did_binding_events(
-        binding_records_for_user(&mut repo, &account, &arkret_config, did_resolver.as_ref())
-            .await?,
-        &events,
-        &resolver,
-    );
-    if current_bindings
-        .iter()
-        .any(|binding| binding.did == did && binding.active)
-    {
-        repo.cancel().await?;
-        return Err(AppError::conflict("account DID binding is already active"));
-    }
-
-    let expected_audience = crate::services::station_trust::owning_station_id_for(&arkret_config);
-    let expected_trust_domain = arkret_identifiers::TrustDomainId::new(
-        crate::handlers::arkret::trust_domain_for(&url_builder, &arkret_config),
-    )
-    .map_err(|error| AppError::bad_request(format!("control_proof_invalid: {error}")))?;
-    let expected_origin = url_builder.http_base().origin().ascii_serialization();
-    let account_subject = crate::handlers::arkret::account_subject(&expected_audience, account.id)
-        .map_err(|error| AppError::bad_request(format!("control_proof_invalid: {error}")))?;
-    enforce_same_core_primary_refresh(&current_bindings, &did, body.make_primary.unwrap_or(false))?;
-    if body.control_proof.did.as_str() != did {
-        repo.cancel().await?;
-        return Err(AppError::bad_request(
-            "control_proof_invalid: proof did does not match the requested DID",
-        ));
-    }
-    let resolution = did_resolver
-        .resolve_did_binding_evidence(
-            &http_client,
-            &url_builder,
-            &arkret_config,
-            &keyring,
-            &mut repo,
-            &did,
-        )
-        .await
-        .map_err(|error| AppError::bad_request(format!("did_resolver_failed: {error}")))?;
-    let challenge_consume = {
-        let mut account_handoff = repo.account_handoff();
-        account_handoff
-            .consume_did_binding_challenge(
-                account.id,
-                &account_subject,
-                &body.control_proof.request_canonical_digest,
-                clock.now(),
-            )
-            .await?
-    };
-    let challenge = match challenge_consume {
-        coauth_data::DidBindingChallengeConsume::Consumed(challenge) => challenge,
-        coauth_data::DidBindingChallengeConsume::Mismatch => {
-            repo.cancel().await?;
-            return Err(AppError::bad_request(
-                "control_proof_invalid: challenge does not belong to the target account or request",
-            ));
-        }
-        coauth_data::DidBindingChallengeConsume::Stale => {
-            repo.cancel().await?;
-            return Err(AppError::conflict(
-                "control_proof_invalid: challenge is expired, consumed, or unknown",
-            ));
-        }
-    };
-    let now = clock.now();
-    if let Err(error) = validate_account_registration_control_proof(
-        &body.control_proof,
-        &challenge,
-        &resolution,
-        account.id,
-        &account_subject,
-        &expected_audience,
-        &expected_origin,
-        &expected_trust_domain,
-        &challenge.input.dpop_jkt,
-        now,
-    ) {
-        repo.cancel().await?;
-        return Err(map_did_binding_proof_error(error));
-    }
-    let validated_control = crate::services::did_binding::accept_authority_resolution(
-        &url_builder,
-        &arkret_config,
-        &mut repo,
-        binding_store.as_ref(),
-        &resolution,
-        &did,
-        arkret_identity::DidBindingPurpose::AccountBinding,
-        crate::services::did_binding::high_risk_freshness(),
-        now,
-    )
-    .await
-    .map_err(|error| map_did_binding_proof_error(error.into()))?;
-    // The controller proof just verified over this DID document is also the
-    // moment the principal DID first crosses into this trust domain (§4 row 1),
-    // so file a second, independently scoped `Principal` acceptance from the
-    // same evidence. Zero extra network access, and it is what lets §3 ordinary
-    // reads serve a pinned document — they are not allowed to resolve.
-    crate::services::did_binding::accept_for_additional_purpose(
-        &mut repo,
-        binding_store.as_ref(),
-        &validated_control.accepted,
-        arkret_identity::DidBindingPurpose::Principal,
-        now,
-    )
-    .await
-    .map_err(|error| {
-        AppError::internal(std::io::Error::other(format!(
-            "principal binding acceptance failed: {error}"
-        )))
-    })?;
-    let mut rng = crate::handlers::account::make_rng();
-    let audit_log = repo
-        .audit()
-        .add_admin_operation(
-            &mut rng,
-            &clock,
-            NewAdminOperationLog::new(
-                admin_user_id,
-                AdminOperation::Other(DID_BINDING_ADDED_OPERATION.to_owned()),
-                "account",
-                serde_json::json!({
-                    "transition_kind": "did_binding_added",
-                    "binding_id": format!("acctdid-{}", binding_slug(&did)),
-                    "did": did,
-                    "kind": did_binding_kind_wire(body.kind),
-                    "state": "active",
-                    "make_primary": body.make_primary.unwrap_or(false),
-                    "verification_status": "verified",
-                    "verification_method": body.control_proof.verification_method,
-                    "operator_note": body.operator_note,
-                    "verified_at": now,
-                    "added_by": admin_user_id,
-                    "added_by_handle": admin_user_handle,
-                }),
-            )
-            .with_resource_id(account.id),
-        )
-        .await?;
-    let mut events = events;
-    events.push(audit_log);
-    let data = apply_did_binding_events(
-        binding_records_for_user(&mut repo, &account, &arkret_config, did_resolver.as_ref())
-            .await?,
-        &events,
-        &resolver,
-    );
-    let accepted_at = clock.now();
-    if accepted_at < now || accepted_at >= challenge.input.expires_at {
-        repo.cancel().await?;
-        return Err(AppError::conflict(
-            "control_proof_invalid: challenge no longer current at acceptance",
-        ));
-    }
-    repo.save().await?;
-
-    Ok(CreatedJson(AccountDidBindingsOutcome {
-        data,
-        meta: did_bindings_meta(&arkret_config, did_resolver.as_ref()),
-    }))
-}
-
-fn map_did_binding_proof_error(error: DidBindingProofError) -> AppError {
-    match error {
-        DidBindingProofError::InvalidDid(_)
-        | DidBindingProofError::InvalidShape(_)
-        | DidBindingProofError::ChallengeMismatch(_)
-        | DidBindingProofError::ResolutionPinsMismatch
-        | DidBindingProofError::VerificationMethodNotFound
-        | DidBindingProofError::SignatureMismatch
-        | DidBindingProofError::Expired => {
-            AppError::bad_request(format!("control_proof_invalid: {error}"))
-        }
-        DidBindingProofError::TestSigningMaterialDenied => {
-            AppError::bad_request(arkret_identity::test_material::TEST_SIGNING_MATERIAL_DENIED)
-                .with_protocol_code(arkret_identity::test_material::TEST_SIGNING_MATERIAL_DENIED)
-        }
-        DidBindingProofError::Binding(inner) => {
-            if matches!(
-                inner,
-                crate::services::did_binding::DidBindingError::TestSigningMaterialDenied
-            ) {
-                AppError::bad_request(arkret_identity::test_material::TEST_SIGNING_MATERIAL_DENIED)
-                    .with_protocol_code(
-                        arkret_identity::test_material::TEST_SIGNING_MATERIAL_DENIED,
-                    )
-            } else {
-                AppError::bad_request(format!("did_resolver_not_authority_grade: {inner}"))
-            }
-        }
-    }
-}
-
-fn enforce_same_core_primary_refresh(
-    current_bindings: &[AccountDidBinding],
-    new_did: &str,
-    make_primary: bool,
-) -> Result<(), AppError> {
-    if !make_primary {
-        return Ok(());
-    }
-    let Some(current_primary) = current_bindings
-        .iter()
-        .find(|binding| binding.primary && binding.active)
-    else {
-        return Ok(());
-    };
-    let current_full = arkret_identifiers::Did::new(current_primary.did.clone())
-        .map_err(|error| AppError::bad_request(format!("current_primary_did_invalid: {error}")))?;
-    let next_full = arkret_identifiers::Did::new(new_did.to_owned())
-        .map_err(|error| AppError::bad_request(format!("did_invalid: {error}")))?;
-    let current_core =
-        arkret_identifiers::project_did_to_core_id(&current_full).map_err(|error| {
-            AppError::bad_request(format!("current_primary_projection_failed: {error}"))
-        })?;
-    let next_core = arkret_identifiers::project_did_to_core_id(&next_full)
-        .map_err(|error| AppError::bad_request(format!("did_projection_failed: {error}")))?;
-    if current_core != next_core {
-        return Err(AppError::conflict(
-            "principal_core_changed: a different core_id is a new principal and cannot replace the current primary binding",
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(test)]
-mod primary_refresh_tests {
-    use super::*;
-
-    fn primary(did: &str) -> AccountDidBinding {
-        AccountDidBinding {
-            did: did.to_owned(),
-            primary: true,
-            active: true,
-            ..AccountDidBinding::default()
-        }
-    }
-
-    #[test]
-    fn same_webvh_scid_can_refresh_its_location() {
-        let current = [primary("did:webvh:ztest:old.example:principal")];
-        enforce_same_core_primary_refresh(
-            &current,
-            "did:webvh:ztest:new.example:renamed-principal",
-            true,
-        )
-        .unwrap();
-    }
-
-    #[test]
-    fn a_different_core_cannot_replace_the_primary_principal() {
-        let current = [primary("did:web:alice.example")];
-        let error =
-            enforce_same_core_primary_refresh(&current, "did:webvh:ztest:alice.example", true)
-                .unwrap_err();
-        assert!(error.to_string().contains("principal_core_changed"));
-    }
 }
 
 #[endpoint]
@@ -819,30 +468,18 @@ fn did_bindings_meta(
 ) -> AccountDidBindingsMeta {
     AccountDidBindingsMeta {
         resolver: resolver_descriptor(arkret_config, did_resolver),
-        supported_verification_methods: vec![
-            "did_controller_key".to_owned(),
-            "passkey".to_owned(),
-            "oidc_subject_link".to_owned(),
-        ],
+        supported_verification_methods: Vec::new(),
         supports_write_operations: true,
     }
 }
 
 fn resolver_descriptor(
-    arkret_config: &ArkretConfig,
-    did_resolver: &dyn DidResolverService,
+    _arkret_config: &ArkretConfig,
+    _did_resolver: &dyn DidResolverService,
 ) -> DidBindingResolverDescriptor {
-    match did_resolver.delegated_resolver(arkret_config) {
-        Some(resolver) => DidBindingResolverDescriptor {
-            mode: DidBindingResolverMode::DelegatedResolver,
-            resolver: Some(resolver),
-            proof_required_for_pairwise: did_resolver.proof_required_for_pairwise(arkret_config),
-        },
-        None => DidBindingResolverDescriptor {
-            mode: DidBindingResolverMode::LocalBindings,
-            resolver: None,
-            proof_required_for_pairwise: false,
-        },
+    DidBindingResolverDescriptor {
+        mode: DidBindingResolverMode::LocalBindings,
+        proof_required_for_pairwise: true,
     }
 }
 

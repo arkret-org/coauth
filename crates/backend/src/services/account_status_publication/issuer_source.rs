@@ -370,12 +370,6 @@ pub(crate) mod fixtures {
                 .primary_did_for_user(repo, station_id, user)
                 .await
         }
-        fn delegated_resolver(&self, config: &coauth_config::ArkretConfig) -> Option<String> {
-            self.inner.delegated_resolver(config)
-        }
-        fn proof_required_for_pairwise(&self, config: &coauth_config::ArkretConfig) -> bool {
-            self.inner.proof_required_for_pairwise(config)
-        }
         async fn resolve_did_document(
             &self,
             http: &reqwest::Client,
@@ -458,7 +452,7 @@ pub(crate) mod fixtures {
         std::sync::Arc::new(OriginalIssuerResolver {
             original: DidResolution {
                 document,
-                source: DidResolutionSource::DelegatedResolver,
+                source: DidResolutionSource::DidWebvh,
                 verified_local_binding: false,
                 key_log_head: Some(key_log_head),
                 method_evidence: serde_json::json!({ "method":"did:webvh",

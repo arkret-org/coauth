@@ -1,6 +1,4 @@
-use coauth_keyring::{ACCOUNT_AUTHORITY_KEY_ID, JsonWebKey, JsonWebKeySet, PrivateKey};
-use rand_chacha::rand_core::SeedableRng as _;
-use wiremock::matchers::{header, header_exists, method};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
@@ -130,36 +128,25 @@ fn issued_agent_scope_details_are_consumed_without_losing_ceilings() {
     );
 }
 
-fn test_account_authority_keyring() -> coauth_keyring::Keyring {
-    let mut rng = rand_chacha::ChaChaRng::seed_from_u64(71);
-    let key =
-        JsonWebKey::new(PrivateKey::generate_ed25519(&mut rng)).with_kid(ACCOUNT_AUTHORITY_KEY_ID);
-    coauth_keyring::Keyring::new(JsonWebKeySet::new(vec![key]))
-}
-
 async fn lifecycle_config(status: &str) -> (MockServer, ArkretConfig) {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(header("source-service-id", "ak:did_core:web:issuer.test"))
-        .and(header(
-            "destination-service-id",
-            "ak:did_core:web:coland.test",
-        ))
-        .and(wiremock::matchers::query_param(
-            "authorization_event_id",
-            "ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK",
-        ))
-        .and(header_exists("signature-input"))
-        .and(header_exists("signature"))
+    Mock::given(method("POST"))
+        .and(path(arkret_deployment_contracts::agent_runtime_key::AGENT_RUNTIME_KEY_PATH))
+        .and(header("authorization", "Bearer local-channel"))
+        .and(body_partial_json(serde_json::json!({
+            "authorization_event_id": "ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK",
+            "account_authority_id": "ak:did_core:web:coland.test",
+            "agent_account_id": arkret_wire::AccountId::new("ak:did_core:web:agent.example".parse().unwrap(), "ak:did_core:web:coland.test".parse().unwrap())
+        })))
         .respond_with(
             ResponseTemplate::new(200)
-                .set_body_json(test_issuer_view(status, "ak:did_core:web:coland.test")),
+                .set_body_json(test_runtime_key_snapshot(status, "ak:did_core:web:coland.test")),
         )
         .mount(&server)
         .await;
     let mut config = ArkretConfig {
         runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
-            "did:web:issuer.test",
+            "did:web:coland.test",
         ),
         trust_domain: Some("ak:trust_domain:authority.test".to_owned()),
         ..Default::default()
@@ -167,8 +154,7 @@ async fn lifecycle_config(status: &str) -> (MockServer, ArkretConfig) {
     config.stations.push(coauth_config::StationConfig {
         name: "coland-test".to_owned(),
         endpoint: server.uri().parse().unwrap(),
-        internal_authority_shared_secret: None,
-        embedded_webvh_registration_bearer: None,
+        internal_authority_shared_secret: Some("local-channel".to_owned().into()),
         trust_domain: Some("ak:trust_domain:coland.test".to_owned()),
     });
     crate::services::station_trust::shared()
@@ -179,7 +165,6 @@ async fn lifecycle_config(status: &str) -> (MockServer, ArkretConfig) {
 #[tokio::test]
 async fn authoritative_lifecycle_fail_closed() {
     let client = reqwest::Client::new();
-    let keyring = test_account_authority_keyring();
     let event =
         arkret_identifiers::EventId::new("ak:event:AQilOsNi6WF7kBMfOVLw4LjFp75pXSq5WJ0WMmJw3kgK")
             .unwrap();
@@ -188,7 +173,6 @@ async fn authoritative_lifecycle_fail_closed() {
         let view = fetch_authoritative_agent_view(
             &client,
             &config,
-            &keyring,
             "ak:did_core:web:agent.example",
             &event,
         )
@@ -199,11 +183,20 @@ async fn authoritative_lifecycle_fail_closed() {
             Err(AgentAuthRejection::ProofInvalid)
         );
     }
+    let (server, mut config) = lifecycle_config("active").await;
+    config.runtime_owning_station_identity =
+        coauth_config::RuntimeOwningStationIdentity::fixture("did:web:other.test");
+    assert_eq!(
+        fetch_authoritative_agent_view(&client, &config, "ak:did_core:web:agent.example", &event,)
+            .await
+            .unwrap_err(),
+        AgentAuthRejection::PolicyUnavailable
+    );
+    assert!(server.received_requests().await.unwrap().is_empty());
     assert_eq!(
         fetch_authoritative_agent_view(
             &client,
             &ArkretConfig::default(),
-            &keyring,
             "ak:did_core:web:agent.example",
             &event
         )
@@ -215,14 +208,14 @@ async fn authoritative_lifecycle_fail_closed() {
 
 #[test]
 fn issuer_history_denials_and_exclusive_effective_cutoff() {
-    use arkret_models_collaboration::agent_operations::{
-        AgentGetResponseBody, AgentIssuerAuthorizationStatus as Status, AgentLifecycleState,
-    };
-    let AgentGetResponseBody::Issuer(mut view) =
-        serde_json::from_value(test_issuer_view("active", "ak:did_core:web:coland.test")).unwrap()
-    else {
-        panic!("expected issuer")
-    };
+    use arkret_deployment_contracts::agent_runtime_key::RuntimeKeyStatus as Status;
+    use arkret_models_collaboration::agent_operations::AgentLifecycleState;
+    let mut view: arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot =
+        serde_json::from_value(test_runtime_key_snapshot(
+            "active",
+            "ak:did_core:web:coland.test",
+        ))
+        .unwrap();
     let now = arkret_canonical::Timestamp::now();
     let row = view.evaluated_authorization.as_mut().unwrap();
     let event = row.authorization_event_id.clone();
@@ -1131,19 +1124,18 @@ fn agent_refresh_digest_binds_prior_grant_authorization_audience_and_runtime_key
 
 #[test]
 fn issuer_history_and_retained_refresh_key_require_the_original_signature() {
-    use arkret_models_collaboration::agent_operations::{
-        AgentGetResponseBody, AgentIssuerAuthorizationStatus,
-    };
+    use arkret_deployment_contracts::agent_runtime_key::RuntimeKeyStatus;
     use arkret_models_kernel::session_grant_bodies::{
         AgentSessionGrantRefreshRequestBody, AgentSessionRefreshProof,
         AgentSessionRefreshProofContext,
     };
     use ed25519_dalek::{Signer as _, SigningKey};
-    let AgentGetResponseBody::Issuer(mut view) =
-        serde_json::from_value(test_issuer_view("paused", "ak:did_core:web:coland.test")).unwrap()
-    else {
-        panic!("expected issuer")
-    };
+    let mut view: arkret_deployment_contracts::agent_runtime_key::AgentRuntimeKeySnapshot =
+        serde_json::from_value(test_runtime_key_snapshot(
+            "paused",
+            "ak:did_core:web:coland.test",
+        ))
+        .unwrap();
     let key = SigningKey::from_bytes(&[71; 32]);
     let method = arkret_wire::DidUrl::new("did:web:agent.example#old").unwrap();
     let public = serde_json::json!({
@@ -1153,7 +1145,7 @@ fn issuer_history_and_retained_refresh_key_require_the_original_signature() {
     let now = arkret_canonical::normalize_timestamp_canonical(arkret_canonical::Timestamp::now());
     let row = view.evaluated_authorization.as_mut().unwrap();
     let event = row.authorization_event_id.clone();
-    row.status = AgentIssuerAuthorizationStatus::Superseded;
+    row.status = RuntimeKeyStatus::Superseded;
     row.public_key = Some(serde_json::from_value(public.clone()).unwrap());
     row.verification_method = Some(method.clone());
     row.accepted_at = Some(now - jiff::SignedDuration::from_secs(2));

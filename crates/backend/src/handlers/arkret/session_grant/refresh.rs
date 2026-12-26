@@ -176,7 +176,6 @@ pub async fn refresh_session_grant(
         .map_err(|_| ArkretRouteError::BadRequest("invalid json body".to_owned()))?;
     let url_builder = depot.url_builder()?;
     let arkret_config = depot.arkret_config()?;
-    let keyring = depot.keyring()?;
     let http_client = depot.http_client()?;
     let clock = crate::handlers::make_clock();
     let mut rng = crate::handlers::make_rng();
@@ -317,7 +316,7 @@ pub async fn refresh_session_grant(
     let canonical_intent_digest = arkret_canonical::sha256_bytes(&canonical_intent);
 
     let agent_admission = if let SessionGrantRefreshRequestBody::Agent(agent_request) = &body {
-        use arkret_models_collaboration::agent_operations::AgentIssuerAuthorizationStatus;
+        use arkret_deployment_contracts::agent_runtime_key::RuntimeKeyStatus;
 
         use crate::handlers::account::agents::{
             AgentAuthRejection, AgentSessionProofError, fetch_authoritative_agent_view,
@@ -326,7 +325,6 @@ pub async fn refresh_session_grant(
         let authoritative_agent = match fetch_authoritative_agent_view(
             &http_client,
             &arkret_config,
-            &keyring,
             prior_payload.account_id.principal_id.as_str(),
             &agent_request.agent_key_authorization_ref,
         )
@@ -336,7 +334,7 @@ pub async fn refresh_session_grant(
                 if view
                     .evaluated_authorization
                     .as_ref()
-                    .is_some_and(|row| row.status != AgentIssuerAuthorizationStatus::Unknown) =>
+                    .is_some_and(|row| row.status != RuntimeKeyStatus::Unknown) =>
             {
                 view
             }

@@ -72,7 +72,7 @@ fn document_for(did: &str) -> W3cDidDocument {
 fn healthy_resolution(did: &str) -> DidResolution {
     DidResolution {
         document: document_for(did),
-        source: DidResolutionSource::DelegatedResolver,
+        source: DidResolutionSource::DidWebvh,
         verified_local_binding: false,
         key_log_head: Some(digest('a')),
         method_evidence: serde_json::json!({
@@ -81,7 +81,7 @@ fn healthy_resolution(did: &str) -> DidResolution {
             "controller_proof_verified": true,
         }),
         closed_method_evidence: did.starts_with("did:webvh:").then(|| {
-            arkret_models_identity::IdentityMethodEvidence::DidWebvh {
+            crate::services::did_resolver::WebvhBindingPins {
                 version_id: arkret_wire::NonEmptyString::new("2-QmHead").unwrap(),
                 control_key_digest: digest('c'),
             }
@@ -741,20 +741,15 @@ fn hard_expiry_makes_the_entry_disappear_for_readers() {
 
 /// The authority path returns from the store — i.e. never reaches
 /// `resolve_did_document` — while the acceptance is fresh, for every DID
-/// method coauth resolves over the network (`did:web`, `did:plc` and the
-/// delegated resolver).
+/// method coauth resolves over the network (`did:web` and `did:webvh`).
 #[test]
 fn a_fresh_binding_hit_short_circuits_before_the_resolver() {
     let now = protocol_now();
     for (did, source) in [
         ("did:web:alice.example", DidResolutionSource::DidWeb),
         (
-            "did:plc:z72i7hdynmk6r22z27h6tvur",
-            DidResolutionSource::DidPlc,
-        ),
-        (
             "did:webvh:ztest:resolver.example:users:alice",
-            DidResolutionSource::DelegatedResolver,
+            DidResolutionSource::DidWebvh,
         ),
     ] {
         let store = DurableVerifiedDidBindingStore::new(16);
@@ -968,8 +963,8 @@ fn primary_did_for_user_never_resolves() {
         .expect("default primary_did_for_user implementation exists");
     let body = &source[start..];
     let end = body
-        .find("\n    fn delegated_resolver(")
-        .expect("the implementation is followed by delegated_resolver");
+        .find("\n    async fn resolve_did_document(")
+        .expect("the implementation is followed by resolve_did_document");
     let body = &body[..end];
 
     for forbidden in [
@@ -1095,33 +1090,11 @@ fn did_document_round_trip_is_loss_free() {
 // ------------------------------------------------------------------
 
 #[test]
-fn policy_digest_is_deterministic_and_moves_with_the_policy() {
-    let mut config = ArkretConfig::default();
+fn native_resolution_has_a_stable_policy_without_external_trust_roots() {
+    let config = ArkretConfig::default();
     let base = policy_digest(&config).unwrap();
     assert_eq!(base, policy_digest(&config).unwrap());
-
-    config.identity_registry = Some(coauth_config::IdentityRegistryConfig {
-        resolver: "https://resolver.example/_arkret/root/identity/resolve"
-            .parse()
-            .unwrap(),
-        proof_required_for_pairwise: false,
-    });
-    let with_resolver = policy_digest(&config).unwrap();
-    assert_ne!(
-        base, with_resolver,
-        "a delegated resolver is both a new trust root and a wider method set"
-    );
-
-    // `proof_required_for_pairwise` is deliberately *not* a digest input: §5.3
-    // fixes the base profile's three security-core members and gives unlisted
-    // deployment switches nowhere to go but a registered profile of their own.
-    // It used to ride in coauth's local extension map, which is exactly the
-    // per-repo digest divergence the canonical snapshot exists to end.
-    let mut flipped = config.clone();
-    if let Some(registry) = flipped.identity_registry.as_mut() {
-        registry.proof_required_for_pairwise = !registry.proof_required_for_pairwise;
-    }
-    assert_eq!(with_resolver, policy_digest(&flipped).unwrap());
+    assert!(policy_snapshot(&config).unwrap().trust_roots().is_empty());
 }
 
 /// The digest is the SDK's §5.3 snapshot, not a coauth-local recipe: the three
@@ -1143,41 +1116,11 @@ fn the_policy_digest_is_the_shared_sdk_snapshot() {
     );
     assert_eq!(value["fail_mode"], serde_json::json!("fail_closed"));
     assert_eq!(value["profile_policy"], serde_json::json!({}));
-    // Native resolution capability is not principal-binding authority. The
-    // base profile admits only active v1 web/key adapters; PLC remains an
-    // external-claim resolver until an explicit interop profile widens this
-    // snapshot. CAU-SPEC-02 keeps `did:webvh` out without delegation.
     assert_eq!(
         value["accepted_did_methods"],
-        serde_json::json!(["did:key:", "did:web:"])
+        serde_json::json!(["did:key:", "did:web:", "did:webvh:"])
     );
     assert_eq!(snapshot.digest().unwrap(), policy_digest(&config).unwrap());
-}
-
-/// §5.3 refuses to declare an unrestricted method list: "any method" is a
-/// fail-open policy a snapshot cannot honestly carry. A delegated resolver
-/// therefore widens the declared set by exactly the method delegation exists
-/// for, and that widening moves the digest.
-#[test]
-fn a_delegated_resolver_declares_webvh_rather_than_any_method() {
-    let config = ArkretConfig {
-        identity_registry: Some(coauth_config::IdentityRegistryConfig {
-            resolver: "https://resolver.example/_arkret/root/identity/resolve"
-                .parse()
-                .unwrap(),
-            proof_required_for_pairwise: false,
-        }),
-        ..ArkretConfig::default()
-    };
-    let snapshot = policy_snapshot(&config).expect("policy is declarable");
-    assert_eq!(
-        snapshot.accepted_did_methods(),
-        ["did:key:", "did:web:", "did:webvh:"]
-    );
-    assert_eq!(
-        snapshot.trust_roots(),
-        ["https://resolver.example/_arkret/root/identity/resolve"]
-    );
 }
 
 /// Switching the digest algorithm makes every previously stored acceptance

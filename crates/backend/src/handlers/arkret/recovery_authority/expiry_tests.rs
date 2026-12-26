@@ -667,7 +667,6 @@ fn current_device_depot(endpoint: url::Url, station: &arkret_identifiers::DidCor
                 internal_authority_shared_secret: Some(coauth_config::ClientSecret::Value(
                     "completion-test-registered-channel".into(),
                 )),
-                embedded_webvh_registration_bearer: None,
                 trust_domain: Some("ak:trust_domain:station.example".into()),
             }],
             ..coauth_config::ArkretConfig::default()

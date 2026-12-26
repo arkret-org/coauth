@@ -7,8 +7,7 @@ use coauth_backend::util::{
     database_url_from_config, diesel_pool_from_config, pg_tls_overrides_from_config,
 };
 use coauth_config::{
-    ConfigurationSection, IdentityRegistryConfig, KeyStoreConfig, RootConfig, StationConfig,
-    StorageConfig, SyncConfig,
+    ConfigurationSection, KeyStoreConfig, RootConfig, StationConfig, StorageConfig, SyncConfig,
 };
 use coauth_data::SystemClock;
 use figment::Figment;
@@ -19,10 +18,8 @@ use url::Url;
 const DEV_DATABASE_URI: &str = "postgresql://coauth:coauth@localhost/coauth";
 const DEV_PUBLIC_BASE: &str = "https://auth.local.host/";
 const DEV_COLAND_URL: &str = "https://local.host/";
-const DEV_COLAND_IDENTITY_RESOLVER_URL: &str = "https://local.host/_arkret/root/identity/resolve";
 const DEV_COLAND_INTERNAL_AUTHORITY_SHARED_SECRET: &str =
     "local-coauth-session-grant-introspection";
-const DEV_COLAND_WEBVH_REGISTRATION_BEARER: &str = "local-coland-webvh-registration";
 /// The dev Station's own trust domain. `arkret.trust_domain` is coauth's;
 /// §2.2.3 binds the *target* service's domain, so it is a fact of the
 /// Station entry and is never derived from the endpoint host.
@@ -194,17 +191,8 @@ fn apply_generated_config_options(
                     .to_owned()
                     .into(),
             ),
-            embedded_webvh_registration_bearer: Some(
-                DEV_COLAND_WEBVH_REGISTRATION_BEARER.to_owned(),
-            ),
             trust_domain: Some(DEV_COLAND_TRUST_DOMAIN.to_owned()),
         }];
-        config.arkret.identity_registry = Some(IdentityRegistryConfig {
-            resolver: DEV_COLAND_IDENTITY_RESOLVER_URL
-                .parse()
-                .expect("valid dev identity resolver URL"),
-            proof_required_for_pairwise: false,
-        });
     } else {
         if let Some(public_base_url) = options.public_base_url.clone() {
             config.http.public_base_url = public_base_url.clone();
@@ -277,11 +265,5 @@ mod tests {
         let serialized_server = &serialized["arkret"]["stations"][0];
         assert!(serialized_server.get("audience").is_none());
         assert!(serialized_server.get("did").is_none());
-
-        let registry = config
-            .arkret
-            .identity_registry
-            .expect("dev config should include an identity resolver");
-        assert_eq!(registry.resolver.as_str(), DEV_COLAND_IDENTITY_RESOLVER_URL);
     }
 }
