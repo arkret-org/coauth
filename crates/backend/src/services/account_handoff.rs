@@ -395,12 +395,9 @@ pub(crate) fn account_subject(
     account_authority_id: &arkret_identifiers::DidCoreId,
     local_account_id: Ulid,
 ) -> Result<arkret_identifiers::Hash, ArkretRouteError> {
-    let value = serde_json::json!({
-        "account_authority_id": account_authority_id,
-        "local_account_id": local_account_id.to_string(),
-    });
-    Ok(arkret_identifiers::Hash::new(
-        arkret_canonical::domain_prefixed_canonical_sha256("ak.account.subject.v1", &value)?,
+    Ok(arkret_models_identity::account_subject_digest(
+        account_authority_id,
+        &local_account_id.to_string(),
     )?)
 }
 

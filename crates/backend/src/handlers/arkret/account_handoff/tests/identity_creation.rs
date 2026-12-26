@@ -332,14 +332,11 @@ fn build_identity_creation_register_request(
     .map_err(|error| error.to_string())?;
     let request = AccountRegisterRequestBody {
         published_identity: None,
-        principal_id: validated.principal_id,
-        did: validated.did.clone(),
         display_name: None,
         proof: None,
         identity_creation: Some(IdentityCreationRegistration {
             identity_creation_lease_handle: fixture.identity_creation_lease_handle.clone(),
             lease_fence: fixture.lease_fence,
-            did: validated.did,
             principal_registration_anchor: principal_registration_anchor.clone(),
             registration_did_evidence_draft,
             control_proof,
@@ -942,7 +939,13 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
         .founding_authorize()
         .event_id
         .clone();
-    let projection_principal = register.principal_id.clone();
+    let projection_principal = register
+        .identity_creation
+        .as_ref()
+        .unwrap()
+        .control_proof
+        .principal_id
+        .clone();
     Mock::given(method("POST"))
         .and(path(arkret_deployment_contracts::ACCOUNT_PROJECTION_PATH))
         .and(wiremock::matchers::header(

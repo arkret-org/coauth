@@ -127,15 +127,6 @@ pub async fn account_register_endpoint(
         .map_err(|error| proof_invalid(error.to_string()))?;
     let intent = &RegistrationIntent::from_request(&body)?;
     let published = intent.binding_kind == AccountBindingKind::PublishedDid;
-    if intent.principal_registration_anchor.did() != &body.did
-        || intent.principal_id != body.principal_id
-        || intent.did != body.did
-    {
-        return Err(proof_invalid(
-            "principal_id does not match the identity-creation operation and control proof",
-        ));
-    }
-
     let clock = make_clock();
     let now = arkret_canonical::normalize_timestamp_canonical(clock.now());
     let mut repo = depot.repo().await?;
@@ -311,7 +302,7 @@ pub async fn account_register_endpoint(
     verify_founding_generation(
         &intent.pcr_genesis_unit.events[1],
         intent.principal_registration_anchor,
-        &arkret_wire::AccountId::new(body.principal_id.clone(), station.service_id.clone()),
+        &arkret_wire::AccountId::new(intent.principal_id.clone(), station.service_id.clone()),
         now,
     )
     .map_err(|e| proof_invalid(e.to_string()))?;
@@ -336,7 +327,7 @@ pub async fn account_register_endpoint(
     )
     .map_err(|error| proof_invalid(error.to_string()))?;
     verify_control(&body, &validated)?;
-    if validated.principal_id != body.principal_id {
+    if validated.principal_id != intent.principal_id {
         return Err(proof_invalid(
             "validated inception principal does not match the registration principal",
         ));
@@ -568,8 +559,8 @@ pub async fn account_register_endpoint(
         lease_fence: intent.lease_fence,
         initial_session: intent.initial_session.clone(),
         account_authority_id: owning_station_id_for(&depot.arkret_config()?),
-        principal_id: body.principal_id.clone(),
-        did: body.did.clone(),
+        principal_id: intent.principal_id.clone(),
+        did: intent.did.clone(),
         pcr_realm_id: intent.pcr_realm_id.clone(),
         idempotency_key: arkret_wire::IdempotencyKey::new(format!(
             "pcr-genesis:{}",
@@ -665,7 +656,7 @@ pub async fn account_register_endpoint(
     // Both the fresh and persisted response were checked against the frozen
     // request and the current owning Station assertion keys before binding.
     let account_id =
-        arkret_wire::AccountId::new(body.principal_id.clone(), station.service_id.clone());
+        arkret_wire::AccountId::new(intent.principal_id.clone(), station.service_id.clone());
 
     let log_head_digest = validated.method_history_head.clone();
     let frozen = match (context.lease.state, context.lease.binding_receipt.as_ref()) {
@@ -681,8 +672,8 @@ pub async fn account_register_endpoint(
         binding_kind: intent.binding_kind,
         account_authority_id: owning_station_id_for(&depot.arkret_config()?),
         account_subject: context.challenge.account_subject.clone(),
-        principal_id: body.principal_id.clone(),
-        did: body.did.clone(),
+        principal_id: intent.principal_id.clone(),
+        did: intent.did.clone(),
         did_version_id: intent.did_version_id.clone(),
         control_key_digest: intent.control_key_digest.clone(),
         identity_creation_lease_handle: intent.identity_creation_lease_handle.clone(),
@@ -721,7 +712,7 @@ pub async fn account_register_endpoint(
             .await?;
         let durable_binding = match existing_binding {
             Some(existing)
-                if existing.principal_id == body.principal_id
+                if existing.principal_id == intent.principal_id
                     && existing.key_log_head == log_head_digest =>
             {
                 existing
@@ -740,9 +731,9 @@ pub async fn account_register_endpoint(
                         &user,
                         VerifiedPrincipalDidBindingInput {
                             audience_id: station.service_id.clone(),
-                            principal_id: body.principal_id.clone(),
+                            principal_id: intent.principal_id.clone(),
                             key_log_head: log_head_digest,
-                            verified_did: body.did.clone(),
+                            verified_did: intent.did.clone(),
                             verified_version_id: intent.did_version_id.clone(),
                             binding_receipt: receipt.clone(),
                             accepted_id: station.service_id.clone(),
@@ -800,8 +791,8 @@ pub async fn account_register_endpoint(
     // across the Station request.
     repo.cancel().await.ok();
     let verified_principal = VerifiedPrincipalIdentity {
-        principal_id: body.principal_id.clone(),
-        did: body.did.clone(),
+        principal_id: intent.principal_id.clone(),
+        did: intent.did.clone(),
     };
     ensure_coland_account_registered(
         &depot.http_client()?,
@@ -927,7 +918,7 @@ pub async fn account_register_endpoint(
                 .iter()
                 .map(|operation| operation.as_str().to_owned())
                 .collect(),
-            subject_override: Some(&body.principal_id),
+            subject_override: Some(&intent.principal_id),
             account_id: &account_id,
             dpop_jkt: grant.cnf_jkt.clone(),
             device_binding,
@@ -947,7 +938,6 @@ pub async fn account_register_endpoint(
         previous_session_grant_id: None,
     };
     let outcome = AccountRegisterResponseBody {
-        principal_id: body.principal_id.clone(),
         state: AccountStatus::Active,
         devices: Vec::new(),
         primary_handle_claim: None,

@@ -27,9 +27,10 @@ fn account_subject_uses_the_registered_domain_prefixed_digest() {
 
     let subject = account_subject(&authority, Ulid::from(0_u128)).unwrap();
 
+    // The issuer-local key is the canonical ULID text, including leading zeros.
     assert_eq!(
         subject.as_str(),
-        "sha256:f143c94d633c005e9c04982ec7f82d25b23b472f84c53e2442a52482e69ff1c8"
+        "sha256:65e561f134284bbe38c945cd6940bad5885ef7a5b260dfdb39e3b5be666396ec"
     );
 }
 
