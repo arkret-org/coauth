@@ -1216,6 +1216,15 @@ fn validate_initial_session_request(
 }
 
 fn map_did_operation_error(error: PeerProtocolClientError) -> ArkretRouteError {
+    // A failed transport has no downstream Problem to translate. Never
+    // expose the internal endpoint or the HTTP client's diagnostic.
+    if matches!(error, PeerProtocolClientError::Http(_)) {
+        return ArkretRouteError::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
+            "principal registry is unreachable",
+        );
+    }
     if let PeerProtocolClientError::Status {
         status,
         ref problem,
@@ -1257,6 +1266,15 @@ fn map_did_operation_error(error: PeerProtocolClientError) -> ArkretRouteError {
 }
 
 fn map_peer_error(error: PeerProtocolClientError) -> ArkretRouteError {
+    // A failed transport has no downstream Problem to translate. Never
+    // expose the internal endpoint or the HTTP client's diagnostic.
+    if matches!(error, PeerProtocolClientError::Http(_)) {
+        return ArkretRouteError::coded(
+            StatusCode::SERVICE_UNAVAILABLE,
+            arkret_wire::ReasonCode::SERVICE_UNAVAILABLE,
+            "Station PCR authority is unreachable",
+        );
+    }
     if let PeerProtocolClientError::Status {
         status,
         problem: Some(ref problem),
@@ -1345,6 +1363,31 @@ fn duplicate_conflict(message: impl Into<String>) -> ArkretRouteError {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn registration_transport_failure_is_retryable_without_disclosing_the_peer() {
+        use salvo::prelude::{Response, Scribe as _};
+        use salvo::test::ResponseExt as _;
+
+        for translate in [super::map_did_operation_error, super::map_peer_error] {
+            let mut response = Response::new();
+            translate(super::PeerProtocolClientError::Http(
+                "send failed https://private.example/registry".into(),
+            ))
+            .render(&mut response);
+            let body = response.take_string().await.unwrap();
+            assert!(!body.contains("private.example"));
+            let problem: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(response.status_code.unwrap().as_u16(), 503);
+            assert_eq!(problem["status"], 503);
+            assert_eq!(
+                problem["type"],
+                "https://arkret.org/problems/temporarily_unavailable"
+            );
+            assert_eq!(problem["reason_code"], "service_unavailable");
+            assert_eq!(problem["recovery_class"], "retry_exact_backoff");
+        }
+    }
+
     #[test]
     fn published_registration_observation_expires_only_after_the_limit() {
         let limit = crate::services::did_binding::HIGH_RISK_MAX_AGE.unsigned_abs();
