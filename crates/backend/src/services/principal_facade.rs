@@ -1,6 +1,17 @@
 //! Local account directory and signed lifecycle publication gateway.
 
 use anyhow::Context as _;
+use arkret_models_kernel::governance::erasure::{AccountErasureHomeSeal, ErasureReceiptPackage};
+
+use crate::services::peer_protocol_client::InternalAuthorityChannel;
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HomeAdmission {
+    outcome: arkret_models_kernel::account_lifecycle::AccountStatusPublicationResponseBody,
+    seal: Option<AccountErasureHomeSeal>,
+}
+
 use async_trait::async_trait;
 use coauth_config::{ArkretConfig, StationConfig};
 use coauth_data::{BoxRepositoryFactory, RepositoryAccess};
@@ -158,27 +169,58 @@ impl ConnectorAdmin for DbConnectorAdmin {
         let (source_id, source_did) = owning_station_peer_identity(&self.arkret_config)?;
         let destination_id = crate::services::station_trust::effective_audience_shared(target)
             .context("owning Station identity is unavailable or stale")?;
-        let identity = arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding {
-            source_id,
-            destination_id: destination_id.clone(),
-        };
-        let client = crate::services::peer_protocol_client::PeerProtocolClient::new(
-            target,
-            &self.http_client,
-            &signing.keyring,
-            source_did,
-            identity,
-            signing.source_trust_domain.clone(),
-        )?;
+        let record = request.body().record();
         anyhow::ensure!(
-            destination_id == request.body().record().account_id.station_id,
-            "account-status destination differs from the signed owning Station"
+            destination_id == record.account_id.station_id
+                && source_id == record.account_authority_id,
+            "account-status destination or issuer differs from signed record"
         );
-        let outcome = match client
+        let erasing = record.status
+            == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending;
+        let result = if erasing {
+            let channel = InternalAuthorityChannel::new(
+                &target.endpoint,
+                &self.http_client,
+                target.internal_authority_shared_secret(),
+                destination_id.clone(),
+            )?;
+            let mut repo = self.repository_factory.read().await?;
+            let row = repo
+                .user_erasure_request()
+                .lookup_by_status(record.account_status_record_id.as_str())
+                .await?;
+            repo.cancel().await?;
+            let retention_expires_at = row
+                .as_ref()
+                .map(|row| {
+                    crate::handlers::arkret::erasure_retention(row, &record.account_id, &source_id)
+                })
+                .transpose()?;
+            channel.post_private_json("private_account_status_admit", "/_coland/account-authority/account-status/admit",
+                &serde_json::json!({"publication":request.body(),"retention_expires_at":retention_expires_at}),
+                Some(request.idempotency_key())).await
+        } else {
+            let identity = arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding {
+                source_id,
+                destination_id: destination_id.clone(),
+            };
+            crate::services::peer_protocol_client::PeerProtocolClient::new(
+                target,
+                &self.http_client,
+                &signing.keyring,
+                source_did,
+                identity,
+                signing.source_trust_domain.clone(),
+            )?
             .post_account_status_publication(request.body(), request.idempotency_key())
             .await
-        {
-            Ok(outcome) => outcome,
+            .map(|outcome| HomeAdmission {
+                outcome,
+                seal: None,
+            })
+        };
+        let HomeAdmission { outcome, seal } = match result {
+            Ok(admission) => admission,
             Err(error) => {
                 use crate::services::peer_protocol_client::PeerProtocolClientError;
                 if let PeerProtocolClientError::Status {
@@ -225,39 +267,30 @@ impl ConnectorAdmin for DbConnectorAdmin {
             receipt,
         )
         .await?;
+        if erasing {
+            let seal = seal
+                .as_ref()
+                .context("home Station has not sealed the erasure history")?;
+            seal.validate()?;
+            let manifest = &seal.manifest;
+            manifest.validate_for_record(record, receipt.accepted_at)?;
+            arkret_identity::verify_native_with_document_relationship(
+                &manifest.canonical_proof_input()?,
+                &manifest.proof.signature,
+                &manifest.proof.verification_method,
+                &home_document.id,
+                &home_document,
+                arkret_identity::DidVerificationRelationship::AssertionMethod,
+            )?;
+        }
         let mut repo = self.repository_factory.create().await?;
         repo.account_status_ledger().retain_receipt(receipt).await?;
-        let record = request.body().record();
-        let needs_snapshot = record.status
-            == arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending
-            && repo
-                .account_status_ledger()
-                .erasure_peers(
-                    record.account_status_record_id.as_str(),
-                    destination_id.as_str(),
-                )
-                .await?
-                .is_none();
-        repo.save().await?;
-        if needs_snapshot {
-            // Replaying this durable publication resumes a missing snapshot.
-            // Keep network reads outside the receipt transaction. A partial
-            // page set is never a deliverable peer list.
-            let snapshot = client
-                .erasure_peer_snapshot(record, receipt.accepted_at, &home_document)
-                .await
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "erasure peer snapshot unavailable or invalid");
-                })?;
-            let mut repo = self.repository_factory.create().await?;
+        if let Some(seal) = seal {
             repo.account_status_ledger()
-                .seal_erasure_peers(&snapshot)
-                .await
-                .inspect_err(|error| {
-                    tracing::error!(%error, "failed to seal immutable erasure peer snapshot");
-                })?;
-            repo.save().await?;
+                .seal_erasure_peers(&seal)
+                .await?;
         }
+        repo.save().await?;
         Ok(outcome)
     }
 
@@ -284,27 +317,34 @@ impl ConnectorAdmin for DbConnectorAdmin {
             .peer_signing
             .as_ref()
             .context("erasure-receipt peer signing configuration is unavailable")?;
-        let (source_id, source_did) = owning_station_peer_identity(&self.arkret_config)?;
+        let (source_id, _) = owning_station_peer_identity(&self.arkret_config)?;
         let destination_id = crate::services::station_trust::effective_audience_shared(target)
             .context("owning Station identity is unavailable or stale")?;
-        let identity = arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding {
-            source_id,
-            destination_id: destination_id.clone(),
-        };
-        let client = crate::services::peer_protocol_client::PeerProtocolClient::new(
-            target,
+        anyhow::ensure!(
+            request.account_id()
+                == arkret_wire::AccountId::new(
+                    request.principal_id().clone(),
+                    destination_id.clone()
+                )
+                .to_string(),
+            "account id differs from the owning station and principal"
+        );
+        let client = InternalAuthorityChannel::new(
+            &target.endpoint,
             &self.http_client,
-            &signing.keyring,
-            source_did,
-            identity,
-            signing.source_trust_domain.clone(),
+            target.internal_authority_shared_secret(),
+            destination_id.clone(),
         )?;
         let receipt_id = account_erasure_receipt_id(
             &destination_id,
             request.triggering_status_record_id(),
             request.storage_boundary(),
         );
-        let package = match client.get_erasure_receipt(&receipt_id).await {
+        let package: ErasureReceiptPackage = match client.post_private_json(
+            "private_erasure_receipt_read","/_coland/account-authority/erasure-receipts/read",
+            &serde_json::json!({"receipt_id":receipt_id,"account_authority_id":source_id,
+                "account_status_record_id":request.triggering_status_record_id(),
+                "account_id":arkret_wire::AccountId::new(request.principal_id().clone(),destination_id.clone())}), None).await {
             Ok(resource) => resource,
             Err(PeerProtocolClientError::Status { status: 404, .. }) => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -344,15 +384,6 @@ impl ConnectorAdmin for DbConnectorAdmin {
         anyhow::ensure!(
             scope.target_refs.is_none() && scope.realm_id.is_none(),
             "principal erasure requires an unqualified target scope"
-        );
-        anyhow::ensure!(
-            request.account_id()
-                == arkret_wire::AccountId::new(
-                    request.principal_id().clone(),
-                    destination_id.clone()
-                )
-                .to_string(),
-            "account id differs from the owning station and principal"
         );
         let mut repo = self.repository_factory.read().await?;
         let resolver =

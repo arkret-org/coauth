@@ -190,78 +190,6 @@ impl<'a> PeerProtocolClient<'a> {
         .await
     }
 
-    /// Do not retain a cursor across attempts. A new attempt always obtains
-    /// the signed manifest from page zero and revalidates the complete set.
-    pub(crate) async fn erasure_peer_snapshot(
-        &self,
-        record: &arkret_models_kernel::account_status::AccountStatusRecord,
-        accepted_at: arkret_canonical::Timestamp,
-        home_document: &arkret_models_identity::W3cDidDocument,
-    ) -> anyhow::Result<arkret_models_kernel::governance::erasure::AccountErasureAffectedPeerSnapshot>
-    {
-        use arkret_models_kernel::governance::erasure::{
-            AccountErasureAffectedPeerSnapshot, AccountErasurePeersResolveRequestBody,
-            AccountErasurePeersResolveResponseBody,
-        };
-        anyhow::ensure!(
-            self.identity.source_id == record.account_authority_id
-                && self.identity.destination_id == record.account_id.station_id
-                && arkret_identifiers::project_did_to_core_id(&home_document.id)?
-                    == record.account_id.station_id,
-            "erasure snapshot service identity mismatch"
-        );
-        let mut request = AccountErasurePeersResolveRequestBody {
-            account_authority_id: record.account_authority_id.clone(),
-            account_id: record.account_id.clone(),
-            account_status_record_id: record.account_status_record_id.clone(),
-            cursor: None,
-        };
-        let operation = ServiceOperationId::PeerAccountStatusErasurePeersReadResolveV1;
-        let url = self.join_absolute(operation.descriptor().http_path)?;
-        let mut pages: Vec<AccountErasurePeersResolveResponseBody> = Vec::new();
-        loop {
-            let page: AccountErasurePeersResolveResponseBody = self
-                .post_json(
-                    "peer_account_erasure_peers_resolve",
-                    url.clone(),
-                    operation.as_str(),
-                    &request,
-                    None,
-                )
-                .await?;
-            page.validate_for_request(&request)?;
-            anyhow::ensure!(
-                page.page_index == pages.len() as u64,
-                "erasure snapshot page gap"
-            );
-            if let Some(first) = pages.first() {
-                anyhow::ensure!(
-                    page.manifest == first.manifest,
-                    "erasure snapshot changed between pages"
-                );
-            } else {
-                let manifest = &page.manifest;
-                manifest.validate_for_record(record, accepted_at)?;
-                // The receipt was verified against the enrolled home at the
-                // same accepted_at. Never use the current document as fallback.
-                arkret_identity::verify_native_with_document_relationship(
-                    &manifest.canonical_proof_input()?,
-                    &manifest.proof.signature,
-                    &manifest.proof.verification_method,
-                    &home_document.id,
-                    home_document,
-                    arkret_identity::DidVerificationRelationship::AssertionMethod,
-                )?;
-            }
-            request.cursor = page.next_cursor.clone();
-            pages.push(page);
-            if request.cursor.is_none() {
-                break;
-            }
-        }
-        Ok(AccountErasureAffectedPeerSnapshot::from_pages(pages)?)
-    }
-
     pub async fn get_erasure_receipt(
         &self,
         receipt_id: &str,
@@ -897,48 +825,6 @@ mod tests {
         let components = sent[0].headers["signature-input"].to_str().unwrap();
         assert!(components.contains("\"@target-uri\""));
         assert!(!components.contains("\"@query\""));
-    }
-
-    #[test]
-    fn erasure_peer_reads_sign_the_exact_body_without_a_mutation_key() {
-        let target = station(Url::parse("https://server.example/").unwrap());
-        let client = reqwest::Client::new();
-        let keyring = test_keyring();
-        let peer = PeerProtocolClient::new(
-            &target,
-            &client,
-            &keyring,
-            source_did(),
-            peer_identity(),
-            trust_domain(),
-        )
-        .unwrap();
-        let op = ServiceOperationId::PeerAccountStatusErasurePeersReadResolveV1;
-        let url = peer.join_absolute(op.descriptor().http_path).unwrap();
-        assert_eq!(
-            url.path(),
-            "/_arkret/peer/account-status/erasure-peers/resolve"
-        );
-        let signed = peer
-            .signed_request("POST", &url, op.as_str(), Some(b"{}"), None)
-            .unwrap();
-        let input = signed
-            .headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("signature-input"))
-            .unwrap();
-        assert!(input.1.contains("\"content-digest\""));
-        assert!(!input.1.contains("\"@query\""));
-        assert!(
-            !signed
-                .headers
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case("idempotency-key"))
-        );
-        assert!(
-            peer.signed_request("GET", &url, op.as_str(), None, None)
-                .is_err()
-        );
     }
 
     #[test]

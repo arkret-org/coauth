@@ -1,7 +1,7 @@
 //! PostgreSQL Account Authority issuer ledger.
 
 use arkret_models_kernel::account_status::{AccountStatusReceipt, AccountStatusRecord};
-use arkret_models_kernel::governance::erasure::AccountErasureAffectedPeerSnapshot;
+use arkret_models_kernel::governance::erasure::AccountErasureHomeSeal;
 use async_trait::async_trait;
 use coauth_data::{AccountStatusAppendOutcome, AccountStatusLedgerRepository, LocalAccountId};
 use diesel::prelude::*;
@@ -239,7 +239,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     async fn seal_erasure_peers(
         &mut self,
-        snapshot: &AccountErasureAffectedPeerSnapshot,
+        snapshot: &AccountErasureHomeSeal,
     ) -> Result<(), Self::Error> {
         use crate::schema::account_status_delivery_receipts as deliveries;
         let manifest = &snapshot.manifest;
@@ -286,7 +286,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         record_id: &str,
         home: &str,
-    ) -> Result<Option<AccountErasureAffectedPeerSnapshot>, Self::Error> {
+    ) -> Result<Option<AccountErasureHomeSeal>, Self::Error> {
         use crate::schema::account_status_delivery_receipts as deliveries;
         let stored = deliveries::table
             .find((record_id, home))
@@ -298,7 +298,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         let Some(stored) = stored else {
             return Ok(None);
         };
-        let snapshot: AccountErasureAffectedPeerSnapshot = serde_json::from_value(stored)?;
+        let snapshot: AccountErasureHomeSeal = serde_json::from_value(stored)?;
         snapshot
             .validate()
             .map_err(DatabaseError::to_invalid_operation)?;

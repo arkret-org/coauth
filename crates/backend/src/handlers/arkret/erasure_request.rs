@@ -49,6 +49,26 @@ struct StoredApplication {
     ticket_key: [u8; 32],
 }
 
+mod pages;
+
+/// Only the retention horizon crosses the private channel. The ticket key and
+/// holder binding stay with the issuer.
+pub(crate) fn erasure_retention(
+    row: &coauth_data::erasure_request::UserErasureRequest,
+    account: &arkret_wire::AccountId,
+    authority: &arkret_wire::DidCoreId,
+) -> anyhow::Result<Timestamp> {
+    let stored: StoredApplication = serde_json::from_slice(&row.canonical_outcome)?;
+    stored.application.validate()?;
+    anyhow::ensure!(
+        stored.application.request_id.as_str() == row.request_id
+            && &stored.application.account_id == account
+            && &stored.issuer_id == authority,
+        "erasure application differs from signed record"
+    );
+    Ok(stored.application.retention_expires_at)
+}
+
 fn invalid_holder() -> ArkretRouteError {
     ArkretRouteError::Unauthorized("missing or invalid holder proof".into())
 }
@@ -774,6 +794,7 @@ pub async fn read_account_erasure(
         return Err(ArkretRouteError::NotFound);
     }
     stored.check(token, now)?;
+    let continuation = pages::parse(&stored, req, now)?;
     let mut affected_peer_snapshot = None;
     let mut state = ErasureState::Accepted;
     let mut receipts = Vec::new();
@@ -847,12 +868,19 @@ pub async fn read_account_erasure(
         // the authority's frozen recipient set. Keep this application pending
         // until the durable convergence ledger can establish that separately.
     }
-    Ok(Json(AccountErasureStatusResponseBody {
-        application: stored.application,
-        erasure_state: state,
+    let now = make_clock().now();
+    if now >= stored.application.retention_expires_at {
+        return Err(ArkretRouteError::NotFound);
+    }
+    pages::page(
+        &stored,
+        continuation,
+        state,
         affected_peer_snapshot,
         receipts,
-    }))
+        now,
+    )
+    .map(Json)
 }
 
 /// Project already authenticated receipts for a single application. A hold

@@ -70,6 +70,10 @@ repository_impl! {
         async fn lookup(&mut self, request_id: &str)
         -> Result<Option<UserErasureRequest>, Self::Error>;
 
+        /// Resolve the retention horizon bound to a signed terminal record.
+        async fn lookup_by_status(&mut self, record_id: &str)
+        -> Result<Option<UserErasureRequest>, Self::Error>;
+
         /// Find the user's live intent (recorded, `erasure_pending` record not
         /// yet signed), if any.
         async fn find_live_for_user(

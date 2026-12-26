@@ -88,6 +88,21 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .map_err(Into::into)
     }
 
+    #[tracing::instrument(name = "db.user_erasure_request.lookup_by_status", skip_all, err)]
+    async fn lookup_by_status(
+        &mut self,
+        record_id: &str,
+    ) -> Result<Option<UserErasureRequest>, Self::Error> {
+        user_erasure_requests::table
+            .filter(user_erasure_requests::account_status_record_id.eq(record_id))
+            .select(UserErasureRequestRow::as_select())
+            .first(self.conn)
+            .await
+            .optional()
+            .map(|row| row.map(Into::into))
+            .map_err(Into::into)
+    }
+
     #[tracing::instrument(name = "db.user_erasure_request.find_live_for_user", skip_all, err)]
     async fn find_live_for_user(
         &mut self,
