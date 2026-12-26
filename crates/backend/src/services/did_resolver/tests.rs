@@ -201,30 +201,185 @@ fn sdk_identity_resolve_response_preserves_method_evidence() {
     );
 }
 
-#[test]
-fn delegated_resolver_uses_canonical_post_body() {
-    let did = "did:webvh:ztest:resolver.example:users:alice";
-    let url = delegated_resolver_url(
-        "https://resolver.example/_arkret/root/identity/resolve",
-        &default_policy(),
-    )
-    .expect("resolver URL should parse");
-    let request = delegated_resolver_request(&reqwest::Client::new(), &url, did, Vec::new())
-        .expect("request should build")
-        .build()
-        .expect("request should be valid");
+fn resolver_config(host: &str) -> ArkretConfig {
+    let station = |name: &str, host: &str| coauth_config::StationConfig {
+        name: name.to_owned(),
+        endpoint: format!("https://{host}/").parse().unwrap(),
+        internal_authority_shared_secret: None,
+        embedded_webvh_registration_bearer: None,
+        trust_domain: Some(format!("ak:trust_domain:{host}")),
+    };
+    ArkretConfig {
+        owning_station: Some("home".into()),
+        stations: vec![
+            station("home", "home-resolver.example"),
+            station("registry", host),
+        ],
+        runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
+            "did:web:home-resolver.example",
+        ),
+        trust_domain: Some("ak:trust_domain:home-resolver.example".into()),
+        identity_registry: Some(coauth_config::IdentityRegistryConfig {
+            resolver: format!("https://{host}/_arkret/root/identity/resolve")
+                .parse()
+                .unwrap(),
+            proof_required_for_pairwise: false,
+        }),
+        ..ArkretConfig::default()
+    }
+}
 
-    assert_eq!(request.method(), reqwest::Method::POST);
-    assert_eq!(request.url(), &url);
-    assert!(!request.headers().contains_key("arkret-operation"));
-    let body: Value = serde_json::from_slice(
-        request
-            .body()
-            .and_then(reqwest::Body::as_bytes)
-            .expect("JSON request body should be buffered"),
+#[test]
+fn delegated_resolver_rejects_mismatched_or_ambiguous_endpoints() {
+    let mut config = resolver_config("route-resolver.example");
+    let policy = ResolverEgressPolicy::from_config(&config);
+    for url in [
+        "https://unregistered.example/_arkret/root/identity/resolve",
+        "https://route-resolver.example:9443/_arkret/root/identity/resolve",
+        "https://route-resolver.example/unregistered/_arkret/root/identity/resolve",
+        "https://route-resolver.example/_arkret/root/identity/resolve?extra=1",
+        "https://route-resolver.example/_arkret/root/identity/resolve#other",
+        "https://route-resolver.example/_arkret/root/identity/did-operations",
+    ] {
+        config.identity_registry.as_mut().unwrap().resolver = url.parse().unwrap();
+        assert!(
+            matches!(
+                delegated_resolver_target(&config, &policy),
+                Err(DidResolveError::ForbiddenResolverUrl(_))
+            ),
+            "{url}"
+        );
+    }
+    let mut config = resolver_config("route-resolver.example");
+    config.stations[1].endpoint.set_path("/registry/");
+    assert!(delegated_resolver_target(&config, &policy).is_err());
+    config
+        .identity_registry
+        .as_mut()
+        .unwrap()
+        .resolver
+        .set_path("/registry/_arkret/root/identity/resolve");
+    assert!(delegated_resolver_target(&config, &policy).is_ok());
+    config.stations.push(config.stations[1].clone());
+    assert!(delegated_resolver_target(&config, &policy).is_err());
+}
+
+#[test]
+fn delegated_resolver_requires_destination_pin_and_signer() {
+    let config = resolver_config("unverified-resolver.example");
+    let (_, target) = delegated_resolver_target(&config, &default_policy()).unwrap();
+    let client = reqwest::Client::new();
+    let empty = Keyring::new(coauth_keyring::JsonWebKeySet::new(Vec::new()));
+    let build = || {
+        delegated_resolver_request(
+            &client,
+            &config,
+            target,
+            &empty,
+            "did:webvh:ztest:resolver.example:users:alice",
+            Vec::new(),
+        )
+    };
+    assert!(matches!(
+        build(),
+        Err(DidResolveError::ForbiddenResolverUrl(_))
+    ));
+    crate::services::station_trust::shared().insert_for_test(
+        &target.endpoint,
+        "ak:did_core:web:unverified-resolver.example",
+    );
+    assert!(matches!(
+        build(),
+        Err(DidResolveError::BadResolverResponse(_))
+    ));
+}
+
+#[test]
+fn delegated_resolver_signs_the_exact_canonical_post_for_each_evidence_mode() {
+    use arkret_signatures::http_signature::{
+        HttpSignatureScenario, SignatureVerificationPolicy, verify_signed_http_message,
+    };
+    use coauth_keyring::{ACCOUNT_AUTHORITY_KEY_ID, JsonWebKey, JsonWebKeySet, PrivateKey};
+    use rand_chacha::rand_core::SeedableRng;
+
+    let did = "did:webvh:ztest:resolver.example:users:alice";
+    let config = resolver_config("signed-resolver.example");
+    let (url, target) = delegated_resolver_target(&config, &default_policy()).unwrap();
+    let destination = "ak:did_core:web:signed-resolver.example";
+    crate::services::station_trust::shared().insert_for_test(&target.endpoint, destination);
+    let mut rng = rand_chacha::ChaChaRng::seed_from_u64(7);
+    let key =
+        JsonWebKey::new(PrivateKey::generate_ed25519(&mut rng)).with_kid(ACCOUNT_AUTHORITY_KEY_ID);
+    let keyring = Keyring::new(JsonWebKeySet::new(vec![key]));
+    let signer = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
+        &keyring.account_authority_seed().unwrap(),
+    );
+    let policy = SignatureVerificationPolicy::for_scenario(
+        HttpSignatureScenario::ServiceToServiceV1,
+        &[
+            "content-digest",
+            "source-trust-domain",
+            "destination-trust-domain",
+        ],
     )
-    .expect("request body should be JSON");
-    assert_eq!(body, serde_json::json!({"did": did}));
+    .unwrap();
+    let client = reqwest::Client::new();
+    for (requested, expected) in [
+        (Vec::new(), serde_json::json!({"did": did})),
+        (
+            vec![arkret_models_identity::IdentityMethodEvidenceKind::DidWebvh],
+            serde_json::json!({"did": did, "requested_evidence_kinds": ["did_webvh"]}),
+        ),
+    ] {
+        let request =
+            delegated_resolver_request(&client, &config, target, &keyring, did, requested)
+                .unwrap()
+                .build()
+                .unwrap();
+        assert_eq!(request.method(), reqwest::Method::POST);
+        assert_eq!(request.url(), url);
+        let headers = request.headers();
+        assert!(!headers.contains_key("arkret-operation"));
+        assert!(!headers.contains_key("authorization"));
+        assert_eq!(
+            headers["source-service-id"],
+            "ak:did_core:web:home-resolver.example"
+        );
+        assert_eq!(headers["destination-service-id"], destination);
+        assert_eq!(
+            headers["source-trust-domain"],
+            "ak:trust_domain:home-resolver.example"
+        );
+        assert_eq!(
+            headers["destination-trust-domain"],
+            "ak:trust_domain:signed-resolver.example"
+        );
+        assert!(
+            headers["signature-input"]
+                .to_str()
+                .unwrap()
+                .contains("did:web:home-resolver.example#account-authority")
+        );
+        let bytes = request.body().and_then(reqwest::Body::as_bytes).unwrap();
+        assert_eq!(
+            bytes,
+            arkret_canonical::canonical_json_bytes(&expected).unwrap()
+        );
+        verify_signed_http_message(
+            "POST",
+            url.as_str(),
+            "signed-resolver.example",
+            url.path(),
+            headers
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.to_str().unwrap())),
+            bytes,
+            &signer.verifying_key(),
+            &policy,
+            arkret_canonical::Timestamp::now().as_second(),
+        )
+        .expect("the AA signature must bind the target, domains and exact request body");
+    }
 }
 
 #[test]

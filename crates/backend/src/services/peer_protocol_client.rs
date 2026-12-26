@@ -9,7 +9,9 @@ use std::time::Duration;
 use arkret_canonical::canonical_json_bytes;
 use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
 use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
-use arkret_models_identity::{DidOperationSubmitRequestBody, DidOperationSubmitResponseBody};
+use arkret_models_identity::{
+    DidOperationSubmitRequestBody, DidOperationSubmitResponseBody, IdentityResolveRequestBody,
+};
 use arkret_models_kernel::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
@@ -35,6 +37,15 @@ pub(crate) const ACCOUNT_AUTHORITY_VERIFICATION_METHOD_FRAGMENT: &str =
     arkret_models_identity::service_identity::ACCOUNT_AUTHORITY_ASSERTION_METHOD_FRAGMENT;
 const SOURCE_SERVICE_ID_HEADER: &str = "Source-Service-ID";
 const DESTINATION_SERVICE_ID_HEADER: &str = "Destination-Service-ID";
+
+/// Match and sign the full registered endpoint, including any base path.
+pub(super) fn identity_resolve_url(base: &Url) -> Result<Url, PeerProtocolClientError> {
+    arkret_models_identity::service_identity::CanonicalServiceUrl::canonicalize(base.as_str())
+        .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))?
+        .as_url()
+        .join("_arkret/root/identity/resolve")
+        .map_err(|error| PeerProtocolClientError::InvalidUrl(error.to_string()))
+}
 
 #[derive(Debug, Error)]
 pub enum PeerProtocolClientError {
@@ -138,6 +149,15 @@ impl<'a> PeerProtocolClient<'a> {
                 "owning Station peer is not explicitly selected".to_owned(),
             )
         })?;
+        Self::new_for_verified_station(arkret_config, target, http_client, keyring)
+    }
+
+    pub(super) fn new_for_verified_station(
+        arkret_config: &'a coauth_config::ArkretConfig,
+        target: &'a coauth_config::StationConfig,
+        http_client: &'a reqwest::Client,
+        keyring: &'a Keyring,
+    ) -> Result<Self, PeerProtocolClientError> {
         let delegated = arkret_config
             .runtime_owning_station_identity
             .get()
@@ -149,7 +169,7 @@ impl<'a> PeerProtocolClient<'a> {
         let destination_id = crate::services::station_trust::effective_audience_shared(target)
             .ok_or_else(|| {
                 PeerProtocolClientError::InvalidUrl(
-                    "owning Station endpoint pin is missing or stale".into(),
+                    "destination Station endpoint pin is missing or stale".into(),
                 )
             })?;
         let source_trust_domain = arkret_identifiers::TrustDomainId::new(
@@ -174,6 +194,21 @@ impl<'a> PeerProtocolClient<'a> {
                 destination_id,
             },
             source_trust_domain,
+        )
+    }
+
+    /// The resolver owns its DNS-pinned client and bounded response reader.
+    pub(super) fn identity_resolve_request(
+        &self,
+        request: &IdentityResolveRequestBody,
+    ) -> Result<reqwest::RequestBuilder, PeerProtocolClientError> {
+        let bytes = canonical_json_bytes(request)
+            .map_err(|error| PeerProtocolClientError::Canonical(error.to_string()))?;
+        self.signed_request_builder(
+            &identity_resolve_url(self.base_url)?,
+            ServiceOperationId::ROOT_IDENTITY_READ_RESOLVE_V1,
+            Some(&bytes),
+            None,
         )
     }
 
@@ -320,30 +355,9 @@ impl<'a> PeerProtocolClient<'a> {
         let mut attempts = 0;
         loop {
             // A peer can consume the nonce even if it later returns 503.
-            let response = outbound_http::try_send_with_policy(
-                policy,
-                || -> Result<_, PeerProtocolClientError> {
-                    let signed = self.signed_request(
-                        method,
-                        &url,
-                        operation_id,
-                        body.as_deref(),
-                        idempotency_key,
-                    )?;
-                    let mut request = if let Some(bytes) = &body {
-                        self.http_client
-                            .post(url.clone())
-                            .header(reqwest::header::CONTENT_TYPE, "application/json")
-                            .body(bytes.clone())
-                    } else {
-                        self.http_client.get(url.clone())
-                    };
-                    for (name, value) in &signed.headers {
-                        request = request.header(name.as_str(), value.as_str());
-                    }
-                    Ok(request)
-                },
-            )
+            let response = outbound_http::try_send_with_policy(policy, || {
+                self.signed_request_builder(&url, operation_id, body.as_deref(), idempotency_key)
+            })
             .await?;
             let ambiguous = response
                 .extensions()
@@ -378,6 +392,29 @@ impl<'a> PeerProtocolClient<'a> {
             }
             return result;
         }
+    }
+
+    fn signed_request_builder(
+        &self,
+        url: &Url,
+        operation_id: &str,
+        body: Option<&[u8]>,
+        idempotency_key: Option<&str>,
+    ) -> Result<reqwest::RequestBuilder, PeerProtocolClientError> {
+        let method = if body.is_some() { "POST" } else { "GET" };
+        let signed = self.signed_request(method, url, operation_id, body, idempotency_key)?;
+        let mut request = if let Some(bytes) = body {
+            self.http_client
+                .post(url.clone())
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(bytes.to_vec())
+        } else {
+            self.http_client.get(url.clone())
+        };
+        for (name, value) in &signed.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        Ok(request)
     }
 
     fn signed_request(

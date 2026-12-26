@@ -13,6 +13,9 @@ use thiserror::Error;
 use url::Url;
 
 use crate::outbound_http::RequestBuilderExt as _;
+use crate::services::peer_protocol_client::{
+    PeerProtocolClient, PeerProtocolClientError, identity_resolve_url,
+};
 use crate::services::session_grant::SessionGrantError;
 use crate::services::station_trust::{owning_station_did_for, owning_station_id_for};
 
@@ -486,7 +489,7 @@ impl DidResolverService for DefaultDidResolverService {
         _http_client: &reqwest::Client,
         _url_builder: &UrlBuilder,
         arkret_config: &ArkretConfig,
-        _keyring: &Keyring,
+        keyring: &Keyring,
         _repo: &mut BoxRepository,
         did: &str,
     ) -> Result<DidResolution, DidResolveError> {
@@ -523,13 +526,9 @@ impl DidResolverService for DefaultDidResolverService {
             // fail closed with `UnsupportedMethod`. Do not add a local webvh
             // history verifier here without a spec-level ruling moving that
             // authority boundary.
-            Some(_) => match self.delegated_resolver(arkret_config) {
-                Some(resolver) => {
-                    let url = delegated_resolver_url(&resolver, &self.egress)?;
-                    resolve_delegated_did(did, url, Vec::new(), &self.egress).await
-                }
-                None => Err(DidResolveError::UnsupportedMethod),
-            },
+            Some(_) => {
+                resolve_delegated_did(did, Vec::new(), &self.egress, arkret_config, keyring).await
+            }
             None => Err(DidResolveError::InvalidDid(did.to_owned())),
         }
     }
@@ -539,21 +538,19 @@ impl DidResolverService for DefaultDidResolverService {
         _http_client: &reqwest::Client,
         _url_builder: &UrlBuilder,
         arkret_config: &ArkretConfig,
-        _keyring: &Keyring,
+        keyring: &Keyring,
         _repo: &mut BoxRepository,
         did: &str,
     ) -> Result<DidResolution, DidResolveError> {
         if !did.starts_with("did:webvh:") {
             return Err(DidResolveError::UnsupportedMethod);
         }
-        let resolver = self
-            .delegated_resolver(arkret_config)
-            .ok_or(DidResolveError::UnsupportedMethod)?;
         resolve_delegated_did(
             did,
-            delegated_resolver_url(&resolver, &self.egress)?,
             vec![arkret_models_identity::IdentityMethodEvidenceKind::DidWebvh],
             &self.egress,
+            arkret_config,
+            keyring,
         )
         .await
     }
@@ -690,23 +687,32 @@ fn parse_key_log_head(body: &Value) -> Result<Option<arkret_identifiers::Hash>, 
 
 async fn resolve_delegated_did(
     did: &str,
-    url: Url,
     requested_evidence_kinds: Vec<arkret_models_identity::IdentityMethodEvidenceKind>,
     egress: &ResolverEgressPolicy,
+    config: &ArkretConfig,
+    keyring: &Keyring,
 ) -> Result<DidResolution, DidResolveError> {
-    let request_client = egress.request_client(&url).await?;
-    let response =
-        delegated_resolver_request(&request_client, &url, did, requested_evidence_kinds)?
-            .send_traced()
-            .await?
-            .error_for_status()?;
-    parse_resolution_http_response(response, did, &url, DidResolutionSource::DelegatedResolver)
-        .await
+    let (url, target) = delegated_resolver_target(config, egress)?;
+    let request_client = egress.request_client(url).await?;
+    let response = delegated_resolver_request(
+        &request_client,
+        config,
+        target,
+        keyring,
+        did,
+        requested_evidence_kinds,
+    )?
+    .send_traced()
+    .await?
+    .error_for_status()?;
+    parse_resolution_http_response(response, did, url, DidResolutionSource::DelegatedResolver).await
 }
 
 fn delegated_resolver_request(
     http_client: &reqwest::Client,
-    url: &Url,
+    config: &ArkretConfig,
+    target: &coauth_config::StationConfig,
+    keyring: &Keyring,
     did: &str,
     requested_evidence_kinds: Vec<arkret_models_identity::IdentityMethodEvidenceKind>,
 ) -> Result<reqwest::RequestBuilder, DidResolveError> {
@@ -720,15 +726,14 @@ fn delegated_resolver_request(
             requested_evidence_kinds.into()
         },
     };
-    let body_bytes = arkret_canonical::canonical_json_bytes(&body).map_err(|error| {
-        DidResolveError::BadResolverResponse(format!(
-            "DID resolution request is not canonically serializable: {error}"
-        ))
-    })?;
-    Ok(http_client
-        .post(url.clone())
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(body_bytes))
+    PeerProtocolClient::new_for_verified_station(config, target, http_client, keyring)
+        .and_then(|peer| peer.identity_resolve_request(&body))
+        .map_err(|error| match error {
+            PeerProtocolClientError::InvalidUrl(reason) => {
+                DidResolveError::ForbiddenResolverUrl(reason)
+            }
+            other => DidResolveError::BadResolverResponse(other.to_string()),
+        })
 }
 
 fn parse_resolution_response(
@@ -997,14 +1002,27 @@ impl ResolverEgressPolicy {
     }
 }
 
-fn delegated_resolver_url(
-    resolver: &str,
+fn delegated_resolver_target<'a>(
+    config: &'a ArkretConfig,
     egress: &ResolverEgressPolicy,
-) -> Result<Url, DidResolveError> {
-    let url = Url::parse(resolver)?;
-    // Reject the operator-supplied endpoint before the request is built.
-    egress.enforce_url_policy(&url)?;
-    Ok(url)
+) -> Result<(&'a Url, &'a coauth_config::StationConfig), DidResolveError> {
+    let url = &config
+        .identity_registry
+        .as_ref()
+        .ok_or(DidResolveError::UnsupportedMethod)?
+        .resolver;
+    egress.enforce_url_policy(url)?;
+    // No separate service pin exists on a bare resolver URL. Only an exact
+    // configured endpoint may supply the destination identity and domain.
+    let mut matches = config.stations.iter().filter(|station| {
+        identity_resolve_url(&station.endpoint).is_ok_and(|candidate| &candidate == url)
+    });
+    match (matches.next(), matches.next()) {
+        (Some(target), None) => Ok((url, target)),
+        _ => Err(DidResolveError::ForbiddenResolverUrl(
+            "resolver must match exactly one configured Station identity route".into(),
+        )),
+    }
 }
 
 fn did_method(did: &str) -> Option<String> {
