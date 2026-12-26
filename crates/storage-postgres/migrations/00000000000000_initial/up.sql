@@ -180,6 +180,23 @@ CREATE TABLE public.user_erasure_requests (
 CREATE UNIQUE INDEX user_erasure_requests_live_intent_idx
     ON public.user_erasure_requests (user_id) WHERE record_issued_at IS NULL;
 
+-- Per-issuance state for stream continuations of a holder's erasure evidence.
+-- Request deletion removes only auxiliary state. No public holder credential
+-- or request contents are duplicated in this table.
+CREATE TABLE public.erasure_page_handles (
+    handle text COLLATE "C" PRIMARY KEY CHECK (
+        octet_length(handle) BETWEEN 22 AND 256 AND handle ~ '^[A-Za-z0-9_-]+$'),
+    request_id text NOT NULL REFERENCES public.user_erasure_requests (request_id) ON DELETE CASCADE,
+    binding_digest bytea NOT NULL CHECK (octet_length(binding_digest) = 32),
+    snapshot_digest bytea NOT NULL CHECK (octet_length(snapshot_digest) = 32),
+    item_offset bigint NOT NULL CHECK (item_offset > 0),
+    issued_at timestamptz NOT NULL CHECK (isfinite(issued_at) AND date_trunc('milliseconds',issued_at) = issued_at),
+    expires_at timestamptz NOT NULL CHECK (isfinite(expires_at) AND date_trunc('milliseconds',expires_at) = expires_at),
+    CHECK (issued_at < expires_at AND expires_at - issued_at <= interval '168 hours')
+);
+CREATE INDEX erasure_page_handles_request_idx ON public.erasure_page_handles (request_id);
+CREATE INDEX erasure_page_handles_expiry_idx ON public.erasure_page_handles (expires_at, handle);
+
 CREATE TABLE public.recovery_completion_grant_issuances (
     issuer_id text NOT NULL,
     principal_id text NOT NULL,

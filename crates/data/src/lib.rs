@@ -154,7 +154,7 @@ pub use self::did_binding::{
 };
 pub use self::dpop_replay::{DpopReplayRepository, NewDpopJtiReplay};
 pub use self::erasure_request::{
-    NewUserErasureRequest, UserErasureRequest, UserErasureRequestRepository,
+    ErasurePageHandle, NewUserErasureRequest, UserErasureRequest, UserErasureRequestRepository,
 };
 pub use self::journey::{
     IdentificationField, JourneyDefinition, JourneyDesignation, JourneySession,

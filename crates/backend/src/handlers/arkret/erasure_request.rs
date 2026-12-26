@@ -795,7 +795,17 @@ pub async fn read_account_erasure(
         return Err(ArkretRouteError::NotFound);
     }
     stored.check(token, now)?;
-    let continuation = pages::parse(&stored, req, now)?;
+    let continuation = if let Some(cursor) = pages::parse(req, now)? {
+        let mut repo = depot.read_repo().await?;
+        let row = repo
+            .user_erasure_request()
+            .lookup_page_handle(&cursor.h)
+            .await?;
+        repo.cancel().await?;
+        Some(pages::resolve(&stored, &cursor, row)?)
+    } else {
+        None
+    };
     let mut affected_peer_snapshot = None;
     let mut state = ErasureState::Accepted;
     let mut receipts = Vec::new();
@@ -848,15 +858,20 @@ pub async fn read_account_erasure(
     if now >= stored.application.retention_expires_at {
         return Err(ArkretRouteError::NotFound);
     }
-    pages::page(
+    let (body, next) = pages::page(
         &stored,
         continuation,
         state,
         affected_peer_snapshot,
         receipts,
         now,
-    )
-    .map(Json)
+    )?;
+    if let Some(page) = next {
+        let mut repo = depot.repo().await?;
+        repo.user_erasure_request().insert_page_handle(page).await?;
+        repo.save().await?;
+    }
+    Ok(Json(body))
 }
 
 /// Project already authenticated receipts for a single application. A hold

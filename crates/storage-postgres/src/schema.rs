@@ -136,6 +136,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    erasure_page_handles (handle) {
+        handle -> Text,
+        request_id -> Text,
+        binding_digest -> Bytea,
+        snapshot_digest -> Bytea,
+        item_offset -> Int8,
+        issued_at -> Timestamptz,
+        expires_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     recovery_completion_grant_issuances (issuer_id, principal_id, account_station_id, transaction_id) {
         issuer_id -> Text,
         principal_id -> Text,
@@ -947,6 +959,7 @@ diesel::joinable!(oauth_device_code_grant -> oauth_clients (oauth_client_id));
 diesel::joinable!(oauth_session_grants -> user_sessions (user_session_id));
 diesel::joinable!(oauth_session_grants -> oauth_session_grant_operations (issuance_operation_id));
 diesel::joinable!(user_erasure_requests -> users (user_id));
+diesel::joinable!(erasure_page_handles -> user_erasure_requests (request_id));
 diesel::joinable!(recovery_completion_grant_issuances -> users (local_account_id));
 diesel::joinable!(recovery_completion_grant_issuances -> oauth_session_grant_operations (session_grant_operation_id));
 diesel::joinable!(oauth_client_localized_metadata -> oauth_clients (client_id));
@@ -995,6 +1008,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     oauth_session_grant_operations,
     recovery_completion_grant_issuances,
     user_erasure_requests,
+    erasure_page_handles,
     upstream_oauth_providers,
     upstream_oauth_links,
     upstream_oauth_authorization_sessions,

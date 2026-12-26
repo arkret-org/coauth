@@ -4,15 +4,15 @@ use arkret_canonical::canonical_json_bytes;
 use arkret_models_kernel::governance::erasure::{
     AccountErasureEvidence, AccountErasureHomeSeal, ERASURE_STATUS_MAX_PAGE_BYTES,
 };
-use arkret_wire::{Cursor, ErrorCode, ServiceOperationId};
+use arkret_server::cursor::{Cursor as ServerCursor, CursorPurpose};
+use arkret_wire::{Cursor, ErrorCode, ServiceOperationId, WireError};
+use coauth_data::erasure_request::ErasurePageHandle;
 
 use super::*;
 
 const DOMAIN: &[u8] = b"coauth.erasure.evidence.cursor.v1";
 // Server-side entry ceiling is independent of the protocol byte budget.
 const MAX_ITEMS: usize = 4096;
-const VERSION: u8 = 1;
-const PREFIX: &str = "ak:cursor:";
 
 #[derive(Debug)]
 pub(super) struct Continuation {
@@ -38,9 +38,9 @@ fn error(reason: &'static str) -> ArkretRouteError {
     }
 }
 
-fn authenticate(
+fn binding(
     stored: &StoredApplication,
-    bytes: &[u8],
+    page: &ErasurePageHandle,
 ) -> Result<Hmac<Sha256>, ArkretRouteError> {
     let mut mac = stored.mac(DOMAIN);
     mac.update(&canonical_json_bytes(&(
@@ -49,67 +49,30 @@ fn authenticate(
         &stored.application.request_id,
         &stored.application.account_id,
         &stored.holder_jkt,
+        &page.handle,
+        page.issued_at.as_millisecond(),
+        page.expires_at.as_millisecond(),
+        page.item_offset,
+        &page.snapshot_digest,
     ))?);
-    mac.update(bytes);
     Ok(mac)
 }
 
-impl Continuation {
-    fn issue(&self, stored: &StoredApplication) -> Result<Cursor, ArkretRouteError> {
-        let mut bytes = [0u8; 81];
-        bytes[0] = VERSION;
-        bytes[1..9].copy_from_slice(&self.expires.to_be_bytes());
-        bytes[9..17].copy_from_slice(&(self.offset as u64).to_be_bytes());
-        bytes[17..49].copy_from_slice(&self.digest);
-        let tag = authenticate(stored, &bytes[..49])?.finalize().into_bytes();
-        bytes[49..].copy_from_slice(&tag);
-        Ok(Cursor::new(format!(
-            "{PREFIX}{}",
-            B64::encode_string(&bytes)
-        ))?)
-    }
-
-    fn decode(
-        stored: &StoredApplication,
-        value: &str,
-        now: Timestamp,
-    ) -> Result<Self, ArkretRouteError> {
-        let invalid = || error("cursor_invalid");
-        let value = value
-            .strip_prefix(PREFIX)
-            .filter(|s| s.len() == 108)
-            .ok_or_else(invalid)?;
-        let bytes = B64::decode_vec(value).map_err(|_| invalid())?;
-        if bytes.len() != 81 || bytes[0] != VERSION {
-            return Err(invalid());
-        }
-        let expires = i64::from_be_bytes(bytes[1..9].try_into().map_err(|_| invalid())?);
-        let offset = usize::try_from(u64::from_be_bytes(
-            bytes[9..17].try_into().map_err(|_| invalid())?,
-        ))
-        .map_err(|_| invalid())?;
-        if offset == 0 || Timestamp::from_millisecond(expires).is_err() {
-            return Err(invalid());
-        }
-        if expires <= now.as_millisecond() {
-            return Err(error("cursor_expired"));
-        }
-        authenticate(stored, &bytes[..49])?
-            .verify_slice(&bytes[49..])
-            .map_err(|_| error("cursor_integrity_invalid"))?;
-        Ok(Self {
-            offset,
-            digest: bytes[17..49].try_into().map_err(|_| invalid())?,
-            expires,
+fn decode(value: &str, now: Timestamp) -> Result<ServerCursor, ArkretRouteError> {
+    ServerCursor::decode_for_purpose_at(value, now.as_millisecond(), &CursorPurpose::Stream)
+        .map_err(|err| match err {
+            WireError::ProtocolCode {
+                code: ErrorCode::StreamResyncRequired,
+                ..
+            } => error("cursor_expired"),
+            _ => error("cursor_invalid"),
         })
-    }
 }
 
 pub(super) fn parse(
-    stored: &StoredApplication,
     req: &Request,
     now: Timestamp,
-) -> Result<Option<Continuation>, ArkretRouteError> {
+) -> Result<Option<ServerCursor>, ArkretRouteError> {
     let mut query = req.queries().iter_all();
     let Some((name, values)) = query.next() else {
         return Ok(None);
@@ -117,7 +80,53 @@ pub(super) fn parse(
     if name != "cursor" || values.len() != 1 || query.next().is_some() {
         return Err(error("cursor_invalid"));
     }
-    Continuation::decode(stored, &values[0], now).map(Some)
+    decode(&values[0], now).map(Some)
+}
+
+pub(super) fn resolve(
+    stored: &StoredApplication,
+    cursor: &ServerCursor,
+    row: Option<ErasurePageHandle>,
+) -> Result<Continuation, ArkretRouteError> {
+    let invalid = || error("cursor_integrity_invalid");
+    let row = row.ok_or_else(invalid)?;
+    if row.handle != cursor.h
+        || row.request_id != stored.application.request_id.as_str()
+        || row.issued_at != cursor.issued_at
+        || row.expires_at != cursor.expires_at
+        || row.expires_at > stored.application.retention_expires_at
+        || row.item_offset <= 0
+    {
+        return Err(invalid());
+    }
+    binding(stored, &row)?
+        .verify_slice(&row.binding_digest)
+        .map_err(|_| invalid())?;
+    Ok(Continuation {
+        expires: row.expires_at.as_millisecond(),
+        digest: row.snapshot_digest.try_into().map_err(|_| invalid())?,
+        offset: usize::try_from(row.item_offset).map_err(|_| invalid())?,
+    })
+}
+
+fn bind(
+    stored: &StoredApplication,
+    wire: ServerCursor,
+    digest: [u8; 32],
+    offset: usize,
+) -> Result<ErasurePageHandle, ArkretRouteError> {
+    let mut page = ErasurePageHandle {
+        handle: wire.h,
+        request_id: stored.application.request_id.to_string(),
+        binding_digest: Vec::new(),
+        snapshot_digest: digest.to_vec(),
+        item_offset: i64::try_from(offset)
+            .map_err(|_| ArkretRouteError::Internal("evidence offset overflow".into()))?,
+        issued_at: wire.issued_at,
+        expires_at: wire.expires_at,
+    };
+    page.binding_digest = binding(stored, &page)?.finalize().into_bytes().to_vec();
+    Ok(page)
 }
 
 pub(super) fn page(
@@ -127,7 +136,7 @@ pub(super) fn page(
     seal: Option<AccountErasureHomeSeal>,
     receipts: Vec<ErasureReceipt>,
     now: Timestamp,
-) -> Result<AccountErasureStatusResponseBody, ArkretRouteError> {
+) -> Result<(AccountErasureStatusResponseBody, Option<ErasurePageHandle>), ArkretRouteError> {
     let evidence = AccountErasureEvidence::from_winners(
         stored.application.clone(),
         state,
@@ -151,7 +160,7 @@ pub(super) fn page(
     let header_size = canonical_json_bytes(&body)?;
     let digest: [u8; 32] = Sha256::digest(&header_size).into();
     let total = peers.len() + receipts.len();
-    let mut cursor = continuation.unwrap_or(Continuation {
+    let cursor = continuation.unwrap_or(Continuation {
         offset: 0,
         digest,
         expires: stored.application.retention_expires_at.as_millisecond(),
@@ -164,9 +173,13 @@ pub(super) fn page(
         return Err(error("cursor_invalid"));
     }
 
-    // Both MAC and offset have fixed widths. Count the exact JCS overhead,
-    // including the comma, the cursor member and the change from false to true.
-    let extra = canonical_json_bytes(&("next_cursor", cursor.issue(stored)?))?.len() - 2;
+    // Budget the exact encoded wire. Only the random handle and public
+    // times leave this service. A continuation cannot extend the cut.
+    let ttl = (cursor.expires - now.as_millisecond()).min(ServerCursor::STREAM_TTL_MAX_MS);
+    let wire = ServerCursor::new_at(now, ttl)?;
+    let token = Cursor::new(wire.encode()?)?;
+    let extra = canonical_json_bytes(&("next_cursor", &token))?.len() - 2;
+    let mut next = None;
     let mut size = header_size.len();
     let mut end = start;
     let mut continued_end = start;
@@ -192,8 +205,8 @@ pub(super) fn page(
                 "single evidence item exceeds response budget".into(),
             ));
         }
-        cursor.offset = end;
-        body.next_cursor = Some(cursor.issue(stored)?);
+        next = Some(bind(stored, wire, digest, end)?);
+        body.next_cursor = Some(token);
         body.has_more = true;
     }
     body.receipts = receipts
@@ -203,7 +216,7 @@ pub(super) fn page(
         .collect();
     body.peers = peers.into_iter().skip(start).take(end - start).collect();
     body.validate_shape()?;
-    Ok(body)
+    Ok((body, next))
 }
 
 #[cfg(test)]
@@ -253,17 +266,20 @@ mod tests {
     #[test]
     fn continuation_survives_renewal_but_not_a_new_cut_or_holder() {
         let mut original = stored();
-        let first = page(&original, None, ErasureState::Accepted, None, vec![], at(1)).unwrap();
-        assert!(!first.has_more);
-        assert!(first.next_cursor.is_none());
-        let cursor = Continuation {
-            offset: 1,
-            expires: at(600_000).as_millisecond(),
-            digest: Sha256::digest(canonical_json_bytes(&first).unwrap()).into(),
-        }
-        .issue(&original)
+        let (first, next) =
+            page(&original, None, ErasureState::Accepted, None, vec![], at(1)).unwrap();
+        assert!(!first.has_more && first.next_cursor.is_none() && next.is_none());
+        let wire = ServerCursor::new_at(at(1), 599_999).unwrap();
+        let token = wire.encode().unwrap();
+        let row = bind(
+            &original,
+            wire,
+            Sha256::digest(canonical_json_bytes(&first).unwrap()).into(),
+            1,
+        )
         .unwrap();
-        let renewed = Continuation::decode(&original, cursor.as_str(), at(300_001)).unwrap();
+        let cursor = decode(&token, at(300_001)).unwrap();
+        let renewed = resolve(&original, &cursor, Some(row.clone())).unwrap();
         reason(
             page(
                 &original,
@@ -278,18 +294,47 @@ mod tests {
             "cursor_expired",
         );
         reason(
-            Continuation::decode(&original, "ak:cursor:short", at(0)).unwrap_err(),
+            decode("ak:cursor:short", at(0)).unwrap_err(),
             StatusCode::BAD_REQUEST,
             "cursor_invalid",
         );
+        let barrier = ServerCursor::new_at(at(1), 100)
+            .unwrap()
+            .with_barrier()
+            .encode()
+            .unwrap();
+        reason(
+            decode(&barrier, at(600_000)).unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "cursor_invalid",
+        );
+        reason(
+            resolve(&original, &cursor, None).unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "cursor_integrity_invalid",
+        );
+        let mut changed = cursor.clone();
+        changed.issued_at = at(2);
+        reason(
+            resolve(&original, &changed, Some(row.clone())).unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "cursor_integrity_invalid",
+        );
+        let mut moved = row.clone();
+        moved.item_offset += 1;
+        reason(
+            resolve(&original, &cursor, Some(moved)).unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "cursor_integrity_invalid",
+        );
         original.holder_jkt = "other".to_owned();
         reason(
-            Continuation::decode(&original, cursor.as_str(), at(300_002)).unwrap_err(),
+            resolve(&original, &cursor, Some(row)).unwrap_err(),
             StatusCode::BAD_REQUEST,
             "cursor_integrity_invalid",
         );
         reason(
-            Continuation::decode(&original, cursor.as_str(), at(600_000)).unwrap_err(),
+            decode(&token, at(600_000)).unwrap_err(),
             StatusCode::CONFLICT,
             "cursor_expired",
         );
@@ -352,7 +397,7 @@ mod tests {
             )
             .unwrap()
         };
-        let first = read(&stored, None, at(2));
+        let (first, handle) = read(&stored, None, at(2));
         assert_eq!(first.peers.len(), MAX_ITEMS);
         let token = first.next_cursor.as_ref().unwrap();
         let bytes = canonical_json_bytes(&stored).unwrap();
@@ -365,8 +410,16 @@ mod tests {
         recovered
             .check(&grant.read_grant.erasure_status_token, at(300_004))
             .unwrap();
-        let resume = || Continuation::decode(&recovered, token.as_str(), at(300_004)).unwrap();
-        let last = read(&recovered, Some(resume()), at(300_004));
+        let resume = || {
+            resolve(
+                &recovered,
+                &decode(token.as_str(), at(300_004)).unwrap(),
+                handle.clone(),
+            )
+            .unwrap()
+        };
+        let (last, tail) = read(&recovered, Some(resume()), at(300_004));
+        assert!(tail.is_none());
         assert_eq!(last.peers.len(), 1);
         assert!(!last.has_more);
         reason(

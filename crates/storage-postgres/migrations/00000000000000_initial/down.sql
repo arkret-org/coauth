@@ -23,6 +23,7 @@ DROP TABLE IF EXISTS admin_operation_logs CASCADE;
 DROP TABLE IF EXISTS organization_delegations CASCADE;
 DROP TABLE IF EXISTS organization_principal_controls CASCADE;
 DROP TABLE IF EXISTS dpop_jti_replay CASCADE;
+DROP TABLE IF EXISTS erasure_page_handles CASCADE;
 DROP TABLE IF EXISTS user_erasure_requests CASCADE;
 DROP TABLE IF EXISTS recovery_completion_grant_issuances CASCADE;
 DROP TABLE IF EXISTS admin_invite_review_queue CASCADE;
