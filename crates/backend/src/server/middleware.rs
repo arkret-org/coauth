@@ -175,6 +175,34 @@ pub(crate) async fn arkret_operation_binding_middleware(
     if let Some(operation) =
         arkret_wire::ServiceOperationId::from_http_request(req.method().as_str(), relative)
     {
+        use arkret_server::http_selector::{self, SelectorError};
+        use arkret_wire::ErrorCode;
+
+        use crate::handlers::arkret;
+        if let Err(reason) = http_selector::check(
+            operation,
+            req.headers().keys().map(|name| name.as_str()),
+            req.queries().iter_all().any(|(name, _)| name == "presign"),
+            false,
+        ) {
+            let error = match reason {
+                SelectorError::Unauthenticated => {
+                    arkret::ArkretRouteError::Unauthorized("invalid HTTP subject selector".into())
+                }
+                SelectorError::SignatureRequired => arkret::ArkretRouteError::CodedDetailed {
+                    status: salvo::http::StatusCode::UNAUTHORIZED,
+                    code: ErrorCode::UNAUTHENTICATED,
+                    message: "HTTP signature required".into(),
+                    details: vec![("reason_code", serde_json::json!("http_signature_required"))],
+                },
+                SelectorError::PresignWithAuthorization => arkret::ArkretRouteError::BadRequest(
+                    "presign conflicts with Authorization".into(),
+                ),
+            };
+            res.render(error);
+            ctrl.skip_rest();
+            return;
+        }
         let _permit =
             if relative.starts_with("/_arkret/gate/") || relative.starts_with("/_arkret/open/") {
                 let source = req
@@ -775,6 +803,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn account_selector_rejects_retired_or_mixed_headers_before_dispatch() {
+        use salvo::test::ResponseExt as _;
+        let service = Service::new(
+            Router::with_path("/_arkret/gate/account/logout")
+                .hoop(DeploymentPrefix(String::new()))
+                .hoop(arkret_operation_binding_middleware)
+                .post(echo_authenticated_uri),
+        );
+        for name in [
+            "Arkret-Realm-Actor-Control",
+            "X-Arkret-Unknown",
+            "Source-Service-ID",
+            "Arkret-Managed-Device",
+        ] {
+            let mut response = TestClient::post("https://example.com/_arkret/gate/account/logout")
+                .add_header("authorization", "DPoP test", true)
+                .add_header("dpop", "proof", true)
+                .add_header(name, "extra", true)
+                .send(&service)
+                .await;
+            assert_eq!(response.status_code, Some(StatusCode::UNAUTHORIZED));
+            let problem: serde_json::Value = response.take_json().await.unwrap();
+            assert_eq!(
+                problem["type"],
+                "https://arkret.org/problems/unauthenticated"
+            );
+            assert!(problem.get("reason_code").is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn deployment_prefix_is_exact_and_preserves_the_authenticated_uri() {
         use salvo::test::ResponseExt as _;
 
@@ -786,7 +845,11 @@ mod tests {
                     .post(echo_authenticated_uri),
             );
             let uri = format!("https://example.com{prefix}/_arkret/gate/account/logout?next=%2F");
-            let mut response = TestClient::post(&uri).send(&service).await;
+            let mut response = TestClient::post(&uri)
+                .add_header("authorization", "DPoP test", true)
+                .add_header("dpop", "proof", true)
+                .send(&service)
+                .await;
             assert_eq!(response.status_code, Some(StatusCode::OK));
             assert!(!response.headers().contains_key("arkret-operation"));
             assert_eq!(response.take_string().await.unwrap(), uri);
