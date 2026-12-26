@@ -12,6 +12,22 @@ struct HomeAdmission {
     seal: Option<AccountErasureHomeSeal>,
 }
 
+fn verify_home_seal_signature(
+    seal: &AccountErasureHomeSeal,
+    document: &arkret_models_identity::W3cDidDocument,
+) -> anyhow::Result<()> {
+    let manifest = &seal.manifest;
+    arkret_identity::verify_native_with_document_relationship(
+        &manifest.canonical_proof_input()?,
+        &manifest.proof.signature,
+        &manifest.proof.verification_method,
+        &document.id,
+        document,
+        arkret_identity::DidVerificationRelationship::AssertionMethod,
+    )?;
+    Ok(())
+}
+
 use async_trait::async_trait;
 use coauth_config::{ArkretConfig, StationConfig};
 use coauth_data::{BoxRepositoryFactory, RepositoryAccess};
@@ -274,14 +290,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
             seal.validate()?;
             let manifest = &seal.manifest;
             manifest.validate_for_record(record, receipt.accepted_at)?;
-            arkret_identity::verify_native_with_document_relationship(
-                &manifest.canonical_proof_input()?,
-                &manifest.proof.signature,
-                &manifest.proof.verification_method,
-                &home_document.id,
-                &home_document,
-                arkret_identity::DidVerificationRelationship::AssertionMethod,
-            )?;
+            verify_home_seal_signature(seal, &home_document)?;
         }
         let mut repo = self.repository_factory.create().await?;
         repo.account_status_ledger().retain_receipt(receipt).await?;
@@ -302,12 +311,11 @@ impl ConnectorAdmin for DbConnectorAdmin {
             ErasureStorageBoundary, ErasureSubjectKind,
         };
 
-        let target = self
-            .arkret_config
-            .stations
-            .iter()
-            .find(|server| server.name == request.destination_name())
-            .context("erasure-receipt destination Station is no longer configured")?;
+        let target = default_station(&self.arkret_config)?;
+        anyhow::ensure!(
+            target.name == request.destination_name(),
+            "erasure-receipt reader must target the owning Station"
+        );
         let signing = self
             .peer_signing
             .as_ref()
@@ -324,17 +332,6 @@ impl ConnectorAdmin for DbConnectorAdmin {
                 .to_string(),
             "account id differs from the owning station and principal"
         );
-        let client = InternalAuthorityChannel::new(
-            &target.endpoint,
-            &self.http_client,
-            target.internal_authority_shared_secret(),
-            destination_id.clone(),
-        )?;
-        let packages:Vec<ErasureReceiptPackage>=client.post_private_json(
-            "private_erasure_receipt_read","/_coland/account-authority/erasure-receipts/read",
-            &serde_json::json!({"account_authority_id":source_id,
-                "account_status_record_id":request.triggering_status_record_id(),
-                "account_id":arkret_wire::AccountId::new(request.principal_id().clone(),destination_id.clone())}), None).await?;
         let mut repo = self.repository_factory.read().await?;
         let resolver =
             crate::services::did_resolver::default_did_resolver_service(&self.arkret_config);
@@ -347,11 +344,53 @@ impl ConnectorAdmin for DbConnectorAdmin {
             )
             .await?
             .context("missing sealed recipient set")?;
+        seal.validate()?;
         anyhow::ensure!(
             seal.manifest.account_id.principal_id == *request.principal_id()
+                && seal.manifest.account_id.station_id == destination_id
+                && &seal.manifest.account_status_record_id == request.triggering_status_record_id()
                 && seal.manifest.account_authority_id == source_id,
             "erasure seal owner mismatch"
         );
+        // Both initial reads and continuations use a fresh verified home
+        // history. Never use a locator from the returned receipt package.
+        let enrollment = repo
+            .station_trust()
+            .find_by_name(&target.name)
+            .await?
+            .context("home Station is no longer enrolled")?;
+        let history = crate::services::station_trust::pinned_station_history(
+            &self.http_client,
+            target,
+            &enrollment,
+            &destination_id,
+        )
+        .await?;
+        let document = arkret_identity::authenticated_service_document_at(
+            &history,
+            &destination_id,
+            seal.manifest.issued_at,
+        )?;
+        verify_home_seal_signature(&seal, &document)?;
+        let mut histories = std::collections::HashMap::from([(destination_id.clone(), history)]);
+        let client = InternalAuthorityChannel::new(
+            &target.endpoint,
+            &self.http_client,
+            target.internal_authority_shared_secret(),
+            destination_id.clone(),
+        )?;
+        let packages: Vec<ErasureReceiptPackage> = client
+            .post_private_json(
+                "private_erasure_receipt_read",
+                "/_coland/account-authority/erasure-receipts/read",
+                &serde_json::json!({
+                    "account_authority_id": source_id,
+                    "account_status_record_id": request.triggering_status_record_id(),
+                    "account_id": seal.manifest.account_id,
+                }),
+                None,
+            )
+            .await?;
         let allowed = seal
             .peers
             .iter()
@@ -390,6 +429,7 @@ impl ConnectorAdmin for DbConnectorAdmin {
                 &mut repo,
                 resolver.as_ref(),
                 binding_store.as_ref(),
+                &mut histories,
                 package,
                 arkret_canonical::Timestamp::now(),
             )

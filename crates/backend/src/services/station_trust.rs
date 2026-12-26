@@ -710,21 +710,21 @@ async fn fetch_station_resolution(
     Ok(authenticated_resolution)
 }
 
-/// Resolve a receipt key from the history anchored by the accepted Station
-/// enrollment. Never follow a locator supplied by an unverified receipt.
-pub(crate) async fn verify_status_receipt(
+/// Load one enrollment-pinned history for a read. Each signature still
+/// selects its own authorized key at the original signing instant.
+pub(super) async fn pinned_station_history(
     http_client: &reqwest::Client,
     target: &StationConfig,
     enrollment: &StationTrustEnrollment,
-    receipt: &arkret_models_kernel::account_status::AccountStatusReceipt,
-) -> anyhow::Result<arkret_models_identity::W3cDidDocument> {
+    expected: &DidCoreId,
+) -> anyhow::Result<AuthenticatedServiceResolution> {
     anyhow::ensure!(
         enrollment.name == target.name
-            && enrollment.service_id == receipt.receiver_id
+            && &enrollment.service_id == expected
             && canonical_endpoint_key(&target.endpoint).as_ref()
                 == Some(&enrollment.canonical_endpoint)
             && effective_audience_shared(target).as_ref() == Some(&enrollment.service_id),
-        "account-status receiver differs from its trusted Station enrollment"
+        "receipt signer differs from its trusted Station enrollment"
     );
     let resolution = fetch_station_resolution(
         http_client,
@@ -734,12 +734,25 @@ pub(crate) async fn verify_status_receipt(
     .await?;
     let boundary = resolution.method_history_evidence.boundary();
     anyhow::ensure!(
-        resolution.service_kind == ServiceKind::Station.as_str()
+        resolution.service_id == enrollment.service_id
+            && resolution.service_kind == ServiceKind::Station.as_str()
             && resolution.normalized_did_document.id == enrollment.did
             && boundary.to_method_history_head == enrollment.method_history_head
             && boundary.to_version_id == enrollment.version_id,
-        "account-status receiver history differs from the verified Station pin"
+        "receipt signer history differs from the verified Station pin"
     );
+    Ok(resolution)
+}
+
+/// Never follow a locator supplied by an unverified receipt.
+pub(crate) async fn verify_status_receipt(
+    http_client: &reqwest::Client,
+    target: &StationConfig,
+    enrollment: &StationTrustEnrollment,
+    receipt: &arkret_models_kernel::account_status::AccountStatusReceipt,
+) -> anyhow::Result<arkret_models_identity::W3cDidDocument> {
+    let resolution =
+        pinned_station_history(http_client, target, enrollment, &receipt.receiver_id).await?;
     let document = arkret_identity::authenticated_service_document_at(
         &resolution,
         &enrollment.service_id,

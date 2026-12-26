@@ -1,13 +1,17 @@
+use std::collections::HashMap;
+
+use arkret_models_identity::{AuthenticatedServiceResolution, W3cDidDocument};
 use arkret_models_kernel::governance::erasure::{
     ErasureReceipt, ErasureReceiptPackage, ErasureReceiptProof,
 };
-use arkret_wire::DidCoreId;
+use arkret_wire::{Did, DidCoreId};
 use coauth_config::ArkretConfig;
-use coauth_data::{BoxRepository, UrlBuilder};
+use coauth_data::{BoxRepository, RepositoryAccess, UrlBuilder};
 use coauth_keyring::Keyring;
 use thiserror::Error;
 
 use crate::services::did_resolver::{DidResolveError, DidResolverService};
+use crate::services::station_trust::{effective_audience_shared, pinned_station_history};
 
 #[derive(Debug, Error)]
 pub enum ErasureReceiptVerificationError {
@@ -33,10 +37,83 @@ fn is_issuer_proof_candidate(proof: &ErasureReceiptProof, issuer_id: &DidCoreId)
         .is_ok_and(|controller_id| controller_id == *issuer_id)
 }
 
+fn unavailable(error: impl std::fmt::Display) -> ErasureReceiptVerificationError {
+    ErasureReceiptVerificationError::ResolverNotAuthorityGrade(error.to_string())
+}
+
+async fn enrolled_history(
+    http_client: &reqwest::Client,
+    config: &ArkretConfig,
+    repo: &mut BoxRepository,
+    signer: &DidCoreId,
+) -> Result<Option<AuthenticatedServiceResolution>, ErasureReceiptVerificationError> {
+    for target in &config.stations {
+        let enrollment = repo
+            .station_trust()
+            .find_by_name(&target.name)
+            .await
+            .map_err(unavailable)?;
+        let pinned = effective_audience_shared(target).as_ref() == Some(signer);
+        if !pinned
+            && !enrollment
+                .as_ref()
+                .is_some_and(|row| &row.service_id == signer)
+        {
+            continue;
+        }
+        // A stale or conflicting enrollment may never fall through to the
+        // external resolver and silently replace the accepted Station pin.
+        let enrollment =
+            enrollment.ok_or_else(|| unavailable("missing receipt signer enrollment"))?;
+        return pinned_station_history(http_client, target, &enrollment, signer)
+            .await
+            .map(Some)
+            .map_err(unavailable);
+    }
+    Ok(None)
+}
+
+fn verify_proof(
+    proof: &ErasureReceiptProof,
+    payload: &[u8],
+    controller: &Did,
+    document: &W3cDidDocument,
+) -> Result<(), ErasureReceiptVerificationError> {
+    if crate::handlers::arkret::did_document_verification_methods(document).is_empty() {
+        return Err(ErasureReceiptVerificationError::NoVerificationMethod);
+    }
+    arkret_identity::verify_native_with_document_relationship(
+        payload,
+        &proof.signature,
+        &proof.verification_method,
+        controller,
+        document,
+        arkret_identity::DidVerificationRelationship::AssertionMethod,
+    )
+    .map_err(|_| ErasureReceiptVerificationError::NoValidIssuerProof)
+}
+
+fn verify_station_proof(
+    history: &AuthenticatedServiceResolution,
+    receipt: &ErasureReceipt,
+    proof: &ErasureReceiptProof,
+    payload: &[u8],
+    controller: &Did,
+    signer: &DidCoreId,
+) -> Result<(), ErasureReceiptVerificationError> {
+    let document = arkret_identity::authenticated_service_document_at(
+        history,
+        signer,
+        receipt.issued_at.unwrap_or(receipt.completed_at),
+    )
+    .map_err(unavailable)?;
+    verify_proof(proof, payload, controller, &document)
+}
+
 /// Verify a `ak.schema.erasure_receipt.v1` receipt before accepting it as a
 /// completed erasure proof.
 #[allow(clippy::too_many_arguments)]
-pub async fn verify_erasure_receipt(
+async fn verify_erasure_receipt(
     http_client: &reqwest::Client,
     url_builder: &UrlBuilder,
     arkret_config: &ArkretConfig,
@@ -44,6 +121,7 @@ pub async fn verify_erasure_receipt(
     repo: &mut BoxRepository,
     did_resolver: &dyn DidResolverService,
     binding_store: &crate::services::did_binding::DurableVerifiedDidBindingStore,
+    histories: &mut HashMap<DidCoreId, AuthenticatedServiceResolution>,
     receipt: &ErasureReceipt,
     now: arkret_canonical::Timestamp,
 ) -> Result<(), ErasureReceiptVerificationError> {
@@ -53,21 +131,45 @@ pub async fn verify_erasure_receipt(
     // Reject proofs whose verification method cannot name this exact issuer
     // before authority resolution. Besides avoiding needless resolution, this
     // keeps foreign or unsupported DID-method proofs on a zero-effect path.
-    if !receipt
+    let (issuer, additional): (Vec<_>, Vec<_>) = receipt
         .proofs
         .iter()
-        .any(|proof| is_issuer_proof_candidate(proof, &receipt.issuer_id))
-    {
+        .partition(|proof| is_issuer_proof_candidate(proof, &receipt.issuer_id));
+    if issuer.is_empty() {
         return Err(ErasureReceiptVerificationError::NoValidIssuerProof);
     }
 
     // Every co-signer must independently authenticate the same immutable bytes.
-    for proof in &receipt.proofs {
+    for proof in issuer.into_iter().chain(additional) {
         let controller =
             arkret_identity::verification_method_did(proof.verification_method.as_str())
                 .map_err(|_| ErasureReceiptVerificationError::NoValidIssuerProof)?;
         let controller_id = arkret_identifiers::project_did_to_core_id(&controller)
             .map_err(|_| ErasureReceiptVerificationError::NoValidIssuerProof)?;
+        if let std::collections::hash_map::Entry::Vacant(entry) =
+            histories.entry(controller_id.clone())
+            && let Some(history) =
+                enrolled_history(http_client, arkret_config, repo, &controller_id).await?
+        {
+            entry.insert(history);
+        }
+        if let Some(history) = histories.get(&controller_id) {
+            verify_station_proof(
+                history,
+                receipt,
+                proof,
+                &proof_payload,
+                &controller,
+                &controller_id,
+            )?;
+            continue;
+        }
+
+        // Non-enrolled controllers require a fresh independent binding.
+        // A mutable current-only DID document cannot prove key tenure.
+        if !matches!(controller.method(), "webvh" | "key") {
+            return Err(unavailable("receipt signer has no verifiable history"));
+        }
         let resolution = crate::services::did_binding::authority_document(
             http_client,
             url_builder,
@@ -76,37 +178,33 @@ pub async fn verify_erasure_receipt(
             repo,
             did_resolver,
             binding_store,
-            controller_id.as_str(),
+            controller.as_str(),
             arkret_identity::DidBindingPurpose::Issuer,
             crate::services::did_binding::high_risk_freshness(),
             now,
         )
         .await
-        .map_err(|error| {
-            ErasureReceiptVerificationError::ResolverNotAuthorityGrade(error.to_string())
-        })?;
-        let verification_methods =
-            crate::handlers::arkret::did_document_verification_methods(&resolution.document);
-        if verification_methods.is_empty() {
-            return Err(ErasureReceiptVerificationError::NoVerificationMethod);
-        }
-
-        arkret_identity::verify_native_with_document_relationship(
-            &proof_payload,
-            &proof.signature,
-            &proof.verification_method,
-            &controller,
-            &resolution.document,
-            arkret_identity::DidVerificationRelationship::AssertionMethod,
-        )
-        .map_err(|_| ErasureReceiptVerificationError::NoValidIssuerProof)?;
+        .map_err(unavailable)?;
+        let document = if controller.method() == "webvh" {
+            crate::services::did_resolver::resolve_verified_webvh_service_document_at_from_current(
+                http_client,
+                did_resolver.resolver_egress_policy(),
+                &resolution.document.id,
+                &controller,
+                receipt.issued_at.unwrap_or(receipt.completed_at),
+            )
+            .await?
+        } else {
+            resolution.document
+        };
+        verify_proof(proof, &proof_payload, &controller, &document)?;
     }
     Ok(())
 }
 
 /// Authenticate the peer receipt and all signed verification linkage.
 #[allow(clippy::too_many_arguments)]
-pub async fn verify_erasure_receipt_package(
+pub(super) async fn verify_erasure_receipt_package(
     http_client: &reqwest::Client,
     url_builder: &UrlBuilder,
     arkret_config: &ArkretConfig,
@@ -114,6 +212,7 @@ pub async fn verify_erasure_receipt_package(
     repo: &mut BoxRepository,
     did_resolver: &dyn DidResolverService,
     binding_store: &crate::services::did_binding::DurableVerifiedDidBindingStore,
+    histories: &mut HashMap<DidCoreId, AuthenticatedServiceResolution>,
     package: &ErasureReceiptPackage,
     now: arkret_canonical::Timestamp,
 ) -> Result<(), ErasureReceiptVerificationError> {
@@ -126,6 +225,7 @@ pub async fn verify_erasure_receipt_package(
         repo,
         did_resolver,
         binding_store,
+        histories,
         &package.receipt,
         now,
     )
@@ -145,6 +245,133 @@ mod tests {
             verification_method: DidUrl::new(verification_method).expect("test DID URL"),
             signature: "A".repeat(86),
         }
+    }
+
+    #[test]
+    fn station_receipt_selects_the_issuer_key_at_issuance_across_rotation() {
+        use arkret_canonical::Timestamp;
+        use arkret_models_kernel::governance::erasure::{
+            ErasureAttemptOutcome, ErasureReceipt, ErasureScope, ErasureStorageBoundary,
+            ErasureSubject, ErasureSubjectKind,
+        };
+        use arkret_signatures::webvh::{
+            ServiceInceptionInput, ServiceRotationInput,
+            prepare_service_inception_with_did_key_seed, prepare_service_rotation,
+        };
+        use ed25519_dalek::{Signer as _, SigningKey};
+        use rand_core_10::SeedableRng as _;
+
+        let at = |second| Timestamp::from_utc_calendar(2026, 8, 18, 0, 0, second).unwrap();
+        let key = |seed| SigningKey::from_bytes(&[seed; 32]);
+        let public = |seed| {
+            arkret_canonical::ed25519_pubkey_to_did_key_multibase(
+                key(seed).verifying_key().as_bytes(),
+            )
+        };
+        let inception = prepare_service_inception_with_did_key_seed(
+            &mut rand_chacha_10::ChaCha20Rng::from_seed([31; 32]),
+            &ServiceInceptionInput {
+                principal_endpoint: &"https://receipt-home.example/".parse().unwrap(),
+                local_id: "service",
+                also_known_as: &[],
+                version_created_at: at(1),
+                did_key_fragment: Some("station-signing"),
+            },
+            &[32; 32],
+        )
+        .unwrap();
+        let controller = Did::new(inception.did.clone()).unwrap();
+        let issuer = arkret_wire::project_did_to_core_id(&controller).unwrap();
+        let mut current = inception.log_entry["state"].clone();
+        let method = current["verificationMethod"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|method| method["id"] == inception.did_key_id)
+            .unwrap();
+        method["publicKeyMultibase"] = serde_json::json!(public(33));
+        let rotation = prepare_service_rotation(&ServiceRotationInput {
+            did: &inception.did,
+            previous_entries: std::slice::from_ref(&inception.log_entry),
+            state: &current,
+            current_update_seed: &inception.next_update_key_seed,
+            next_update_public_key_multibase: &public(34),
+            version_created_at: at(10),
+        })
+        .unwrap();
+        let history = arkret_identity::build_authenticated_webvh_service_resolution(
+            issuer.clone(),
+            "station".into(),
+            serde_json::from_value(current).unwrap(),
+            vec![inception.log_entry.clone(), rotation.log_entry],
+            vec![],
+            at(20),
+        )
+        .unwrap();
+        let mut receipt = ErasureReceipt {
+            schema: ErasureReceipt::SCHEMA.into(),
+            receipt_id: "ak:receipt:0196419b-0000-7000-8000-000000000101".into(),
+            trigger: arkret_models_kernel::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord {
+                account_status_record_id: "ak:account_status_record:Ae6YFfDokA1FLUx_l-MhAbSvTvoys2ZpRPmqFwrWjd9g".parse().unwrap(),
+            },
+            issuer_id: issuer.clone(),
+            subject: ErasureSubject {
+                kind: ErasureSubjectKind::Principal,
+                subject_ref: "ak:did_core:web:alice.example".into(),
+            },
+            applicable_storage_boundaries: vec![ErasureStorageBoundary::AccountPrivateStore],
+            scope: Some(ErasureScope {
+                storage_boundary: ErasureStorageBoundary::AccountPrivateStore,
+                realm_id: None, target_refs: None, retention_policy_id: None, service_scope: None,
+            }),
+            outcome: ErasureAttemptOutcome::Completed,
+            supersedes_receipt_id: None,
+            erased_classes: Some(vec![]),
+            verification_linkage: None,
+            legal_hold_ref: None,
+            completed_at: at(5),
+            issued_at: None,
+            proofs: vec![proof(&inception.did_key_id)],
+        };
+        let sign = |receipt: &mut ErasureReceipt, seed| {
+            let payload = receipt.canonical_proof_input().unwrap();
+            receipt.proofs[0].signature =
+                arkret_canonical::base64url_encode(key(seed).sign(&payload).to_bytes());
+        };
+        let verify = |receipt: &ErasureReceipt| {
+            super::verify_station_proof(
+                &history,
+                receipt,
+                &receipt.proofs[0],
+                &receipt.canonical_proof_input().unwrap(),
+                &controller,
+                &issuer,
+            )
+        };
+        sign(&mut receipt, 32);
+        verify(&receipt).expect("the original assertion key is valid before rotation");
+        sign(&mut receipt, 33);
+        assert!(
+            verify(&receipt).is_err(),
+            "a current key cannot backdate a proof"
+        );
+        receipt.issued_at = Some(at(10));
+        sign(&mut receipt, 32);
+        assert!(
+            verify(&receipt).is_err(),
+            "the previous key expired at rotation"
+        );
+        sign(&mut receipt, 33);
+        verify(&receipt).expect("explicit issued_at overrides completed_at");
+        receipt.subject.subject_ref = "ak:did_core:web:bob.example".into();
+        assert!(
+            verify(&receipt).is_err(),
+            "the original subject must stay bound"
+        );
+        receipt.issued_at = None;
+        receipt.completed_at = at(0);
+        sign(&mut receipt, 32);
+        assert!(verify(&receipt).is_err(), "no key existed before inception");
     }
 
     #[test]
