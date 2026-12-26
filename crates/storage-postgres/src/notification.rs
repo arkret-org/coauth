@@ -1010,9 +1010,7 @@ fn parse_event_kind(
         "request_scheduled" => Ok(NotificationEventKind::RequestScheduled),
         "delivery_queued" => Ok(NotificationEventKind::DeliveryQueued),
         "delivery_reserved" => Ok(NotificationEventKind::DeliveryReserved),
-        "delivery_send_started" | "delivery_sending" => {
-            Ok(NotificationEventKind::DeliverySendStarted)
-        }
+        "delivery_send_started" => Ok(NotificationEventKind::DeliverySendStarted),
         "delivery_accepted" => Ok(NotificationEventKind::DeliveryAccepted),
         "delivery_outcome_unknown" => Ok(NotificationEventKind::DeliveryOutcomeUnknown),
         "delivery_delivered" => Ok(NotificationEventKind::DeliveryDelivered),
@@ -1025,6 +1023,17 @@ fn parse_event_kind(
             .column("kind")
             .row(row)),
     }
+}
+
+#[test]
+fn delivery_send_started_round_trips_only_under_its_current_name() {
+    let name = event_kind_to_db(NotificationEventKind::DeliverySendStarted);
+    assert_eq!(name, "delivery_send_started");
+    assert!(matches!(
+        parse_event_kind(name, Ulid::nil()),
+        Ok(NotificationEventKind::DeliverySendStarted)
+    ));
+    assert!(parse_event_kind("delivery_sending", Ulid::nil()).is_err());
 }
 
 fn deserialize_json<T>(

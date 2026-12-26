@@ -1230,16 +1230,6 @@ impl RunnableJob for DispatchNotificationJob {
                         .await
                 }
             },
-            Self::EmailAuthenticationCode {
-                user_email_authentication_id,
-                language,
-            } => {
-                send_email_authentication_code(state, *user_email_authentication_id, language).await
-            }
-            Self::SmsAuthenticationCode {
-                user_phone_authentication_id,
-                language,
-            } => send_sms_authentication_code(state, *user_phone_authentication_id, language).await,
             Self::AccountRecovery {
                 user_recovery_session_id,
             } => send_account_recovery(state, *user_recovery_session_id).await,

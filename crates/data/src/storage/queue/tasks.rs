@@ -19,22 +19,6 @@ pub enum DispatchNotificationJob {
         language: String,
     },
 
-    /// Send an email verification code.
-    EmailAuthenticationCode {
-        /// The email authentication session to send the code for.
-        user_email_authentication_id: Ulid,
-        /// The language to use for the email.
-        language: String,
-    },
-
-    /// Send an SMS verification code.
-    SmsAuthenticationCode {
-        /// The phone authentication session to send the code for.
-        user_phone_authentication_id: Ulid,
-        /// The language to use for the SMS.
-        language: String,
-    },
-
     /// Send account recovery emails for a recovery session.
     AccountRecovery {
         /// The recovery session for which to send recovery emails.
