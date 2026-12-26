@@ -619,12 +619,25 @@ pub(crate) async fn send_with_policy<F>(
 where
     F: Fn() -> reqwest::RequestBuilder,
 {
+    try_send_with_policy(policy, || Ok(build_request())).await
+}
+
+/// Rebuild per-attempt credentials after the retry delay. A signing failure
+/// stops dispatch immediately, even after an ambiguous transport result.
+pub(crate) async fn try_send_with_policy<F, E>(
+    policy: OutboundRequestPolicy,
+    build_request: F,
+) -> Result<reqwest::Response, E>
+where
+    F: Fn() -> Result<reqwest::RequestBuilder, E>,
+    E: From<reqwest::Error>,
+{
     let max_attempt_count = policy.max_attempt_count();
     let mut schedule = RetrySchedule::from_policy(policy.retry)
         .with_jitter(policy.retry.jitter_ratio(), retry_jitter_seed());
     let mut had_prior_ambiguous_result = false;
     for attempt in 1..max_attempt_count {
-        let result = build_request().timeout(policy.timeout).send_traced().await;
+        let result = build_request()?.timeout(policy.timeout).send_traced().await;
         match result {
             Ok(mut response) => {
                 let status = response.status();
@@ -656,12 +669,12 @@ where
             }
             Err(error) => {
                 record_terminal_error(policy, reqwest_error_type(&error), None);
-                return Err(error);
+                return Err(error.into());
             }
         }
     }
 
-    let result = build_request().timeout(policy.timeout).send_traced().await;
+    let result = build_request()?.timeout(policy.timeout).send_traced().await;
     match result {
         Ok(mut response) => {
             response.extensions_mut().insert(OutboundAttemptHistory {
@@ -678,7 +691,7 @@ where
         }
         Err(error) => {
             record_terminal_error(policy, reqwest_error_type(&error), None);
-            Err(error)
+            Err(error.into())
         }
     }
 }

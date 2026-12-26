@@ -2,7 +2,6 @@ pub(crate) mod account_handoff;
 pub mod account_status_publication;
 pub mod authority_signer;
 pub mod captcha;
-pub mod coland_webvh;
 pub mod device_revoke;
 pub mod did_binding;
 pub mod did_binding_proof;

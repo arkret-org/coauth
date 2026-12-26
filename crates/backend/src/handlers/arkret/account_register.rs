@@ -38,8 +38,9 @@ use crate::handlers::{make_clock, make_rng};
 use crate::services::account_status_publication::{
     author_and_enqueue_transition, validate_transition_plan,
 };
-use crate::services::coland_webvh;
-use crate::services::peer_protocol_client::{InternalAuthorityChannel, PeerProtocolClientError};
+use crate::services::peer_protocol_client::{
+    InternalAuthorityChannel, PeerProtocolClient, PeerProtocolClientError,
+};
 use crate::services::session_grant::{
     HumanGrantIssuance, IssuanceCommit, SessionGrantIssuanceSeed, commit_session_grant_issuance,
     issue_session_grant_for_audience,
@@ -438,12 +439,13 @@ pub async fn account_register_endpoint(
                 repo.save().await?;
                 (IdentityCreationOperationStatus::Accepted, evidence)
             } else {
-                let outcome = coland_webvh::submit_did_operation(
+                let outcome = PeerProtocolClient::new_for_owning_station(
+                    &depot.arkret_config()?,
                     &depot.http_client()?,
-                    &station.endpoint,
-                    station.bearer.as_deref(),
-                    registration_did_operation,
+                    &keyring,
                 )
+                .map_err(map_did_operation_error)?
+                .submit_did_operation(registration_did_operation)
                 .await
                 .map_err(map_did_operation_error)?;
                 outcome
@@ -1108,7 +1110,6 @@ fn canonical_register_request_digest(
 struct StationTarget {
     endpoint: url::Url,
     service_id: arkret_identifiers::DidCoreId,
-    bearer: Option<String>,
     internal_authority_shared_secret: Option<String>,
 }
 
@@ -1183,12 +1184,6 @@ fn station_target(depot: &Depot, audience: &str) -> Result<StationTarget, Arkret
     Ok(StationTarget {
         endpoint: server.endpoint.clone(),
         service_id,
-        bearer: server
-            .embedded_webvh_registration_bearer
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(ToOwned::to_owned),
         internal_authority_shared_secret: server
             .internal_authority_shared_secret()
             .map(ToOwned::to_owned),
@@ -1220,15 +1215,22 @@ fn validate_initial_session_request(
     Ok(())
 }
 
-fn map_did_operation_error(error: coland_webvh::ColandWebvhError) -> ArkretRouteError {
-    if let coland_webvh::ColandWebvhError::SubmitRejected { status, ref body } = error {
+fn map_did_operation_error(error: PeerProtocolClientError) -> ArkretRouteError {
+    if let PeerProtocolClientError::Status {
+        status,
+        ref problem,
+    } = error
+    {
         let relation = arkret_wire::coordination_relation_descriptor(
             arkret_wire::CoordinationRelation::AccountAuthorityDidInceptionPublish,
         );
         for rule in relation.error_translations {
             if rule.sub_operation == "ak.root.identity.did_operation.command.submit.v1"
                 && rule.downstream_http_status == status
-                && (status == 429 || body.contains(rule.downstream_error_code))
+                && (status == 429
+                    || problem
+                        .as_ref()
+                        .is_some_and(|problem| problem.code() == rule.downstream_error_code))
             {
                 let message = format!("principal registry rejected identity creation: {error}");
                 return match (rule.entry_http_status, rule.entry_error_code) {

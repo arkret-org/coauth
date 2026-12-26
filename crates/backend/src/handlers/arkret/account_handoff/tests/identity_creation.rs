@@ -692,6 +692,18 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     let registry_bodies_for_mock = registry_bodies.clone();
     Mock::given(method("POST"))
         .and(path("/_arkret/root/identity/did-operations"))
+        .and(wiremock::matchers::header(
+            "source-service-id",
+            REGISTRATION_STATION_ID,
+        ))
+        .and(wiremock::matchers::header(
+            "destination-service-id",
+            REGISTRATION_STATION_ID,
+        ))
+        .and(wiremock::matchers::header_exists("signature-input"))
+        .and(wiremock::matchers::header_exists("signature"))
+        .and(wiremock::matchers::header_exists("content-digest"))
+        .and(|request: &wiremock::Request| !request.headers.contains_key("authorization"))
         .respond_with(move |request: &wiremock::Request| {
             registry_bodies_for_mock
                 .lock()

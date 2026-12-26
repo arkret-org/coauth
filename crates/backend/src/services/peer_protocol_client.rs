@@ -9,6 +9,7 @@ use std::time::Duration;
 use arkret_canonical::canonical_json_bytes;
 use arkret_models_collaboration::agent_operations::{AgentGetResponseBody, AgentIssuerView};
 use arkret_models_crypto::http_bodies::KeyPackagesClaimServiceBinding;
+use arkret_models_identity::{DidOperationSubmitRequestBody, DidOperationSubmitResponseBody};
 use arkret_models_kernel::account_lifecycle::{
     AccountStatusPublicationRequestBody, AccountStatusPublicationResponseBody,
 };
@@ -67,6 +68,12 @@ pub enum PeerProtocolClientError {
     /// configured. Never a reason to guess the peer or call anonymously.
     #[error("deployment-internal authenticated channel is not configured: {0}")]
     InternalChannelNotConfigured(String),
+}
+
+impl From<reqwest::Error> for PeerProtocolClientError {
+    fn from(error: reqwest::Error) -> Self {
+        Self::Http(error.to_string())
+    }
 }
 
 pub struct PeerProtocolClient<'a> {
@@ -168,6 +175,22 @@ impl<'a> PeerProtocolClient<'a> {
             },
             source_trust_domain,
         )
+    }
+
+    /// Forward the original client-signed operation under the owning
+    /// Station's delegated Account Authority HTTP signature.
+    pub async fn submit_did_operation(
+        &self,
+        request: &DidOperationSubmitRequestBody,
+    ) -> Result<DidOperationSubmitResponseBody, PeerProtocolClientError> {
+        self.post_json(
+            "identity_submit_did_operation",
+            self.join_absolute("/_arkret/root/identity/did-operations")?,
+            ServiceOperationId::ROOT_IDENTITY_DID_OPERATION_COMMAND_SUBMIT_V1,
+            request,
+            None,
+        )
+        .await
     }
 
     /// Deliver one exact account-status publication through its dedicated
@@ -284,17 +307,29 @@ impl<'a> PeerProtocolClient<'a> {
         idempotency_key: Option<&str>,
     ) -> Result<R, PeerProtocolClientError> {
         let method = if body.is_some() { "POST" } else { "GET" };
+        let policy = outbound_http::coland_policy(policy_name);
+        let policy =
+            if operation_id == ServiceOperationId::ROOT_IDENTITY_DID_OPERATION_COMMAND_SUBMIT_V1 {
+                // Preserve registration's bounded transport retry and timeout.
+                policy.with_timeout(Duration::from_secs(15))
+            } else {
+                policy
+                    .with_timeout(Duration::from_secs(5))
+                    .with_max_attempts(1)
+            };
         let mut attempts = 0;
         loop {
-            let signed =
-                self.signed_request(method, &url, operation_id, body.as_deref(), idempotency_key)?;
             // A peer can consume the nonce even if it later returns 503.
-            // Only the outer signature-window branch may create another request.
-            let response = outbound_http::send_with_policy(
-                outbound_http::coland_policy(policy_name)
-                    .with_timeout(Duration::from_secs(5))
-                    .with_max_attempts(1),
-                || {
+            let response = outbound_http::try_send_with_policy(
+                policy,
+                || -> Result<_, PeerProtocolClientError> {
+                    let signed = self.signed_request(
+                        method,
+                        &url,
+                        operation_id,
+                        body.as_deref(),
+                        idempotency_key,
+                    )?;
                     let mut request = if let Some(bytes) = &body {
                         self.http_client
                             .post(url.clone())
@@ -306,11 +341,10 @@ impl<'a> PeerProtocolClient<'a> {
                     for (name, value) in &signed.headers {
                         request = request.header(name.as_str(), value.as_str());
                     }
-                    request
+                    Ok(request)
                 },
             )
-            .await
-            .map_err(|error| PeerProtocolClientError::Http(error.to_string()))?;
+            .await?;
             let ambiguous = response
                 .extensions()
                 .get::<outbound_http::OutboundAttemptHistory>()
@@ -645,6 +679,82 @@ mod tests {
 
     fn trust_domain() -> arkret_identifiers::TrustDomainId {
         arkret_identifiers::TrustDomainId::new("ak:trust_domain:auth.example".to_owned()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn did_operation_transport_retry_resigns_the_same_client_operation() {
+        use arkret_models_identity::{DidMethodName, DidOperationSubmitStatus};
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let client = reqwest::Client::new();
+        let keyring = test_keyring();
+        let mut target = station(Url::parse(&server.uri()).unwrap());
+        target.embedded_webvh_registration_bearer = Some("obsolete".into());
+        let peer = PeerProtocolClient::new(
+            &target,
+            &client,
+            &keyring,
+            source_did(),
+            peer_identity(),
+            trust_domain(),
+        )
+        .unwrap();
+        let body = DidOperationSubmitRequestBody {
+            did: Did::new("did:webvh:z6mkfixture:local.host").unwrap(),
+            did_method: DidMethodName::Webvh,
+            sequence: Some(0),
+            previous_event_digest: None,
+            operation: Default::default(),
+        };
+        let route = "/_arkret/root/identity/did-operations";
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "status": "accepted",
+                "did": body.did,
+                "accepted_at": "2026-08-27T00:00:00.000Z",
+                "operation_ref": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let accepted = peer.submit_did_operation(&body).await.unwrap();
+        assert_eq!(accepted.status, DidOperationSubmitStatus::Accepted);
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(sent.len(), 2);
+        let canonical = canonical_json_bytes(&body).unwrap();
+        let digest = ContentDigest::compute(&canonical, ContentDigestAlgorithm::Sha256);
+        for request in &sent {
+            assert_eq!(request.body, canonical);
+            assert!(!request.headers.contains_key("authorization"));
+            assert_eq!(
+                request.headers["content-digest"],
+                digest.wire_value.as_str()
+            );
+            let input = request.headers["signature-input"].to_str().unwrap();
+            for covered in [
+                "source-service-id",
+                "destination-service-id",
+                "content-digest",
+                "did:web:auth.example#account-authority",
+            ] {
+                assert!(input.contains(covered));
+            }
+        }
+        assert_ne!(
+            sent[0].headers["signature-input"],
+            sent[1].headers["signature-input"]
+        );
+        assert_ne!(sent[0].headers["signature"], sent[1].headers["signature"]);
     }
 
     #[tokio::test]
