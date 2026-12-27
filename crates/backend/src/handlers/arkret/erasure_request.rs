@@ -789,8 +789,9 @@ pub async fn read_account_erasure(
     repo.cancel().await?;
     let now = make_clock().now();
     let stored = StoredApplication::load(&row.canonical_outcome, &holder, now)?;
+    let config = depot.arkret_config()?;
     if stored.application.request_id.as_str() != id
-        || stored.issuer_id != owning_station_id_for(&depot.arkret_config()?)
+        || stored.issuer_id != owning_station_id_for(&config)
     {
         return Err(ArkretRouteError::NotFound);
     }
@@ -850,9 +851,6 @@ pub async fn read_account_erasure(
         }
         receipts = verified_receipt_winners(receipts, &account.station_id, &stored.issuer_id)
             .map_err(|error| ArkretRouteError::Internal(error.into()))?;
-        // The owning Station's boundary reads do not attest convergence of
-        // the authority's frozen recipient set. Keep this application pending
-        // until the durable convergence ledger can establish that separately.
     }
     let now = make_clock().now();
     if now >= stored.application.retention_expires_at {
@@ -865,6 +863,7 @@ pub async fn read_account_erasure(
         affected_peer_snapshot,
         receipts,
         now,
+        config.erasure_propagation_window_ms,
     )?;
     if let Some(page) = next {
         let mut repo = depot.repo().await?;

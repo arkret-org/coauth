@@ -345,6 +345,12 @@ pub struct ArkretConfig {
     #[serde(with = "arkret_canonical::timestamp::duration_seconds::option")]
     pub erasure_request_max_auth_age: Option<SignedDuration>,
 
+    /// Account erasure feedback window after the authenticated home seal.
+    /// Omission uses the protocol default of seven days.
+    #[schemars(with = "Option<u64>", range(min = 1))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erasure_propagation_window_ms: Option<std::num::NonZeroU64>,
+
     /// Runtime-only PQ-hybrid TLS deployment probe outcome
     /// (`ARKRET_PQ_TLS_DEPLOYMENT_PROBE` or live startup probe).
     #[serde(skip)]
@@ -377,6 +383,7 @@ impl Default for ArkretConfig {
             allow_recovery_reactivation: false,
             allow_restricted_recovery_candidates: false,
             erasure_request_max_auth_age: None,
+            erasure_propagation_window_ms: None,
             pq_hybrid_tls_probe: PqHybridTlsProbeState::default(),
         }
     }
@@ -420,6 +427,7 @@ impl ArkretConfig {
             && self.admin_org_id.is_none()
             && !self.audit_signature_fail_closed
             && self.erasure_request_max_auth_age.is_none()
+            && self.erasure_propagation_window_ms.is_none()
     }
 
     /// Set of host names this deployment trusts as outbound

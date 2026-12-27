@@ -1381,7 +1381,7 @@
           "type": "boolean"
         },
         "erasure_request_max_auth_age": {
-          "description": "Fresh high-risk-action authentication ceiling, in seconds, for the\nself-service erasure entry point\n`ak.gate.account.command.request_erasure.v1`\n(`POST /_arkret/gate/account/erasure-requests`).\n\naccount-lifecycle.md §8.1 makes the Account Authority judge\nauthentication freshness locally from its own facts (recent login,\nWebAuthn, recovery key). This value is that deployment policy: the\ncaller's most recent local authentication must be at most this many\nseconds old. When omitted the deployment has no fresh high-risk\nauthentication policy, so every erasure request fails closed with\n`reauthentication_required` and zero writes.",
+          "description": "Fresh high-risk-action authentication ceiling, in seconds, for the\nself-service erasure entry point\n`ak.gate.account.erasure_request.command.create.v1`\n(`POST /_arkret/gate/account/erasure-requests`).\n\naccount-lifecycle.md §8.1 makes the Account Authority judge\nauthentication freshness locally from its own facts (recent login,\nWebAuthn, recovery key). This value is that deployment policy: the\ncaller's most recent local authentication must be at most this many\nseconds old. When omitted the deployment has no fresh high-risk\nauthentication policy, so every erasure request fails closed with\n`reauthentication_required` and zero writes.",
           "type": [
             "integer",
             "null"
@@ -1389,6 +1389,15 @@
           "format": "uint64",
           "minimum": 1,
           "maximum": 86400
+        },
+        "erasure_propagation_window_ms": {
+          "description": "Account erasure feedback window after the authenticated home seal.\nOmission uses the protocol default of seven days.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 1
         }
       },
       "additionalProperties": false
@@ -1476,8 +1485,13 @@
     },
     "PrincipalMethodConfig": {
       "description": "Principal DID method selected for coauth-managed principals.",
-      "type": "string",
-      "const": "did:webvh"
+      "oneOf": [
+        {
+          "description": "Use `did:webvh` principal DIDs.",
+          "type": "string",
+          "const": "did:webvh"
+        }
+      ]
     },
     "TelemetryConfig": {
       "description": "Observability and monitoring knobs",
@@ -4065,7 +4079,7 @@
       "type": "object",
       "properties": {
         "ttl": {
-          "description": "Duration (in seconds) after which an idle session is terminated",
+          "description": "SignedDuration (in seconds) after which an idle session is terminated",
           "type": "integer",
           "format": "uint64",
           "minimum": 600,

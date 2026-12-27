@@ -10,6 +10,8 @@ use coauth_data::erasure_request::ErasurePageHandle;
 
 use super::*;
 
+mod propagation;
+
 const DOMAIN: &[u8] = b"coauth.erasure.evidence.cursor.v1";
 // Server-side entry ceiling is independent of the protocol byte budget.
 const MAX_ITEMS: usize = 4096;
@@ -136,14 +138,31 @@ pub(super) fn page(
     seal: Option<AccountErasureHomeSeal>,
     receipts: Vec<ErasureReceipt>,
     now: Timestamp,
+    window: Option<std::num::NonZeroU64>,
 ) -> Result<(AccountErasureStatusResponseBody, Option<ErasurePageHandle>), ArkretRouteError> {
-    let evidence = AccountErasureEvidence::from_winners(
+    let mut evidence = AccountErasureEvidence::from_winners(
         stored.application.clone(),
         state,
         seal,
         receipts,
         &stored.issuer_id,
     )?;
+    if let Some(progress) = propagation::evaluate(&evidence, now, window) {
+        tracing::info!(
+            propagation_state = progress.state(),
+            pending_manifests = progress.manifests.len(),
+            missing_boundaries = progress.boundaries.len(),
+            timed_out = progress.timed_out(),
+            physical_completion = progress.completed,
+            "account erasure feedback projection"
+        );
+        if progress.completed {
+            evidence.erasure_state = ErasureState::Completed;
+            // The same independent coverage check used by offline readers
+            // must authorize a Completed cut before it can be paginated.
+            evidence.validate_coverage(&stored.issuer_id)?;
+        }
+    }
     let peers = evidence.peers;
     let receipts = evidence.receipts;
     let mut body = AccountErasureStatusResponseBody {
@@ -266,8 +285,16 @@ mod tests {
     #[test]
     fn continuation_survives_renewal_but_not_a_new_cut_or_holder() {
         let mut original = stored();
-        let (first, next) =
-            page(&original, None, ErasureState::Accepted, None, vec![], at(1)).unwrap();
+        let (first, next) = page(
+            &original,
+            None,
+            ErasureState::Accepted,
+            None,
+            vec![],
+            at(1),
+            None,
+        )
+        .unwrap();
         assert!(!first.has_more && first.next_cursor.is_none() && next.is_none());
         let wire = ServerCursor::new_at(at(1), 599_999).unwrap();
         let token = wire.encode().unwrap();
@@ -288,6 +315,7 @@ mod tests {
                 None,
                 vec![],
                 at(300_002),
+                None,
             )
             .unwrap_err(),
             StatusCode::CONFLICT,
@@ -339,16 +367,13 @@ mod tests {
             "cursor_expired",
         );
     }
-    #[test]
-    fn page_chain_keeps_frozen_manifest_across_recovery_and_invalidates_old_digest() {
+    fn home_seal(stored: &StoredApplication, count: usize) -> AccountErasureHomeSeal {
         use arkret_models_kernel::governance::erasure::{
             AccountErasureAffectedPeerEntry, AccountErasureAffectedPeerManifest as Manifest,
             AccountErasureAffectedPeerManifestProof, evidence_digest,
         };
         use ed25519_dalek::{Signer, SigningKey};
-        use rand_core::SeedableRng;
-        let stored = stored();
-        let peers = (0..MAX_ITEMS + 1)
+        let peers = (0..count)
             .map(|i| AccountErasureAffectedPeerEntry {
                 service_id: arkret_wire::DidCoreId::new(format!(
                     "ak:did_core:web:peer{i:05}.example"
@@ -385,7 +410,14 @@ mod tests {
             &key.sign(&manifest.canonical_proof_input().unwrap())
                 .to_bytes(),
         );
-        let seal = AccountErasureHomeSeal { peers, manifest };
+        AccountErasureHomeSeal { peers, manifest }
+    }
+
+    #[test]
+    fn page_chain_keeps_frozen_manifest_across_recovery_and_invalidates_old_digest() {
+        use rand_core::SeedableRng;
+        let stored = stored();
+        let seal = home_seal(&stored, MAX_ITEMS + 1);
         let read = |owner, cursor, now| {
             page(
                 owner,
@@ -394,6 +426,7 @@ mod tests {
                 Some(seal.clone()),
                 vec![],
                 now,
+                None,
             )
             .unwrap()
         };
@@ -430,6 +463,7 @@ mod tests {
                 None,
                 vec![],
                 at(300_004),
+                None,
             )
             .unwrap_err(),
             StatusCode::CONFLICT,
@@ -441,5 +475,140 @@ mod tests {
                 .peers,
             seal.peers
         );
+    }
+
+    #[test]
+    fn erasure_deadline_and_late_winners_govern_the_full_holder_cut() {
+        use ErasureAttemptOutcome::{
+            BlockedByLegalHold, Completed, NoApplicableBoundaries, PartiallyCompleted,
+        };
+        use ErasureStorageBoundary::{AccountPrivateStore, BlobStore, SearchIndex};
+        use arkret_models_kernel::events_payloads::event_wire::ErasureTrigger;
+        use arkret_models_kernel::governance::erasure::{
+            ErasureReceiptProof, ErasureScope, ErasureSubject, ErasureSubjectKind,
+        };
+
+        let stored = stored();
+        let seal = home_seal(&stored, 2);
+        let peer = &seal.peers[0].service_id;
+        let empty_peer = &seal.peers[1].service_id;
+        let home = &stored.issuer_id;
+        let cut = |receipts| {
+            let winners = verified_receipt_winners(receipts, home, home).unwrap();
+            AccountErasureEvidence::from_winners(
+                stored.application.clone(),
+                ErasureState::ErasurePending,
+                Some(seal.clone()),
+                winners,
+                home,
+            )
+            .unwrap()
+        };
+        let id = |n: u8| format!("ak:receipt:0196419b-0000-7000-8000-{n:012}");
+        let local = ErasureReceipt {
+            schema: ErasureReceipt::SCHEMA.into(),
+            receipt_id: id(1),
+            trigger: ErasureTrigger::AccountStatusRecord {
+                account_status_record_id: seal.manifest.account_status_record_id.clone(),
+            },
+            issuer_id: home.clone(),
+            subject: ErasureSubject {
+                kind: ErasureSubjectKind::Principal,
+                subject_ref: stored.application.account_id.principal_id.to_string(),
+            },
+            applicable_storage_boundaries: vec![AccountPrivateStore],
+            supersedes_receipt_id: None,
+            scope: Some(ErasureScope {
+                storage_boundary: AccountPrivateStore,
+                realm_id: None,
+                target_refs: None,
+                retention_policy_id: None,
+                service_scope: None,
+            }),
+            outcome: Completed,
+            erased_classes: Some(vec![]),
+            verification_linkage: None,
+            legal_hold_ref: None,
+            completed_at: at(2),
+            issued_at: None,
+            proofs: vec![ErasureReceiptProof {
+                verification_method: arkret_wire::DidUrl::new("did:web:home.example#issuer")
+                    .unwrap(),
+                signature: "projection-only".into(),
+            }],
+        };
+        let mut blob = local.clone();
+        blob.issuer_id = peer.clone();
+        blob.applicable_storage_boundaries = vec![BlobStore, SearchIndex];
+        blob.scope.as_mut().unwrap().storage_boundary = BlobStore;
+        let sparse = cut(vec![local.clone(), blob.clone()]);
+        let deadline = 1 + 7 * 86_400_000;
+        let waiting = propagation::evaluate(&sparse, at(deadline - 1), None).unwrap();
+        assert_eq!(waiting.state(), "waiting");
+        assert_eq!(waiting.timed_out(), 0);
+        let late = propagation::evaluate(&sparse, at(deadline), None).unwrap();
+        assert_eq!(late.state(), "incomplete");
+        assert_eq!(late.timed_out(), 2);
+        assert!(late.manifests.contains(empty_peer));
+        assert_eq!(late.boundaries, vec![(peer, SearchIndex)]);
+        let mut empty = local.clone();
+        empty.issuer_id = empty_peer.clone();
+        empty.outcome = NoApplicableBoundaries;
+        empty.scope = None;
+        empty.erased_classes = None;
+        empty.applicable_storage_boundaries.clear();
+        let mut entries = vec![local, blob.clone(), empty];
+        let window = std::num::NonZeroU64::new(10);
+        let remaining = cut(entries.clone());
+        let progress = propagation::evaluate(&remaining, at(11), window).unwrap();
+        assert_eq!(progress.timed_out(), 1);
+        assert_eq!(progress.boundaries, vec![(peer, SearchIndex)]);
+        let mut hold = blob;
+        hold.receipt_id = id(2);
+        hold.scope.as_mut().unwrap().storage_boundary = SearchIndex;
+        hold.outcome = BlockedByLegalHold;
+        hold.legal_hold_ref = Some(arkret_canonical::canonical_sha256(&"hold").unwrap());
+        hold.completed_at = at(15);
+        entries.push(hold.clone());
+        let blocked = cut(entries.clone());
+        let progress = propagation::evaluate(&blocked, at(15), window).unwrap();
+        assert_eq!(progress.state(), "converged");
+        assert_eq!(progress.timed_out(), 0);
+        assert!(!progress.completed);
+        let read = |rows| {
+            page(
+                &stored,
+                None,
+                ErasureState::ErasurePending,
+                Some(seal.clone()),
+                verified_receipt_winners(rows, home, home).unwrap(),
+                at(16),
+                window,
+            )
+            .unwrap()
+            .0
+        };
+        assert_eq!(
+            read(entries.clone()).erasure_state,
+            ErasureState::ErasurePending
+        );
+        let mut release = hold;
+        release.receipt_id = id(3);
+        release.supersedes_receipt_id = Some(id(2));
+        release.outcome = PartiallyCompleted;
+        release.legal_hold_ref = None;
+        entries.insert(0, release);
+        assert_eq!(
+            read(entries.clone()).erasure_state,
+            ErasureState::ErasurePending
+        );
+        entries[0].outcome = Completed;
+        let ready = read(entries.clone());
+        assert_eq!(ready.erasure_state, ErasureState::Completed);
+        assert_eq!(ready.receipts.len(), 4);
+        assert!(ready.receipts.contains(&entries[0]));
+        assert!(!ready.receipts.contains(entries.last().unwrap()));
+        entries.reverse();
+        assert_eq!(read(entries), ready);
     }
 }
