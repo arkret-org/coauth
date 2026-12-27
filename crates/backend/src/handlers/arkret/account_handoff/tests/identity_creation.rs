@@ -897,7 +897,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     assert_eq!(phase.state, "did_published");
     drop(conn);
     // A changed first-acceptance time on readback must stop recovery before PCR.
-    let attempts = pcr_calls.load(Ordering::SeqCst);
+    let attempts = AtomicUsize::load(&pcr_calls, Ordering::SeqCst);
     let changed_time = state
         .request(authenticated_request(
             REGISTER_PATH,
@@ -909,7 +909,7 @@ async fn identity_registration_http_recovery_keeps_exact_proof_and_does_not_repe
     changed_time.assert_status(StatusCode::CONFLICT);
     let problem: arkret_wire::Problem = changed_time.json();
     assert_eq!(problem.code(), "failed_precondition");
-    assert_eq!(pcr_calls.load(Ordering::SeqCst), attempts);
+    assert_eq!(AtomicUsize::load(&pcr_calls, Ordering::SeqCst), attempts);
     // Deliberately leave the subsequent account projection unavailable. Both
     // native identity effects must remain committed and never be reminted.
     let unavailable_projection = Mock::given(method("POST"))
