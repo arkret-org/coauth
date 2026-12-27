@@ -276,6 +276,7 @@ fn map_peer_gate_error(error: PeerProtocolClientError) -> ArkretRouteError {
                 arkret_wire::ReasonCode::DEVICE_REVOKED,
                 arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED,
                 arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
+                arkret_wire::ReasonCode::PROOF_INVALID,
             ]
             .into_iter()
             .find(|reason| {
@@ -550,6 +551,7 @@ mod tests {
             arkret_wire::ReasonCode::DEVICE_REVOKED,
             arkret_wire::ReasonCode::DEVICE_GENERATION_FENCED,
             arkret_wire::ReasonCode::DEVICE_UNAUTHORIZED,
+            arkret_wire::ReasonCode::PROOF_INVALID,
         ] {
             let problem = arkret_wire::Problem::from_code(reason, "native device refusal");
             let expected = problem.status;
