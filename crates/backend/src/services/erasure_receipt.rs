@@ -377,9 +377,13 @@ mod tests {
         // Re-sign every counterexample with the authorized key. Reject it
         // on the account evidence, not a stale signature or invalid shape.
         use arkret_models_kernel::governance::erasure::{
-            ErasureCommitInclusion, ErasureVerificationLinkage,
+            ErasureAuthorizationRef, ErasureVerificationLinkage,
         };
         let digest = receipt.canonical_payload_digest().unwrap();
+        let unrelated = arkret_wire::EventId::from_digest(
+            arkret_canonical::DigestSuite::Sha256,
+            [0x2c; 32],
+        );
         let empty = ErasureVerificationLinkage {
             retained_digests: None,
             commit_inclusion: None,
@@ -391,14 +395,18 @@ mod tests {
                 ..empty.clone()
             },
             ErasureVerificationLinkage {
-                commit_inclusion: Some(ErasureCommitInclusion {
-                    commit_ref: None,
-                    source_commit_ref: Some(digest.clone()),
+                commit_inclusion: Some(arkret_wire::CommittedEventRef {
+                    event_id: unrelated.clone(),
+                    commit_id: arkret_wire::StreamCommitId::from_digest([0x2d; 32]),
+                    stream_ref: arkret_wire::StreamRef::Realm {
+                        realm_id: arkret_wire::RealmId::from_event_id(&unrelated),
+                    },
+                    stream_position: 0,
                 }),
                 ..empty.clone()
             },
             ErasureVerificationLinkage {
-                redaction_authorization_ref: Some(receipt.receipt_id.clone()),
+                redaction_authorization_ref: Some(ErasureAuthorizationRef::Event(unrelated)),
                 ..empty
             },
         ] {
