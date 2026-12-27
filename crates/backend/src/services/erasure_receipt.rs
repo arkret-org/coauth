@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use arkret_models_identity::{AuthenticatedServiceResolution, W3cDidDocument};
 use arkret_models_kernel::governance::erasure::{
-    ErasureAttemptOutcome, ErasureReceipt, ErasureReceiptPackage, ErasureReceiptProof,
+    ErasureAttemptOutcome, ErasureAuthorizationRef, ErasureReceipt, ErasureReceiptPackage,
+    ErasureReceiptProof,
 };
 use arkret_wire::{Did, DidCoreId};
 use coauth_config::ArkretConfig;
@@ -216,7 +217,12 @@ fn verify_account_evidence(
                 .as_ref()
                 .is_some_and(|values| !values.is_empty())
                 || link.commit_inclusion.is_some()
-                || link.redaction_authorization_ref.is_some()
+                || link.redaction_authorization_ref.as_ref().is_some_and(|source| {
+                    !matches!((&receipt.trigger, source), (
+                        arkret_models_kernel::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord { account_status_record_id },
+                        ErasureAuthorizationRef::AccountStatusRecord(id),
+                    ) if id == account_status_record_id)
+                })
         })
     {
         return Err(ErasureReceiptVerificationError::UnverifiedAccountEvidence);
@@ -274,8 +280,8 @@ mod tests {
     fn station_receipt_selects_the_issuer_key_at_issuance_across_rotation() {
         use arkret_canonical::Timestamp;
         use arkret_models_kernel::governance::erasure::{
-            ErasureAttemptOutcome, ErasureReceipt, ErasureScope, ErasureStorageBoundary,
-            ErasureSubject, ErasureSubjectKind,
+            ErasureAttemptOutcome, ErasureAuthorizationRef, ErasureReceipt, ErasureScope,
+            ErasureStorageBoundary, ErasureSubject, ErasureSubjectKind,
         };
         use arkret_signatures::webvh::{
             ServiceInceptionInput, ServiceRotationInput,
@@ -376,19 +382,29 @@ mod tests {
         super::verify_account_evidence(&receipt).unwrap();
         // Re-sign every counterexample with the authorized key. Reject it
         // on the account evidence, not a stale signature or invalid shape.
-        use arkret_models_kernel::governance::erasure::{
-            ErasureAuthorizationRef, ErasureVerificationLinkage,
-        };
+        use arkret_models_kernel::governance::erasure::ErasureVerificationLinkage;
         let digest = receipt.canonical_payload_digest().unwrap();
-        let unrelated = arkret_wire::EventId::from_digest(
-            arkret_canonical::DigestSuite::Sha256,
-            [0x2c; 32],
-        );
+        let unrelated =
+            arkret_wire::EventId::from_digest(arkret_canonical::DigestSuite::Sha256, [0x2c; 32]);
         let empty = ErasureVerificationLinkage {
             retained_digests: None,
             commit_inclusion: None,
             redaction_authorization_ref: None,
         };
+        let arkret_models_kernel::events_payloads::event_wire::ErasureTrigger::AccountStatusRecord {
+            account_status_record_id,
+        } = &receipt.trigger else { panic!("account trigger required") };
+        let mut linked = receipt.clone();
+        linked.verification_linkage = Some(ErasureVerificationLinkage {
+            redaction_authorization_ref: Some(ErasureAuthorizationRef::AccountStatusRecord(
+                account_status_record_id.clone(),
+            )),
+            ..empty.clone()
+        });
+        sign(&mut linked, 32);
+        linked.validate_minimal().unwrap();
+        verify(&linked).unwrap();
+        super::verify_account_evidence(&linked).unwrap();
         for linkage in [
             ErasureVerificationLinkage {
                 retained_digests: Some(vec![digest.clone()]),
