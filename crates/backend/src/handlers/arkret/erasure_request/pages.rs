@@ -240,6 +240,8 @@ pub(super) fn page(
 
 #[cfg(test)]
 mod tests {
+    use rand_core::SeedableRng;
+
     use super::*;
 
     fn at(ms: i64) -> Timestamp {
@@ -415,7 +417,6 @@ mod tests {
 
     #[test]
     fn page_chain_keeps_frozen_manifest_across_recovery_and_invalidates_old_digest() {
-        use rand_core::SeedableRng;
         let stored = stored();
         let seal = home_seal(&stored, MAX_ITEMS + 1);
         let read = |owner, cursor, now| {
@@ -477,41 +478,21 @@ mod tests {
         );
     }
 
-    #[test]
-    fn erasure_deadline_and_late_winners_govern_the_full_holder_cut() {
-        use ErasureAttemptOutcome::{
-            BlockedByLegalHold, Completed, NoApplicableBoundaries, PartiallyCompleted,
-        };
-        use ErasureStorageBoundary::{AccountPrivateStore, BlobStore, SearchIndex};
+    fn local_receipt(stored: &StoredApplication, seal: &AccountErasureHomeSeal) -> ErasureReceipt {
+        use ErasureAttemptOutcome::Completed;
+        use ErasureStorageBoundary::AccountPrivateStore;
         use arkret_models_kernel::events_payloads::event_wire::ErasureTrigger;
         use arkret_models_kernel::governance::erasure::{
             ErasureReceiptProof, ErasureScope, ErasureSubject, ErasureSubjectKind,
         };
 
-        let stored = stored();
-        let seal = home_seal(&stored, 2);
-        let peer = &seal.peers[0].service_id;
-        let empty_peer = &seal.peers[1].service_id;
-        let home = &stored.issuer_id;
-        let cut = |receipts| {
-            let winners = verified_receipt_winners(receipts, home, home).unwrap();
-            AccountErasureEvidence::from_winners(
-                stored.application.clone(),
-                ErasureState::ErasurePending,
-                Some(seal.clone()),
-                winners,
-                home,
-            )
-            .unwrap()
-        };
-        let id = |n: u8| format!("ak:receipt:0196419b-0000-7000-8000-{n:012}");
-        let local = ErasureReceipt {
+        ErasureReceipt {
             schema: ErasureReceipt::SCHEMA.into(),
-            receipt_id: id(1),
+            receipt_id: "ak:receipt:0196419b-0000-7000-8000-000000000001".into(),
             trigger: ErasureTrigger::AccountStatusRecord {
                 account_status_record_id: seal.manifest.account_status_record_id.clone(),
             },
-            issuer_id: home.clone(),
+            issuer_id: stored.issuer_id.clone(),
             subject: ErasureSubject {
                 kind: ErasureSubjectKind::Principal,
                 subject_ref: stored.application.account_id.principal_id.to_string(),
@@ -536,7 +517,130 @@ mod tests {
                     .unwrap(),
                 signature: "projection-only".into(),
             }],
+        }
+    }
+
+    #[test]
+    fn byte_limit_splits_before_the_empty_peer_proof_and_survives_ticket_renewal() {
+        use ed25519_dalek::{Signer, SigningKey};
+
+        let stored = stored();
+        let seal = home_seal(&stored, 1);
+        let account = &stored.issuer_id;
+        let mut local = local_receipt(&stored, &seal);
+        local
+            .applicable_storage_boundaries
+            .push(ErasureStorageBoundary::BlobStore);
+        let mut blob = local.clone();
+        blob.receipt_id = "ak:receipt:0196419b-0000-7000-8000-000000000002".into();
+        blob.scope.as_mut().unwrap().storage_boundary = ErasureStorageBoundary::BlobStore;
+        let mut empty = local.clone();
+        empty.issuer_id = seal.peers[0].service_id.clone();
+        empty.proofs[0].verification_method =
+            arkret_wire::DidUrl::new("did:web:peer00000.example#issuer").unwrap();
+        empty.outcome = ErasureAttemptOutcome::NoApplicableBoundaries;
+        empty.applicable_storage_boundaries.clear();
+        empty.scope = None;
+        empty.erased_classes = None;
+        let receipts = |padding: usize| {
+            let mut rows = vec![local.clone(), blob.clone(), empty.clone()];
+            for (row, n) in rows[..2]
+                .iter_mut()
+                .zip([padding / 2, padding - padding / 2])
+            {
+                row.scope.as_mut().unwrap().service_scope = Some("x".repeat(n));
+            }
+            for row in &mut rows {
+                let key = SigningKey::from_bytes(if &row.issuer_id == account {
+                    &[7; 32]
+                } else {
+                    &[8; 32]
+                });
+                let proof = key.sign(&row.canonical_proof_input().unwrap());
+                row.proofs[0].signature = B64::encode_string(&proof.to_bytes());
+            }
+            verified_receipt_winners(rows, account, account).unwrap()
         };
+        let read = |owner, continuation, rows, now| {
+            page(
+                owner,
+                continuation,
+                ErasureState::ErasurePending,
+                Some(seal.clone()),
+                rows,
+                now,
+                None,
+            )
+            .unwrap()
+        };
+
+        // Both signed scopes grow one canonical byte per ASCII character.
+        // The digest and Ed25519 signature widths do not change.
+        let (sample, _) = read(&stored, None, receipts(2), at(3));
+        let fit = 2 + ERASURE_STATUS_MAX_PAGE_BYTES - canonical_json_bytes(&sample).unwrap().len();
+        let (exact, none) = read(&stored, None, receipts(fit), at(3));
+        assert_eq!(
+            canonical_json_bytes(&exact).unwrap().len(),
+            ERASURE_STATUS_MAX_PAGE_BYTES
+        );
+        assert!(none.is_none() && !exact.has_more && exact.next_cursor.is_none());
+        assert_eq!(exact.receipts.len(), 3);
+        drop(exact);
+
+        let winners = receipts(fit + 1);
+        let (first, handle) = read(&stored, None, winners.clone(), at(3));
+        assert!(first.has_more);
+        assert_eq!(first.peers, seal.peers);
+        assert_eq!(first.receipts, winners[..2]);
+        assert!(canonical_json_bytes(&first).unwrap().len() <= ERASURE_STATUS_MAX_PAGE_BYTES);
+        let bytes = canonical_json_bytes(&stored).unwrap();
+        let recovered = StoredApplication::load(&bytes, &stored.holder_jkt, at(300_003)).unwrap();
+        let mut rng = rand_chacha::ChaChaRng::seed_from_u64(27);
+        let refreshed = StoredApplication::load(&bytes, &stored.holder_jkt, at(300_003))
+            .unwrap()
+            .issue(at(300_003), &mut rng)
+            .unwrap();
+        recovered
+            .check(&refreshed.read_grant.erasure_status_token, at(300_004))
+            .unwrap();
+        let wire = decode(first.next_cursor.as_ref().unwrap().as_str(), at(300_004)).unwrap();
+        let cursor = resolve(&recovered, &wire, handle).unwrap();
+        let (last, tail) = read(&recovered, Some(cursor), winners.clone(), at(300_004));
+        assert!(tail.is_none() && !last.has_more && last.peers.is_empty());
+        assert_eq!(last.receipts, winners[2..]);
+        assert_eq!(
+            last.receipts[0].outcome,
+            ErasureAttemptOutcome::NoApplicableBoundaries
+        );
+        let joined = AccountErasureStatusResponseBody::assemble(vec![first, last]).unwrap();
+        joined.validate_coverage(account).unwrap();
+        assert_eq!(joined.receipts, winners);
+    }
+
+    #[test]
+    fn erasure_deadline_and_late_winners_govern_the_full_holder_cut() {
+        use ErasureAttemptOutcome::{
+            BlockedByLegalHold, Completed, NoApplicableBoundaries, PartiallyCompleted,
+        };
+        use ErasureStorageBoundary::{BlobStore, SearchIndex};
+        let stored = stored();
+        let seal = home_seal(&stored, 2);
+        let peer = &seal.peers[0].service_id;
+        let empty_peer = &seal.peers[1].service_id;
+        let home = &stored.issuer_id;
+        let cut = |receipts| {
+            let winners = verified_receipt_winners(receipts, home, home).unwrap();
+            AccountErasureEvidence::from_winners(
+                stored.application.clone(),
+                ErasureState::ErasurePending,
+                Some(seal.clone()),
+                winners,
+                home,
+            )
+            .unwrap()
+        };
+        let id = |n: u8| format!("ak:receipt:0196419b-0000-7000-8000-{n:012}");
+        let local = local_receipt(&stored, &seal);
         let mut blob = local.clone();
         blob.issuer_id = peer.clone();
         blob.applicable_storage_boundaries = vec![BlobStore, SearchIndex];
