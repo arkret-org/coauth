@@ -145,14 +145,12 @@ fn accept(
 }
 
 #[test]
-fn formal_admission_rejects_published_key_before_any_binding_state() {
+fn formal_admission_rejects_published_key_in_jwk_and_multibase_documents() {
     let seed: [u8; 32] = std::array::from_fn(|index| index as u8);
     let published = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key();
     let domain = trust_domain("auth.production");
     let policy = digest('b');
     let now = protocol_now();
-    let store = arkret_identity::InMemoryVerifiedDidBindingStore::new(8);
-
     for (did, key_id, multibase) in [
         (
             "did:web:live-one.example",
@@ -177,19 +175,6 @@ fn formal_admission_rejects_published_key_before_any_binding_state() {
         )
         .expect_err("published material must not produce an accepted binding");
         assert!(matches!(error, DidBindingError::TestSigningMaterialDenied));
-
-        let key = VerifiedDidBindingKey {
-            did: Did::new(did.to_owned()).unwrap(),
-            trust_domain: domain.clone(),
-            purpose: DidBindingPurpose::AccountBinding,
-            policy_digest: policy.clone(),
-            verification_method: None,
-        };
-        assert_eq!(
-            store.get(&key, now),
-            None,
-            "refusal must leave no cache state"
-        );
     }
 }
 
@@ -222,6 +207,106 @@ fn formal_admission_keeps_unlisted_key_on_the_ordinary_path() {
         verification_method: None,
     };
     assert!(store.get(&key, now).is_some());
+}
+
+// Risk-action and revocation approvals pass their verified resolution to this
+// same service. Commit even a refused attempt so rollback cannot hide a write.
+async fn check_admin_binding_admission(
+    did: &str,
+    fragment: &str,
+    domain: &str,
+    seed: [u8; 32],
+    allowed: bool,
+) {
+    use coauth_data::{RepositoryAccess as _, RepositoryFactory as _};
+    use coauth_storage_postgres::PgRepositoryFactory;
+
+    let pool = coauth_storage_postgres::test_utils::setup_test_pool()
+        .await
+        .expect("isolated PostgreSQL database required");
+    let factory = PgRepositoryFactory::new(pool.clone());
+    let store = DurableVerifiedDidBindingStore::new(8);
+    let urls = UrlBuilder::new("https://auth.production/".parse().unwrap(), None, None);
+    let config = ArkretConfig {
+        trust_domain: Some(format!("ak:trust_domain:{domain}")),
+        ..ArkretConfig::default()
+    };
+    let public_key = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key();
+    let resolution =
+        resolution_with_ed25519_key(did, &format!("{did}#{fragment}"), &public_key, false);
+    let now = protocol_now();
+    let key = VerifiedDidBindingKey {
+        did: Did::new(did.to_owned()).unwrap(),
+        trust_domain: trust_domain(domain),
+        purpose: DidBindingPurpose::AdminAction,
+        policy_digest: policy_digest(&config).unwrap(),
+        verification_method: None,
+    };
+    let mut repo = factory.create().await.unwrap();
+    let admission = accept_authority_resolution(
+        &urls,
+        &config,
+        &mut repo,
+        &store,
+        &resolution,
+        did,
+        key.purpose,
+        high_risk_freshness(),
+        now,
+    )
+    .await;
+    if allowed {
+        admission.expect("ordinary admin binding should be accepted");
+    } else {
+        assert!(matches!(
+            admission,
+            Err(DidBindingError::TestSigningMaterialDenied)
+        ));
+    }
+    repo.save().await.unwrap();
+    assert_eq!(store.get(&key, now).is_some(), allowed, "binding mirror");
+
+    // Read the repository directly. Store::load can purge a forbidden row.
+    let mut repo = factory.create().await.unwrap();
+    let row = repo
+        .verified_did_binding()
+        .get(&key_columns(&key), now)
+        .await
+        .unwrap();
+    assert_eq!(row.is_some(), allowed, "durable binding");
+    repo.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn reserved_did_and_key_id_leave_no_durable_admin_binding() {
+    let ordinary = "did:webvh:acmelive:acme.example";
+    let unlisted = [91; 32];
+    let published = std::array::from_fn(|index| index as u8);
+    check_admin_binding_admission(ordinary, "runtime-1", "auth.production", unlisted, true).await;
+    check_admin_binding_admission(ordinary, "runtime-1", "auth.production", published, false).await;
+    check_admin_binding_admission(
+        "did:webvh:z6mkfixture:alice.example",
+        "runtime-1",
+        "auth.production",
+        unlisted,
+        false,
+    )
+    .await;
+    check_admin_binding_admission(
+        ordinary,
+        "assertion-fixture",
+        "auth.production",
+        unlisted,
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn reserved_trust_domain_leaves_no_durable_admin_binding() {
+    let ordinary = "did:webvh:acmelive:acme.example";
+    check_admin_binding_admission(ordinary, "runtime-1", "auth.production", [91; 32], true).await;
+    check_admin_binding_admission(ordinary, "runtime-1", "fixture.example", [91; 32], false).await;
 }
 
 // ------------------------------------------------------------------

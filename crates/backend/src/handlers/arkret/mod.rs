@@ -1045,7 +1045,7 @@ pub async fn debug_issue_dpop_grant(
     let principal_id = binding.principal_id;
     let scopes = body.scopes.clone().unwrap_or_else(|| {
         vec![
-            "ak.self.account.read.viewer.v1".to_owned(),
+            arkret_wire::ServiceOperationId::SELF_ACCOUNT_READ_VIEWER_V1.to_owned(),
             format!("urn:arkret:client:device:{}", body.device_id),
         ]
     });

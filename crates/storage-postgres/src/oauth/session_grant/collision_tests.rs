@@ -150,7 +150,7 @@ fn metadata(operation: &SessionGrantOperation) -> SessionGrantMetadata {
         account_id: arkret_wire::AccountId::new(issuer("principal"), issuer("station")),
         audience_id: issuer("station"),
         device_id: Some(device.clone()),
-        scopes: vec!["ak.message.read".into()],
+        scopes: vec!["ak.event.read".into()],
         session_anchor_at: operation.grant_not_before.unwrap(),
         not_before: operation.grant_not_before.unwrap(),
         expires_at: operation.grant_expires_at.unwrap(),

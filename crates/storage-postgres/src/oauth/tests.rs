@@ -324,7 +324,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
         account_id: account.clone(),
         device_id: None,
         audience_id: account.station_id.clone(),
-        scopes: vec!["ak.message.create".into(), "ak.message.read".into()],
+        scopes: vec!["ak.event.read".into(), "ak.message.create".into()],
         session_anchor_at: clock.now(),
         not_before: clock.now(),
         expires_at: clock.now() + SignedDuration::from_hours(1),
@@ -461,7 +461,7 @@ async fn opaque_refresh_rejects_every_changed_ceiling_with_zero_post_reservation
                 next.scopes.pop();
             }
             1 => {
-                next.scopes.push("ak.message.write".into());
+                next.scopes.push("ak.message.revise".into());
             }
             2 => {
                 scope.realm_ids.pop();
