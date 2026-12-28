@@ -1138,13 +1138,8 @@ async fn refresh_token_chain_root_and_bulk_revoke() {
     assert_eq!(second_outcome.session_grants, 0);
 }
 
-/// `revoke_if_active` is the single-use rotation CAS: it consumes a grant
-/// exactly once. The first call wins (`true` + sets `revoked_at`); a second
-/// call against the now-consumed grant returns `false` and does NOT move
-/// the timestamp. This is what makes two concurrent rotations of one parent
-/// resolve to exactly one winner (account-lifecycle §4.1).
 #[tokio::test]
-async fn revoke_if_active_consumes_a_grant_exactly_once() {
+async fn stale_session_grant_cannot_overwrite_the_revocation_timestamp() {
     let Some(pool) = crate::test_utils::setup_test_pool().await else {
         return;
     };
@@ -1172,7 +1167,7 @@ async fn revoke_if_active_consumes_a_grant_exactly_once() {
         &mut rng,
         &clock,
         TestSessionGrantSeed {
-            request_identity: "revoke-if-active-issue",
+            request_identity: "session-grant-revocation",
             browser_session_id: Some(browser_session.id),
             device_id: "ak:device:019a0000-0000-7000-8000-00000000ca50",
             holder_seed: 0x22,
@@ -1181,13 +1176,11 @@ async fn revoke_if_active_consumes_a_grant_exactly_once() {
     )
     .await;
 
-    // First consume wins.
     let first = repo
         .oauth_session_grant()
-        .revoke_if_active(&clock, grant.id)
+        .revoke(&clock, grant.clone())
         .await
         .unwrap();
-    assert!(first, "first revoke_if_active should consume the grant");
 
     let after_first = repo
         .oauth_session_grant()
@@ -1197,16 +1190,13 @@ async fn revoke_if_active_consumes_a_grant_exactly_once() {
         .unwrap();
     let revoked_at = after_first.revoked_at.expect("grant should be revoked");
 
-    // Second consume loses — the grant is already revoked.
+    assert_eq!(first.revoked_at, Some(revoked_at));
+    clock.advance(SignedDuration::from_secs(30));
     let second = repo
         .oauth_session_grant()
-        .revoke_if_active(&clock, grant.id)
-        .await
-        .unwrap();
-    assert!(
-        !second,
-        "second revoke_if_active must report already-consumed"
-    );
+        .revoke(&clock, grant.clone())
+        .await;
+    assert!(second.is_err(), "a stale active grant must be rejected");
 
     let after_second = repo
         .oauth_session_grant()
@@ -1217,7 +1207,7 @@ async fn revoke_if_active_consumes_a_grant_exactly_once() {
     assert_eq!(
         after_second.revoked_at,
         Some(revoked_at),
-        "a losing CAS must not move revoked_at"
+        "a rejected revoke must not move revoked_at"
     );
 }
 

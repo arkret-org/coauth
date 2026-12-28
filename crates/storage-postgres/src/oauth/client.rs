@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use coauth_data::oauth::{OAuthClientI18n, OAuthClientI18nEntry, OAuthClientRepository};
@@ -365,32 +365,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             client.localized_metadata = meta;
         }
         Ok(Some(client))
-    }
-
-    #[tracing::instrument(name = "db.oauth_client.load_batch", skip_all, err)]
-    async fn load_batch(
-        &mut self,
-        ids: BTreeSet<Ulid>,
-    ) -> Result<BTreeMap<Ulid, Client>, Self::Error> {
-        let ids: Vec<Uuid> = ids.into_iter().map(Uuid::from).collect();
-
-        let res: Vec<OAuthClientRow> = oauth_clients::table
-            .filter(oauth_clients::id.eq_any(&ids))
-            .select(OAuthClientRow::as_select())
-            .load(self.conn)
-            .await?;
-
-        let mut localized = self.load_localized_for_clients(&ids).await?;
-        res.into_iter()
-            .map(|r| {
-                let client_uuid = r.id;
-                let mut client = Client::try_from(r).map_err(DatabaseError::from)?;
-                if let Some(meta) = localized.remove(&client_uuid) {
-                    client.localized_metadata = meta;
-                }
-                Ok::<_, DatabaseError>((client.id, client))
-            })
-            .collect()
     }
 
     #[tracing::instrument(

@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use coauth_account_types::PostAuthAction;
 use coauth_data::{
     Clock, UpstreamOAuthAuthorizationSession, UserEmailAuthentication, UserPhoneAuthentication,
-    UserRegistration, UserRegistrationToken,
+    UserRegistration,
 };
 use rand_core::RngCore;
 use ulid::Ulid;
@@ -159,25 +159,6 @@ repository_impl! {
             user_registration: UserRegistration,
             hashed_password: String,
             version: u16,
-        ) -> Result<UserRegistration, Self::Error>;
-
-        /// Set the registration token of a [`UserRegistration`]
-        ///
-        /// Returns the updated [`UserRegistration`]
-        ///
-        /// # Parameters
-        ///
-        /// * `user_registration`: The [`UserRegistration`] to update
-        /// * `user_registration_token`: The [`UserRegistrationToken`] to set
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Self::Error`] if the underlying repository fails or if the
-        /// registration is already completed
-        async fn set_registration_token(
-            &mut self,
-            user_registration: UserRegistration,
-            user_registration_token: &UserRegistrationToken,
         ) -> Result<UserRegistration, Self::Error>;
 
         /// Set an [`UpstreamOAuthAuthorizationSession`] to associate with a

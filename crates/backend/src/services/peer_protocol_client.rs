@@ -766,26 +766,18 @@ mod tests {
         );
         assert!(header("Content-Digest").is_some());
         assert_eq!(header("Idempotency-Key"), Some("idem-1"));
-        assert!(
-            header("Signature-Input")
-                .unwrap()
-                .contains("idempotency-key")
-        );
-        assert!(
-            header("Signature-Input")
-                .unwrap()
-                .contains("content-digest")
-        );
-        assert!(
-            !header("Signature-Input")
-                .unwrap()
-                .contains("request-canonical-digest")
-        );
-        assert!(
-            header("Signature-Input")
-                .unwrap()
-                .contains("keyid=\"did:web:auth.example#account-authority\"")
-        );
+        let input = header("Signature-Input").unwrap();
+        for component in [
+            "@method",
+            "@target-uri",
+            "content-digest",
+            "idempotency-key",
+        ] {
+            assert!(input.contains(&format!("\"{component}\"")), "{input}");
+        }
+        assert!(!input.contains("\"arkret-operation\""));
+        assert!(!input.contains("request-canonical-digest"));
+        assert!(input.contains("keyid=\"did:web:auth.example#account-authority\""));
         assert!(header("Signature").unwrap().starts_with("sig1=:"));
 
         let service_key = crate::arkret_key_bridge::sdk_signing_key_from_seed_bytes(
@@ -855,107 +847,5 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn account_status_publication_keeps_its_signed_header_carrier() {
-        assert_eq!(
-            ServiceOperationId::PeerAccountStatusCommandSubmitV1.idempotency_carrier(),
-            Some(arkret_wire::IdempotencyCarrier::Header("Idempotency-Key")),
-        );
-        let base = Url::parse("https://server.example/").unwrap();
-        let client = reqwest::Client::new();
-        let keyring = test_keyring();
-        let target = station(base.clone());
-        let peer = PeerProtocolClient::new(
-            &target,
-            &client,
-            &keyring,
-            source_did(),
-            peer_identity(),
-            trust_domain(),
-        )
-        .unwrap();
-        let signed = peer
-            .signed_request(
-                "POST",
-                &base.join("/_arkret/peer/account-status").unwrap(),
-                ServiceOperationId::PEER_ACCOUNT_STATUS_COMMAND_SUBMIT_V1,
-                br#"{}"#,
-                Some("status-publication-1"),
-            )
-            .unwrap();
-        assert!(
-            signed
-                .headers
-                .iter()
-                .any(|(name, value)| name.eq_ignore_ascii_case("Idempotency-Key")
-                    && value == "status-publication-1")
-        );
-        assert!(
-            signed
-                .headers
-                .iter()
-                .any(|(name, value)| name.eq_ignore_ascii_case("Signature-Input")
-                    && value.contains("idempotency-key"))
-        );
-    }
-
-    #[test]
-    fn signed_post_covers_actual_method_target_and_content_digest() {
-        let base = Url::parse("https://server.example/").unwrap();
-        let client = reqwest::Client::new();
-        let keyring = test_keyring();
-        let identity = peer_identity();
-        let target = station(base.clone());
-        let peer = PeerProtocolClient::new(
-            &target,
-            &client,
-            &keyring,
-            source_did(),
-            identity,
-            trust_domain(),
-        )
-        .unwrap();
-        let url = base.join("/_arkret/peer/streams/scan").unwrap();
-        let body = br#"{"realm_id":"ak:realm:Abeq9pC3fxOERl1X0ivHa5cJCBy41KfYu5LKvGfPFq5K"}"#;
-
-        let signed = peer
-            .signed_request(
-                "POST",
-                &url,
-                ServiceOperationId::PEER_COMMITTED_EVENT_READ_SCAN_V1,
-                body,
-                None,
-            )
-            .unwrap();
-        let signature_input = signed
-            .headers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case("Signature-Input"))
-            .map(|(_, value)| value.as_str())
-            .unwrap();
-        assert!(signature_input.contains("\"@method\""));
-        assert!(signature_input.contains("\"@target-uri\""));
-        assert!(!signature_input.contains("\"arkret-operation\""));
-        assert!(signature_input.contains("\"content-digest\""));
-        assert!(
-            signed
-                .headers
-                .iter()
-                .any(|(name, _)| name.eq_ignore_ascii_case("Content-Digest"))
-        );
-
-        let signed_parts = request_parts(
-            "POST",
-            &url,
-            &signed.headers,
-            Some(&ContentDigest::compute(
-                body,
-                ContentDigestAlgorithm::Sha256,
-            )),
-        );
-        assert_eq!(signed_parts.method, "POST");
-        assert_eq!(signed_parts.target_uri, url.as_str());
     }
 }

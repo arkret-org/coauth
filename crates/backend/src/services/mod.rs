@@ -24,8 +24,6 @@ pub mod session_grant;
 pub mod station_trust;
 pub(crate) mod upstream_link;
 pub mod upstream_oidc;
-pub mod upstream_oidc_mapping;
 pub mod user_admin;
 pub mod user_profile;
-pub mod verified_profiles;
 pub mod webauthn;

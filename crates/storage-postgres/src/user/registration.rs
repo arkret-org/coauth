@@ -6,7 +6,7 @@ use coauth_account_types::PostAuthAction;
 use coauth_data::user::UserRegistrationRepository;
 use coauth_data::{
     Clock, UpstreamOAuthAuthorizationSession, UserEmailAuthentication, UserPhoneAuthentication,
-    UserRegistration, UserRegistrationPassword, UserRegistrationToken, new_id,
+    UserRegistration, UserRegistrationPassword, new_id,
 };
 use diesel::prelude::*;
 use horme::{OptionalExtension, RunQueryDsl};
@@ -418,39 +418,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             hashed_password,
             version,
         });
-
-        Ok(user_registration)
-    }
-
-    #[tracing::instrument(
-        name = "db.user_registration.set_registration_token",
-        skip_all,
-        fields(
-            %user_registration.id,
-            %user_registration_token.id,
-        ),
-        err,
-    )]
-    async fn set_registration_token(
-        &mut self,
-        mut user_registration: UserRegistration,
-        user_registration_token: &UserRegistrationToken,
-    ) -> Result<UserRegistration, Self::Error> {
-        let rows_affected = diesel::update(
-            user_registrations::table
-                .find(Uuid::from(user_registration.id))
-                .filter(user_registrations::completed_at.is_null()),
-        )
-        .set(
-            user_registrations::user_registration_token_id
-                .eq(Some(Uuid::from(user_registration_token.id))),
-        )
-        .execute(self.conn)
-        .await?;
-
-        DatabaseError::ensure_affected_rows_usize(rows_affected, 1)?;
-
-        user_registration.user_registration_token_id = Some(user_registration_token.id);
 
         Ok(user_registration)
     }

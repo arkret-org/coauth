@@ -1312,64 +1312,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         )))
     }
 
-    #[tracing::instrument(
-        name = "db.oauth_session_grant.checkpoint_authorization",
-        skip_all,
-        err
-    )]
-    async fn checkpoint_authorization(
-        &mut self,
-        clock: &dyn Clock,
-        operation_id: Ulid,
-        authorization: SessionGrantProofAuthorization<'_>,
-    ) -> Result<SessionGrantOperation, Self::Error> {
-        let now = clock.now();
-        if authorization.authorization_ref.trim().is_empty() {
-            return Err(DatabaseError::invalid_operation());
-        }
-        let protection = self.protection;
-        horme::transaction(self.conn, async |conn| {
-            let operation = load_operation_for_update(protection, conn, operation_id).await?;
-            if now >= operation.retained_until {
-                return evict_operation(protection, conn, operation_id).await;
-            }
-            match operation.state {
-                SessionGrantOperationState::Evicted => Err(DatabaseError::invalid_operation()),
-                SessionGrantOperationState::Authorized | SessionGrantOperationState::Committed => {
-                    if authorization_matches(&operation, authorization) {
-                        Ok(operation)
-                    } else {
-                        Err(DatabaseError::invalid_operation())
-                    }
-                }
-                SessionGrantOperationState::Reserved => {
-                    if authorization.proof_expires_at <= now {
-                        return Err(DatabaseError::invalid_operation());
-                    }
-                    let retained_until =
-                        operation.retained_until.max(authorization.proof_expires_at);
-                    diesel::update(
-                        oauth_session_grant_operations::table.find(Uuid::from(operation_id)),
-                    )
-                    .set((
-                        oauth_session_grant_operations::state.eq("authorized"),
-                        oauth_session_grant_operations::proof_authorization_ref
-                            .eq(Some(authorization.authorization_ref)),
-                        oauth_session_grant_operations::proof_authorization_checkpoint
-                            .eq(Some(authorization.checkpoint.clone())),
-                        oauth_session_grant_operations::proof_expires_at
-                            .eq(Some(authorization.proof_expires_at)),
-                        oauth_session_grant_operations::retained_until.eq(retained_until),
-                    ))
-                    .execute(conn)
-                    .await?;
-                    load_operation_for_update(protection, conn, operation_id).await
-                }
-            }
-        })
-        .await
-    }
-
     #[tracing::instrument(name = "db.oauth_session_grant.commit_issuance", skip_all, err)]
     async fn commit_issuance(
         &mut self,
@@ -1856,24 +1798,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .map_err(DatabaseError::to_invalid_operation)
         })
         .await
-    }
-
-    #[tracing::instrument(name = "db.oauth_session_grant.revoke_if_active", skip_all, err)]
-    async fn revoke_if_active(&mut self, clock: &dyn Clock, id: Ulid) -> Result<bool, Self::Error> {
-        let revoked_at = clock.now();
-        // Conditional UPDATE remains the one-shot rotation CAS.
-        let rows_affected = diesel::update(
-            oauth_session_grants::table
-                .filter(oauth_session_grants::id.eq(Uuid::from(id)))
-                .filter(oauth_session_grants::lifecycle_state.eq("active")),
-        )
-        .set((
-            oauth_session_grants::lifecycle_state.eq("revoked"),
-            oauth_session_grants::revoked_at.eq(Some(revoked_at)),
-        ))
-        .execute(self.conn)
-        .await?;
-        Ok(rows_affected == 1)
     }
 
     #[tracing::instrument(

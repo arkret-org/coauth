@@ -25,7 +25,6 @@ use crate::services::dpop::{DpopVerifier, RepositoryJtiStore};
 use crate::services::email_webhook::EmailWebhookService;
 use crate::services::risk_action_state::default_risk_action_state_service;
 use crate::services::upstream_oidc::default_upstream_oidc_service;
-use crate::services::upstream_oidc_mapping::TrustedIssuerPolicySet;
 use crate::services::webauthn::webauthn_service;
 use crate::telemetry::METER;
 
@@ -83,24 +82,7 @@ pub struct AppState {
     /// `None` (or an empty configured string) suppresses the header.
     pub csp_html_header: Option<String>,
 
-    /// G4.T3 — verified-profile descriptors loaded from the cotest
-    /// artifact path in `COAUTH_VERIFIED_PROFILES_ARTIFACT` at server
-    /// startup. This private process does not publish an independent role claim.
-    /// and additionally cross-checked against coauth's hard-coded
-    /// `claimed_profiles[]` set inside
-    /// `handlers::arkret::build_verified_profile_descriptors`. Empty
-    /// when the env var is unset / file missing / file malformed — the
-    /// dev-mode invariant in service-surface.md §3.0.
-    ///
-    /// Constructed once at process boot in
-    /// `coauth_cli::commands::server` (via
-    /// `crate::services::verified_profiles::load_from_env`) and surfaced
-    /// into the per-request depot as the `verified_profiles` key.
-    pub verified_profiles: Arc<Vec<arkret_models_discovery::VerifiedProfileArtifactEntry>>,
-
-    /// Development posture captured once during process startup. Service
-    /// discovery uses this same value for every request and suppresses
-    /// verified profiles while it is enabled.
+    /// Development posture captured at startup for DID resolution.
     pub development_mode: bool,
 }
 
@@ -219,11 +201,6 @@ pub async fn inject_app_state(
     depot.insert("activity_tracker", state.activity_tracker.clone());
     depot.insert("trusted_proxies", state.trusted_proxies.clone());
     depot.insert("frontend_script_src", state.frontend_script_src.clone());
-    // G4.T3 — loaded at process boot from
-    // `COAUTH_VERIFIED_PROFILES_ARTIFACT`. Consumed by
-    // `handlers::arkret::server_describe` to populate the wire
-    // `verified_profiles[]`. Empty Arc when the env var is unset.
-    depot.insert("verified_profiles", state.verified_profiles.clone());
     depot.insert("development_mode", state.development_mode);
     depot.insert(
         "risk_action_state_service",
@@ -242,13 +219,6 @@ pub async fn inject_app_state(
         admin_invite_review_service(state.repository_factory.pool().clone()),
     );
     depot.insert("upstream_oidc_service", default_upstream_oidc_service());
-    // Trusted-issuer mapping policy set; default-empty until config wires
-    // entries from `arkret_config.trusted_issuers`. Round 25 introduces
-    // the registry in-process; production wiring follows later.
-    depot.insert(
-        "upstream_oidc_trusted_issuers",
-        TrustedIssuerPolicySet::default(),
-    );
     depot.insert(
         "did_resolver_service",
         default_did_resolver_service_with_development_mode(

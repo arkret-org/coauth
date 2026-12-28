@@ -21,27 +21,18 @@ use coauth_admin_types::{
 use coauth_data::upstream_oauth::provider;
 use coauth_data::{AuthorizationGrant, BoxRepository, RepositoryAccess, Session, User};
 use coauth_iana::oauth::OAuthClientAuthenticationMethod;
-use coauth_oauth_types::errors::{ClientError, ClientErrorCode};
-use coauth_oauth_types::requests::{
-    AccessTokenRequest, AccessTokenResponse, AuthorizationCodeGrant as OAuthAuthorizationCodeGrant,
-};
-use http::header::ACCEPT;
-use mime::APPLICATION_JSON;
+use coauth_oauth_types::requests::AuthorizationCodeGrant as OAuthAuthorizationCodeGrant;
 use salvo::prelude::*;
 use ulid::Ulid;
 
-use super::{DepotExt, DpopSessionBinding, RouteError, make_clock, make_rng};
-use crate::handlers::arkret;
+use super::{DepotExt, RouteError, make_clock, make_rng};
 use crate::handlers::oauth::token_service::{
     AuthorizationCodeExchangeError, ValidatedAuthorizationCode, end_session_on_code_reuse,
     validate_authorization_code,
 };
 use crate::oidc_client::requests::discovery;
-use crate::oidc_client::types::client_credentials::ClientCredentials;
-use crate::outbound_http::{self, RequestBuilderExt as _};
+use crate::outbound_http;
 use crate::salvo_utils::endpoint;
-use crate::services::upstream_oidc::UpstreamOidcExchangeMode;
-use crate::services::upstream_oidc_mapping::{TrustedIssuerPolicySet, map_upstream_id_token};
 
 /// Typed input for the AccountHandoff OIDC authorization-code exchange. The
 /// `token_endpoint` / `userinfo_endpoint` are NOT supplied by the client;
@@ -217,17 +208,6 @@ pub(crate) async fn ensure_coland_account_registered(
     Ok(())
 }
 
-/// Validate an OIDC authorization code to create an AccountHandoff. This is
-/// the only current-v1 OIDC code consumer.
-pub(crate) async fn exchange_oidc_code_for_account_handoff(
-    req: &mut Request,
-    depot: &Depot,
-    dpop_binding: DpopSessionBinding,
-    input: OidcCodeExchangeInput,
-) -> Result<OidcHandoffExchangeSuccess, OidcExchangeError> {
-    exchange_oidc_code(req, depot, dpop_binding, input).await
-}
-
 /// Successful in-process local-issuer authentication for account-handoff
 /// creation. Carries the authoritative rows the caller needs to finish the
 /// handoff in its own transaction: the user, the bound sessions, and the
@@ -271,8 +251,7 @@ pub(crate) async fn authenticate_local_handoff_code(
 
     // This helper only serves the local issuer; the caller routes federated
     // issuers to `exchange_oidc_code_for_account_handoff`.
-    let issuer = url::Url::parse(input.issuer.trim())
-        .map_err(|_| OidcExchangeError::proof_invalid("issuer must be a valid absolute URI"))?;
+    let (redirect_uri, issuer) = validate_oidc_code_exchange_input(input)?;
     if issuer != url_builder.oidc_issuer() {
         return Err(OidcExchangeError::new(
             "internal_error",
@@ -280,28 +259,6 @@ pub(crate) async fn authenticate_local_handoff_code(
         ));
     }
 
-    // --- structural validation of the proof fields ------------------------
-    if input.code_verifier.trim().is_empty() {
-        return Err(OidcExchangeError::proof_invalid(
-            "code_verifier is required and the authorization_code must have been issued with PKCE",
-        ));
-    }
-    if input.authorization_code.trim().is_empty()
-        || input.redirect_uri.trim().is_empty()
-        || input.issuer.trim().is_empty()
-        || input.client_id.trim().is_empty()
-        || input.state.trim().is_empty()
-        || input.nonce.trim().is_empty()
-    {
-        return Err(OidcExchangeError::proof_invalid(
-            "authorization_code, redirect_uri, issuer, client_id, state, and nonce are required for oidc_code_exchange",
-        ));
-    }
-    let redirect_uri = url::Url::parse(input.redirect_uri.trim()).map_err(|_| {
-        OidcExchangeError::proof_invalid("redirect_uri must be a valid absolute URI")
-    })?;
-
-    // --- handoff-specific binding checks (unchanged from the self-call) ---
     let authz_grant = repo
         .oauth_authorization_grant()
         .find_by_code(input.authorization_code.trim())
@@ -556,11 +513,7 @@ fn exchange_internal_error(error: impl std::fmt::Display) -> OidcExchangeError {
     OidcExchangeError::new("internal_error", error.to_string())
 }
 
-/// Reject an `oidc_code_exchange` body that cannot describe a PKCE-bound
-/// authorization-code redemption, before any depot dependency or repository
-/// transaction is touched.
-///
-/// Returns the two parsed absolute URIs the exchange needs downstream.
+/// Validate the shared PKCE proof fields and parse both absolute URIs.
 fn validate_oidc_code_exchange_input(
     input: &OidcCodeExchangeInput,
 ) -> Result<(url::Url, url::Url), OidcExchangeError> {
@@ -588,10 +541,10 @@ fn validate_oidc_code_exchange_input(
     Ok((redirect_uri, issuer))
 }
 
-async fn exchange_oidc_code(
+/// Authenticate a federated issuer using a pre-linked upstream subject.
+pub(crate) async fn exchange_oidc_code_for_account_handoff(
     req: &mut Request,
     depot: &Depot,
-    _dpop_binding: DpopSessionBinding,
     input: OidcCodeExchangeInput,
 ) -> Result<OidcHandoffExchangeSuccess, OidcExchangeError> {
     let (redirect_uri, issuer) = validate_oidc_code_exchange_input(&input)?;
@@ -609,10 +562,6 @@ async fn exchange_oidc_code(
         .get::<reqwest::Client>("http_client")
         .cloned()
         .map_err(|_| exchange_internal_error("http_client not found in depot"))?;
-    let service_activity_tracker = depot
-        .get::<crate::handlers::ActivityTracker>("activity_tracker")
-        .cloned()
-        .map_err(|_| exchange_internal_error("activity_tracker not found in depot"))?;
     let mut repo = depot.repo().await.map_err(exchange_internal_error)?;
 
     let enabled_upstream_providers = repo
@@ -620,8 +569,8 @@ async fn exchange_oidc_code(
         .all_enabled()
         .await
         .map_err(exchange_internal_error)?;
-    let exchange_mode = upstream_oidc
-        .exchange_mode_for_issuer(
+    let provider = upstream_oidc
+        .federated_provider_for_issuer(
             &url_builder,
             &enabled_upstream_providers,
             &issuer,
@@ -631,41 +580,24 @@ async fn exchange_oidc_code(
 
     // Resolve the issuer's live discovery document and derive the
     // token / userinfo endpoints from it (the client never supplies them).
-    let discovery_result = match &exchange_mode {
-        UpstreamOidcExchangeMode::LocalCoauth => {
-            if issuer.scheme() == "https" {
-                discovery::discover(&http_client, issuer.as_str()).await
-            } else {
-                tracing::warn!(
-                    target: "coauth.oidc_exchange",
-                    %issuer,
-                    "OIDC discovery is running in insecure (non-https) mode for the local issuer; \
-                     this bypasses TLS validation and must only be used in development environments",
-                );
-                discovery::insecure_discover(&http_client, issuer.as_str()).await
-            }
+    let discovery_result = match provider.discovery_mode {
+        provider::DiscoveryMode::Oidc => discovery::discover(&http_client, issuer.as_str()).await,
+        provider::DiscoveryMode::Insecure => {
+            tracing::warn!(
+                target: "coauth.oidc_exchange",
+                %issuer,
+                provider = %provider.human_name.as_deref().unwrap_or(provider.client_id.as_str()),
+                "OIDC discovery is running in insecure mode for a federated upstream provider; \
+                 this bypasses validation and must only be used in development environments",
+            );
+            discovery::insecure_discover(&http_client, issuer.as_str()).await
         }
-        UpstreamOidcExchangeMode::Federated { provider } => match provider.discovery_mode {
-            provider::DiscoveryMode::Oidc => {
-                discovery::discover(&http_client, issuer.as_str()).await
-            }
-            provider::DiscoveryMode::Insecure => {
-                tracing::warn!(
-                    target: "coauth.oidc_exchange",
-                    %issuer,
-                    provider = %provider.human_name.as_deref().unwrap_or(provider.client_id.as_str()),
-                    "OIDC discovery is running in insecure mode for a federated upstream provider; \
-                     this bypasses validation and must only be used in development environments",
-                );
-                discovery::insecure_discover(&http_client, issuer.as_str()).await
-            }
-            provider::DiscoveryMode::Disabled => {
-                return Err(OidcExchangeError::new(
-                    "invalid_discovery_binding",
-                    "federated OIDC exchange requires discovery-enabled upstream provider metadata",
-                ));
-            }
-        },
+        provider::DiscoveryMode::Disabled => {
+            return Err(OidcExchangeError::new(
+                "invalid_discovery_binding",
+                "federated OIDC exchange requires discovery-enabled upstream provider metadata",
+            ));
+        }
     };
     let discovered_metadata = discovery_result.map_err(|error| {
         OidcExchangeError::new(
@@ -676,28 +608,18 @@ async fn exchange_oidc_code(
         )
     })?;
 
-    // Endpoints come from discovery (with federated provider overrides), then
-    // are validated against the issuer/provider binding the same way the old
-    // bridge validated the client-supplied endpoints.
-    let (token_endpoint, userinfo_endpoint) = match &exchange_mode {
-        UpstreamOidcExchangeMode::LocalCoauth => (
-            discovered_metadata.token_endpoint().clone(),
-            discovered_metadata.userinfo_endpoint().clone(),
-        ),
-        UpstreamOidcExchangeMode::Federated { provider } => (
-            provider
-                .token_endpoint_override
-                .clone()
-                .unwrap_or_else(|| discovered_metadata.token_endpoint().clone()),
-            provider
-                .userinfo_endpoint_override
-                .clone()
-                .unwrap_or_else(|| discovered_metadata.userinfo_endpoint().clone()),
-        ),
-    };
+    let (token_endpoint, userinfo_endpoint) = (
+        provider
+            .token_endpoint_override
+            .clone()
+            .unwrap_or_else(|| discovered_metadata.token_endpoint().clone()),
+        provider
+            .userinfo_endpoint_override
+            .clone()
+            .unwrap_or_else(|| discovered_metadata.userinfo_endpoint().clone()),
+    );
     if let Err(message) = upstream_oidc.validate_exchange_endpoints(
-        &url_builder,
-        &exchange_mode,
+        &provider,
         &discovered_metadata,
         &token_endpoint,
         &userinfo_endpoint,
@@ -705,85 +627,61 @@ async fn exchange_oidc_code(
         return Err(OidcExchangeError::new("invalid_discovery_binding", message));
     }
 
-    // ─── Federated branch ───────────────────────────────────────────────
-    if let UpstreamOidcExchangeMode::Federated { provider } = exchange_mode {
-        let jwks_uri = provider
-            .jwks_uri_override
-            .clone()
-            .unwrap_or_else(|| discovered_metadata.jwks_uri().clone());
-        let federated_exchange = upstream_oidc
-            .exchange_federated_authorization_code(
-                &http_client,
-                &keyring,
-                &encrypter,
-                &provider,
-                &issuer,
-                &token_endpoint,
-                &userinfo_endpoint,
-                &jwks_uri,
-                input.authorization_code.trim(),
-                redirect_uri.clone(),
-                input.code_verifier.trim(),
-                // Bind the client-supplied nonce to the upstream id_token. The
-                // `state` parameter is intentionally NOT validated here: in the
-                // federated flow the client (and, where applicable, the upstream
-                // provider) owns the authorization-request <-> callback `state`
-                // round-trip, so coauth never recorded an expected state to
-                // compare against. coauth's binding obligation is the nonce.
-                Some(input.nonce.trim()),
-                clock.now(),
-                &mut rng,
+    let jwks_uri = provider
+        .jwks_uri_override
+        .clone()
+        .unwrap_or_else(|| discovered_metadata.jwks_uri().clone());
+    let upstream_subject = upstream_oidc
+        .exchange_federated_authorization_code(
+            &http_client,
+            &keyring,
+            &encrypter,
+            &provider,
+            &issuer,
+            &token_endpoint,
+            &userinfo_endpoint,
+            &jwks_uri,
+            input.authorization_code.trim(),
+            redirect_uri,
+            input.code_verifier.trim(),
+            // Bind the client-supplied nonce to the upstream id_token. The
+            // `state` parameter is intentionally NOT validated here: in the
+            // federated flow the client (and, where applicable, the upstream
+            // provider) owns the authorization-request <-> callback `state`
+            // round-trip, so coauth never recorded an expected state to
+            // compare against. coauth's binding obligation is the nonce.
+            Some(input.nonce.trim()),
+            clock.now(),
+            &mut rng,
+        )
+        .await
+        .map_err(|error| {
+            OidcExchangeError::new(
+                "invalid_authorization_code",
+                format!("federated upstream OIDC exchange failed: {error}"),
             )
-            .await
-            .map_err(|error| {
-                OidcExchangeError::new(
-                    "invalid_authorization_code",
-                    format!("federated upstream OIDC exchange failed: {error}"),
-                )
-            })?;
+        })?;
 
-        // Trusted-issuer mapping (advisory): emit a typed mapping event when a
-        // policy is configured; the `find_by_subject` flow stays the source
-        // of truth.
-        if let (Ok(trusted_issuers), Some(id_token)) = (
-            depot.get::<TrustedIssuerPolicySet>("upstream_oidc_trusted_issuers"),
-            federated_exchange.token_response.id_token.as_deref(),
-        ) && !trusted_issuers.is_empty()
-        {
-            match map_upstream_id_token(issuer.as_str(), id_token, trusted_issuers, clock.now()) {
-                Ok(mapped) => tracing::debug!(
-                    target: "coauth.upstream_oidc_mapping",
-                    issuer = %issuer, sub = %mapped.sub, role = %mapped.role,
-                    "trusted-issuer mapping applied",
-                ),
-                Err(error) => tracing::warn!(
-                    target: "coauth.upstream_oidc_mapping",
-                    issuer = %issuer, error = %error, "trusted-issuer mapping failed",
-                ),
-            }
-        }
-
-        let upstream_subject = federated_exchange.userinfo.sub.clone();
-        let upstream_link = repo
-            .upstream_oauth_link()
-            .find_by_subject(&provider, upstream_subject.as_str())
-            .await
-            .map_err(exchange_internal_error)?
-            .ok_or_else(|| {
-                // Do not reflect the upstream subject identifier in the
-                // client-facing envelope; it is an internal value.
-                tracing::debug!(
-                    target: "coauth.oidc_exchange",
-                    upstream_subject = %upstream_subject,
-                    provider = %provider.human_name.as_deref().unwrap_or(provider.client_id.as_str()),
-                    "federated upstream subject is not linked to a local account",
-                );
-                OidcExchangeError::new(
-                    "upstream_link_required",
-                    "federated upstream subject is not linked to a local account",
-                )
-            })?;
-        let user_id = upstream_link.user_id.ok_or_else(|| {
+    let upstream_link = repo
+        .upstream_oauth_link()
+        .find_by_subject(&provider, upstream_subject.as_str())
+        .await
+        .map_err(exchange_internal_error)?
+        .ok_or_else(|| {
+            // Do not reflect the upstream subject identifier in the
+            // client-facing envelope; it is an internal value.
+            tracing::debug!(
+                target: "coauth.oidc_exchange",
+                upstream_subject = %upstream_subject,
+                provider = %provider.human_name.as_deref().unwrap_or(provider.client_id.as_str()),
+                "federated upstream subject is not linked to a local account",
+            );
+            OidcExchangeError::new(
+                "upstream_link_required",
+                "federated upstream subject is not linked to a local account",
+            )
+        })?;
+    let user_id = upstream_link.user_id.ok_or_else(|| {
             tracing::debug!(
                 target: "coauth.oidc_exchange",
                 upstream_subject = %upstream_subject,
@@ -794,492 +692,80 @@ async fn exchange_oidc_code(
                 "federated upstream subject has an unassociated upstream link; complete account linking before issuing a grant",
             )
         })?;
-        let user = repo
-            .user()
-            .lookup(user_id)
-            .await
-            .map_err(exchange_internal_error)?
-            .ok_or_else(|| {
-                OidcExchangeError::new(
-                    "internal_error",
-                    format!(
-                        "federated upstream link={} points to missing user={user_id}",
-                        upstream_link.id
-                    ),
-                )
-            })?;
-        if !crate::services::account_handoff::recovery_candidate_status_allowed(
-            user.status,
-            arkret_config.allow_recovery_reactivation,
-            arkret_config.allow_restricted_recovery_candidates,
-        ) {
-            let code = match user.status {
-                arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
-                    "account_locked"
-                }
-                arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
-                    "account_suspended"
-                }
-                arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
-                    "account_deactivated"
-                }
-                arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
-                    "account_erased"
-                }
-                arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
-                    "account_unavailable"
-                }
-                arkret_models_kernel::objects::account_status::AccountStatus::Active => {
-                    unreachable!("active accounts are valid")
-                }
-            };
-            return Err(OidcExchangeError::new(
-                code,
-                format!(
-                    "linked local account username={} has status {}",
-                    user.localpart,
-                    user.status.as_str(),
-                ),
-            ));
-        }
-
-        let user_agent = req
-            .headers()
-            .get(http::header::USER_AGENT)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
-        let browser_session = repo
-            .browser_session()
-            .add(&mut rng, &*clock, &user, user_agent)
-            .await
-            .map_err(exchange_internal_error)?;
-        let grant_target = upstream_oidc
-            .session_grant_target_for_requested_audience(
-                &url_builder,
-                &arkret_config,
-                crate::services::station_trust::shared(),
-                input.requested_audience.as_deref(),
-            )
-            .map_err(|message| OidcExchangeError::new("invalid_audience", message))?;
-        let success = OidcHandoffExchangeSuccess {
-            user,
-            browser_session_id: Some(browser_session.id),
-            audience: grant_target.audience,
-        };
-        repo.save().await.map_err(exchange_internal_error)?;
-        let _ = &service_activity_tracker;
-        return Ok(success);
-    }
-
-    // ─── Local coauth issuer branch ─────────────────────────────────────
-    let authz_grant = repo
-        .oauth_authorization_grant()
-        .find_by_code(input.authorization_code.trim())
-        .await
-        .map_err(exchange_internal_error)?
-        .ok_or_else(|| {
-            OidcExchangeError::new(
-                "invalid_authorization_code",
-                "authorization_code was not issued by this coauth OAuth authorization server",
-            )
-        })?;
-    let authz_code = authz_grant.code.as_ref().ok_or_else(|| {
-        OidcExchangeError::new(
-            "invalid_authorization_code",
-            "authorization_code grant does not contain an authorization_code payload",
-        )
-    })?;
-    let pkce = authz_code.pkce.as_ref().ok_or_else(|| {
-        OidcExchangeError::proof_invalid(
-            "authorization_code was not issued with PKCE; OIDC exchange requires S256 PKCE",
-        )
-    })?;
-    pkce.verify(input.code_verifier.trim()).map_err(|error| {
-        OidcExchangeError::proof_invalid(format!(
-            "PKCE verifier did not match authorization_code challenge: {error}"
-        ))
-    })?;
-
-    // State binding: the proof's `state` MUST equal the state coauth recorded
-    // on the authorization grant when the authorize request was issued.
-    // Constant-time compare (COA-SEC-04): avoid a matching-prefix timing side
-    // channel on the recorded grant state.
-    if let Some(expected_state) = authz_grant.state.as_deref()
-        && !crate::util::constant_time_token_eq(input.state.trim(), expected_state)
-    {
-        // The expected state is an internal value bound to the grant; never
-        // reflect it (or the supplied state) in the client-facing envelope.
-        tracing::debug!(
-            target: "coauth.oidc_exchange",
-            expected_state = %expected_state,
-            supplied_state = %input.state.trim(),
-            "callback state mismatch",
-        );
-        return Err(OidcExchangeError::proof_invalid(
-            "callback state mismatch: the proof state does not match the authorization_code",
-        ));
-    }
-    // Nonce binding (id_token nonce equivalent for the local issuer).
-    validate_returned_nonce(authz_grant.nonce.as_deref(), input.nonce.trim())
-        .map_err(OidcExchangeError::proof_invalid)?;
-
-    let exchangeable_oauth_session_id = match &authz_grant.stage {
-        coauth_data::AuthorizationGrantStage::Fulfilled { session_id, .. } => Some(*session_id),
-        _ => None,
-    };
-
-    if authz_grant.redirect_uri != redirect_uri {
-        return Err(OidcExchangeError::proof_invalid(format!(
-            "authorization_code was issued for redirect_uri={} rather than {}",
-            authz_grant.redirect_uri, redirect_uri
-        )));
-    }
-
-    let oauth_client = repo
-        .oauth_client()
-        .lookup(authz_grant.client_id)
-        .await
-        .map_err(exchange_internal_error)?
-        .ok_or_else(|| {
-            OidcExchangeError::new(
-                "invalid_authorization_code",
-                format!(
-                    "authorization_code references missing oauth_client={}",
-                    authz_grant.client_id
-                ),
-            )
-        })?;
-    if oauth_client
-        .resolve_redirect_uri(&Some(redirect_uri.clone()))
-        .is_err()
-    {
-        return Err(OidcExchangeError::proof_invalid(format!(
-            "authorization_code client={} no longer allows redirect_uri={}",
-            oauth_client.client_id, redirect_uri
-        )));
-    }
-    if oauth_client.client_id != input.client_id.trim() {
-        return Err(OidcExchangeError::new(
-            "invalid_client",
-            format!(
-                "authorization_code was issued for client_id={} rather than {}",
-                oauth_client.client_id,
-                input.client_id.trim()
-            ),
-        ));
-    }
-    if oauth_client.token_endpoint_auth_method.as_ref()
-        != Some(&OAuthClientAuthenticationMethod::None)
-    {
-        return Err(OidcExchangeError::new(
-            "invalid_client",
-            format!(
-                "authorization_code client_id={} requires token_endpoint_auth_method={}; the OIDC bridge only supports public clients with token_endpoint_auth_method=none",
-                oauth_client.client_id,
-                oauth_client
-                    .token_endpoint_auth_method
-                    .as_ref()
-                    .map_or_else(|| "missing".to_owned(), ToString::to_string)
-            ),
-        ));
-    }
-
-    let oauth_code_grant = OAuthAuthorizationCodeGrant {
-        code: input.authorization_code.trim().to_owned(),
-        redirect_uri: Some(redirect_uri.clone()),
-        code_verifier: Some(input.code_verifier.trim().to_owned()),
-    };
-    let oauth_token_request = AccessTokenRequest::AuthorizationCode(oauth_code_grant);
-    let local_token_credentials = ClientCredentials::None {
-        client_id: oauth_client.client_id.clone(),
-    };
-    let oauth_token_http_request = local_token_credentials
-        .authenticated_form(
-            http_client
-                .post(token_endpoint.as_str())
-                .header(ACCEPT, APPLICATION_JSON.as_ref()),
-            &oauth_token_request,
-            clock.now(),
-            &mut rng,
-        )
-        .map_err(|error| OidcExchangeError::new("internal_error", error.to_string()))?;
-    // Release the repository session before the nested HTTP request back into
-    // coauth's own token endpoint, which needs its own repo access.
-    repo.cancel().await.map_err(exchange_internal_error)?;
-    let oauth_token_http_response = oauth_token_http_request
-        .send_traced()
-        .await
-        .map_err(|error| OidcExchangeError::new("internal_error", error.to_string()))?;
-    if !oauth_token_http_response.status().is_success() {
-        let status = oauth_token_http_response.status();
-        let token_error = oauth_token_http_response.json::<ClientError>().await;
-        if status.is_server_error() {
-            return Err(OidcExchangeError::new(
-                "internal_error",
-                match token_error {
-                    Ok(error) => {
-                        format!("local OAuth token endpoint returned server_error: {error:?}")
-                    }
-                    Err(error) => format!(
-                        "local OAuth token endpoint returned {status} and its error body could not be decoded: {error}"
-                    ),
-                },
-            ));
-        }
-        return match token_error {
-            Ok(error) => {
-                let error_description = error
-                    .error_description
-                    .as_deref()
-                    .unwrap_or(
-                        "local OAuth token endpoint rejected the authorization_code exchange",
-                    )
-                    .to_owned();
-                let lower_description = error_description.to_ascii_lowercase();
-                let (code, error_kind) = match error.error {
-                    ClientErrorCode::InvalidGrant if lower_description.contains("pkce") => (
-                        arkret_wire::ReasonCode::PROOF_INVALID,
-                        format!("pkce verification failed: {error_description}"),
-                    ),
-                    ClientErrorCode::InvalidGrant => {
-                        ("invalid_authorization_code", error_description)
-                    }
-                    ClientErrorCode::InvalidClient | ClientErrorCode::UnauthorizedClient => {
-                        ("invalid_client", error_description)
-                    }
-                    ClientErrorCode::InvalidRequest => ("invalid_request", error_description),
-                    _ => ("invalid_authorization_code", error_description),
-                };
-                Err(OidcExchangeError::new(
-                    code,
-                    format!(
-                        "local OAuth token endpoint rejected the authorization_code exchange: {error_kind}"
-                    ),
-                ))
-            }
-            Err(decode_error) => {
-                // A 4xx with an undecodable body is still a client-side
-                // rejection of this exchange, not a coauth fault: classify by
-                // status code instead of collapsing everything to
-                // `internal_error`. The raw decode error stays in the log.
-                tracing::debug!(
-                    target: "coauth.oidc_exchange",
-                    %status,
-                    error = %decode_error,
-                    "local OAuth token endpoint error body could not be decoded",
-                );
-                let code = match status {
-                    http::StatusCode::UNAUTHORIZED | http::StatusCode::FORBIDDEN => {
-                        "invalid_client"
-                    }
-                    http::StatusCode::BAD_REQUEST => "invalid_request",
-                    _ => "invalid_authorization_code",
-                };
-                Err(OidcExchangeError::new(
-                    code,
-                    format!(
-                        "local OAuth token endpoint rejected the authorization_code exchange with {status} and an undecodable error body"
-                    ),
-                ))
-            }
-        };
-    }
-    let oauth_token_reply: AccessTokenResponse = oauth_token_http_response
-        .json()
-        .await
-        .map_err(|error| OidcExchangeError::new("internal_error", error.to_string()))?;
-    let mut repo = depot.repo().await.map_err(exchange_internal_error)?;
-
-    let oauth_session_id = exchangeable_oauth_session_id.ok_or_else(|| {
-        OidcExchangeError::new(
-            "internal_error",
-            "authorization_code exchanged successfully without a fulfilled oauth session id",
-        )
-    })?;
-    let oauth_session = repo
-        .oauth_session()
-        .lookup(oauth_session_id)
+    let user = repo
+        .user()
+        .lookup(user_id)
         .await
         .map_err(exchange_internal_error)?
         .ok_or_else(|| {
             OidcExchangeError::new(
                 "internal_error",
                 format!(
-                    "authorization_code exchange succeeded but oauth_session={oauth_session_id} could not be loaded"
+                    "federated upstream link={} points to missing user={user_id}",
+                    upstream_link.id
                 ),
             )
         })?;
-    if oauth_session.client_id != authz_grant.client_id {
+    if !crate::services::account_handoff::recovery_candidate_status_allowed(
+        user.status,
+        arkret_config.allow_recovery_reactivation,
+        arkret_config.allow_restricted_recovery_candidates,
+    ) {
+        let code = match user.status {
+            arkret_models_kernel::objects::account_status::AccountStatus::Locked => {
+                "account_locked"
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::Suspended => {
+                "account_suspended"
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::Deactivated => {
+                "account_deactivated"
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::ErasurePending => {
+                "account_erased"
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::SoftLoggedOut => {
+                "account_unavailable"
+            }
+            arkret_models_kernel::objects::account_status::AccountStatus::Active => {
+                unreachable!("active accounts are valid")
+            }
+        };
         return Err(OidcExchangeError::new(
-            "internal_error",
+            code,
             format!(
-                "authorization_code exchange succeeded with mismatched client binding: grant client={} session client={}",
-                authz_grant.client_id, oauth_session.client_id
+                "linked local account username={} has status {}",
+                user.localpart,
+                user.status.as_str(),
             ),
         ));
     }
 
-    let user_session_id = oauth_session.user_session_id.ok_or_else(|| {
-        OidcExchangeError::new(
-            "invalid_authorization_code",
-            "authorization_code is not bound to a browser user session",
-        )
-    })?;
+    let user_agent = req
+        .headers()
+        .get(http::header::USER_AGENT)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let browser_session = repo
         .browser_session()
-        .lookup(user_session_id)
+        .add(&mut rng, &*clock, &user, user_agent)
         .await
-        .map_err(exchange_internal_error)?
-        .ok_or_else(|| {
-            OidcExchangeError::new(
-                "invalid_authorization_code",
-                format!("authorization_code references missing browser_session={user_session_id}"),
-            )
-        })?;
-    let expected_subject = arkret::oidc_subject_for_user(&arkret_config, &browser_session.user);
-    let expected_issuer = url_builder.oidc_issuer();
-    let oauth_introspection = match crate::handlers::oauth::introspection_service::introspect_token(
-        &mut repo,
-        &clock,
-        &url_builder,
-        &arkret_config,
-        &service_activity_tracker,
-        &oauth_token_reply.access_token,
-        Some(coauth_iana::oauth::OAuthTokenTypeHint::AccessToken),
-        // Internal self-introspection of a token this bridge just minted;
-        // the full device/principal/session association is required here.
-        crate::handlers::oauth::introspection_service::ArkretAssociationDisclosure::Full,
-    )
-    .await
-    {
-        Ok(reply) => reply,
-        Err(
-            crate::handlers::oauth::introspection_service::IntrospectionError::Repository(_)
-            | crate::handlers::oauth::introspection_service::IntrospectionError::CantLoadOAuthSession(_)
-            | crate::handlers::oauth::introspection_service::IntrospectionError::CantLoadPersonalSession(_)
-            | crate::handlers::oauth::introspection_service::IntrospectionError::CantLoadUser(_)
-            | crate::handlers::oauth::introspection_service::IntrospectionError::CantLoadOAuthClient(_),
-        ) => {
-            return Err(OidcExchangeError::new(
-                "internal_error",
-                "fresh OAuth token could not be introspected because local session state could not be loaded",
-            ));
-        }
-        Err(error) => {
-            return Err(OidcExchangeError::new(
-                "invalid_authorization_code",
-                format!("fresh OAuth access token failed local introspection: {error}"),
-            ));
-        }
-    };
-    if !oauth_introspection.active {
-        return Err(OidcExchangeError::new(
-            "invalid_authorization_code",
-            "fresh OAuth access token was minted but not reported active by local introspection",
-        ));
-    }
-    if oauth_introspection.iss.as_deref() != Some(expected_issuer.as_str()) {
-        // Do not echo the expected issuer or the introspected issuer to the
-        // client; both are internal binding values.
-        tracing::debug!(
-            target: "coauth.oidc_exchange",
-            expected_issuer = %expected_issuer,
-            introspected_issuer = %oauth_introspection.iss.as_deref().unwrap_or("missing"),
-            "fresh OAuth access token issuer mismatch",
-        );
-        return Err(OidcExchangeError::new(
-            "invalid_discovery_binding",
-            "fresh OAuth access token issuer mismatch",
-        ));
-    }
-    if oauth_introspection.sub.as_deref() != Some(expected_subject.as_str()) {
-        // The expected subject is the user's DID and the introspected subject is
-        // an internal value; keep both out of the client-facing envelope.
-        tracing::debug!(
-            target: "coauth.oidc_exchange",
-            expected_subject = %expected_subject,
-            introspected_subject = %oauth_introspection.sub.as_deref().unwrap_or("missing"),
-            "fresh OAuth access token subject mismatch",
-        );
-        return Err(OidcExchangeError::proof_invalid(
-            "fresh OAuth access token subject mismatch",
-        ));
-    }
-    let expected_oauth_client_id = oauth_session.client_id.to_string();
-    if oauth_introspection.client_id.as_deref() != Some(expected_oauth_client_id.as_str()) {
-        return Err(OidcExchangeError::new(
-            "invalid_client",
-            format!(
-                "fresh OAuth access token client mismatch: expected {} but introspection returned {}",
-                expected_oauth_client_id,
-                oauth_introspection
-                    .client_id
-                    .as_deref()
-                    .unwrap_or("missing")
-            ),
-        ));
-    }
-    let expected_oauth_session_id = oauth_session_id.to_string();
-    if oauth_introspection.arkret_session_id.as_deref() != Some(expected_oauth_session_id.as_str())
-    {
-        return Err(OidcExchangeError::new(
-            "invalid_authorization_code",
-            format!(
-                "fresh OAuth access token session mismatch: expected {} but introspection returned {}",
-                expected_oauth_session_id,
-                oauth_introspection
-                    .arkret_session_id
-                    .as_deref()
-                    .unwrap_or("missing")
-            ),
-        ));
-    }
-    // Release the repo before validating userinfo through the local HTTP
-    // endpoint, which also needs repo-backed token/session access.
-    repo.cancel().await.map_err(exchange_internal_error)?;
-    let (oauth_userinfo, _userinfo_response_signed) = upstream_oidc
-        .fetch_local_oidc_userinfo(
-            &http_client,
-            &keyring,
-            &userinfo_endpoint,
-            &expected_issuer,
-            &oauth_token_reply.access_token,
-            &oauth_client.client_id,
-            oauth_client.userinfo_signed_response_alg.as_ref(),
+        .map_err(exchange_internal_error)?;
+    let grant_target = upstream_oidc
+        .session_grant_target_for_requested_audience(
+            &url_builder,
+            &arkret_config,
+            crate::services::station_trust::shared(),
+            input.requested_audience.as_deref(),
         )
-        .await
-        .map_err(|error| {
-            OidcExchangeError::new(
-                "invalid_authorization_code",
-                format!("fresh OAuth access token failed local userinfo validation: {error}"),
-            )
-        })?;
-    if oauth_userinfo.sub != expected_subject {
-        return Err(OidcExchangeError::proof_invalid(format!(
-            "fresh OAuth userinfo subject mismatch: expected {} but userinfo returned {}",
-            expected_subject, oauth_userinfo.sub
-        )));
-    }
-    // `org.arkret.principal_id` is optional and only carries a persisted,
-    // method-allowed principal DID. The local OAuth proof binds the account
-    // with `sub` + session id; the audience-specific principal DID must already
-    // have a verified binding before session-grant issuance.
-    if oauth_userinfo.session_id.as_deref() != Some(expected_oauth_session_id.as_str()) {
-        return Err(OidcExchangeError::new(
-            "invalid_authorization_code",
-            format!(
-                "fresh OAuth userinfo session mismatch: expected {} but userinfo returned {}",
-                expected_oauth_session_id,
-                oauth_userinfo.session_id.as_deref().unwrap_or("missing")
-            ),
-        ));
-    }
-
-    let _ = (&browser_session, &upstream_oidc, &service_activity_tracker);
-    Err(OidcExchangeError::new(
-        "internal_error",
-        "local AccountHandoff OIDC must use the in-process authorization-code validator",
-    ))
+        .map_err(|message| OidcExchangeError::new("invalid_audience", message))?;
+    let success = OidcHandoffExchangeSuccess {
+        user,
+        browser_session_id: Some(browser_session.id),
+        audience: grant_target.audience,
+    };
+    repo.save().await.map_err(exchange_internal_error)?;
+    Ok(success)
 }
 
 #[endpoint]

@@ -146,11 +146,9 @@ test-crate crate:
 
 # Run the backend lib tests against a live PostgreSQL with the policy engine on.
 #
-# Every `setup_test_pool()` test silently early-returns when DATABASE_URL is
-# unset, and the policy-backed handlers are compiled out without `cedar`, so
-# this face only runs when BOTH are supplied. It is a separate recipe rather
-# than part of `test` because it needs a migrated database it is allowed to
-# TRUNCATE between tests.
+# Database tests fail without DATABASE_URL unless COAUTH_SKIP_POSTGRES_TESTS
+# is explicitly set. This recipe also enables the policy-backed handlers
+# and requires a migrated scratch database that can be reset between tests.
 #
 # Use an explicitly named test/scratch database. Maintenance, template,
 # uninitialized and ordinary application databases are refused before reset:

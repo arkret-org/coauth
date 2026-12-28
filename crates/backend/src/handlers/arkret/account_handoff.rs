@@ -117,10 +117,7 @@ pub async fn create_account_handoff(
 
     // The local-issuer path owns every piece of state the proof touches, so
     // it authenticates in-process and commits once; the federated path keeps
-    // its durable fence around the external OIDC exchange. This is exactly
-    // the `UpstreamOidcExchangeMode::LocalCoauth` condition of
-    // `exchange_mode_for_issuer`; an unparseable issuer falls through to the
-    // federated path, which rejects it as `proof_invalid` like before.
+    // its durable fence around the external OIDC exchange.
     if url::Url::parse(body.issuer_uri.trim())
         .is_ok_and(|issuer| issuer == url_builder.oidc_issuer())
     {
@@ -190,17 +187,16 @@ pub async fn create_account_handoff(
         nonce: proof.nonce.clone(),
         requested_audience: Some(proof.audience_id.to_string()),
     };
-    let authenticated =
-        exchange_oidc_code_for_account_handoff(req, depot, dpop_binding.clone(), input)
-            .await
-            .map_err(|error| {
-                tracing::error!(
-                    error_code = error.code,
-                    error_message = %error.message,
-                    "OIDC exchange failed while creating an account handoff",
-                );
-                map_oidc_exchange_error(error)
-            })?;
+    let authenticated = exchange_oidc_code_for_account_handoff(req, depot, input)
+        .await
+        .map_err(|error| {
+            tracing::error!(
+                error_code = error.code,
+                error_message = %error.message,
+                "OIDC exchange failed while creating an account handoff",
+            );
+            map_oidc_exchange_error(error)
+        })?;
     if authenticated.audience != proof.audience_id.as_str() {
         return Err(ArkretRouteError::coded(
             StatusCode::BAD_REQUEST,

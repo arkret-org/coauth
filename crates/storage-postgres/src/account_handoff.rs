@@ -774,13 +774,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         Ok(AccountHandoffCreationAttemptCommit::Committed(attempt))
     }
 
-    async fn get_by_request_id(
-        &mut self,
-        request_id: &arkret_identifiers::RequestId,
-    ) -> Result<Option<AccountHandoffGrant>, Self::Error> {
-        self.handoff_by_request_uuid(request_id.uuid()).await
-    }
-
     async fn get_active_by_token(
         &mut self,
         token: &str,
@@ -1167,30 +1160,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .execute(self.conn)
         .await?;
         Ok(DevicePairingFailureRecord::Locked)
-    }
-
-    async fn record_device_pairing_code_failure(
-        &mut self,
-        pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
-        now: Timestamp,
-    ) -> Result<DevicePairingFailureRecord, Self::Error> {
-        let located = diesel::sql_query(
-            "SELECT device_pairing_request_id FROM device_pairing_pending \
-             WHERE pairing_code=$1 AND retained_until>$2",
-        )
-        .bind::<Text, _>(pairing_code.as_str())
-        .bind::<Timestamptz, _>(now)
-        .get_result::<DevicePairingRequestIdRow>(self.conn)
-        .await
-        .optional()?;
-        let Some(located) = located else {
-            return Ok(DevicePairingFailureRecord::NotCounted);
-        };
-        let request_id = arkret_models_kernel::device_pairing::DevicePairingRequestId::new(
-            located.device_pairing_request_id,
-        )
-        .map_err(|_| DatabaseError::invalid_operation())?;
-        self.record_device_pairing_failure(&request_id, now).await
     }
 
     async fn finalize_device_pairing(

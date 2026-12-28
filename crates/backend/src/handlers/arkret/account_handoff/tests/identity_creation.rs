@@ -507,13 +507,8 @@ async fn accept_current_registration_station(state: &TestState) {
     use crate::services::did_resolver::DidResolutionSource;
     let public_key = SigningKey::from_bytes(&[23; 32]).verifying_key().to_bytes();
     let method = format!("{REGISTRATION_STATION_DID}#station-signing");
-    let mut resolution = test_resolution(
-        REGISTRATION_STATION_DID,
-        DidResolutionSource::DidWeb,
-        None,
-        None,
-        serde_json::json!({"resolver":"did:web"}),
-    );
+    let mut resolution =
+        test_resolution(REGISTRATION_STATION_DID, DidResolutionSource::DidWeb, None);
     resolution.document = serde_json::from_value(serde_json::json!({
         "id": REGISTRATION_STATION_DID,
         "verificationMethod": [{"id":method,"type":"Multikey","controller":REGISTRATION_STATION_DID,"publicKeyMultibase":arkret_canonical::ed25519_pubkey_to_did_key_multibase(&public_key)}],

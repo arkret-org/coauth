@@ -346,56 +346,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     }
 
     #[tracing::instrument(
-        name = "db.audit.count_admin_operations",
-        skip_all,
-        fields(
-            filter.admin_user_id = filter.admin_user_id.map(|id| id.to_string()),
-            filter.resource_type = filter.resource_type.as_deref(),
-        ),
-        err,
-    )]
-    async fn count_admin_operations(
-        &mut self,
-        filter: AdminOperationFilter,
-    ) -> Result<usize, Self::Error> {
-        let mut query = admin_operation_logs::table.into_boxed();
-
-        if let Some(admin_user_id) = filter.admin_user_id {
-            query = query.filter(admin_operation_logs::admin_user_id.eq(Uuid::from(admin_user_id)));
-        }
-
-        if let Some(ref resource_type) = filter.resource_type {
-            query = query.filter(admin_operation_logs::resource_type.eq(resource_type));
-        }
-
-        if let Some(resource_id) = filter.resource_id {
-            query =
-                query.filter(admin_operation_logs::resource_id.eq(Some(Uuid::from(resource_id))));
-        }
-
-        if let Some((at, id)) = filter.before {
-            use admin_operation_logs as logs;
-            query = query.filter(
-                logs::created_at
-                    .lt(at)
-                    .or(logs::created_at.eq(at).and(logs::id.lt(Uuid::from(id)))),
-            );
-        }
-
-        if let Some(created_after) = filter.created_after {
-            query = query.filter(admin_operation_logs::created_at.ge(created_after));
-        }
-
-        if let Some(created_before) = filter.created_before {
-            query = query.filter(admin_operation_logs::created_at.le(created_before));
-        }
-
-        let count: i64 = query.count().get_result(self.conn).await?;
-
-        Ok(count as usize)
-    }
-
-    #[tracing::instrument(
         name = "db.audit.add_security_event",
         skip_all,
         fields(

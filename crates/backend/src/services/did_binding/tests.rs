@@ -75,18 +75,12 @@ fn healthy_resolution(did: &str) -> DidResolution {
         source: DidResolutionSource::DidWebvh,
         verified_local_binding: false,
         key_log_head: Some(digest('a')),
-        method_evidence: serde_json::json!({
-            "method": "did:webvh",
-            "history_evidence_kind": "webvh_key_log",
-            "controller_proof_verified": true,
-        }),
         closed_method_evidence: did.starts_with("did:webvh:").then(|| {
             crate::services::did_resolver::WebvhBindingPins {
                 version_id: arkret_wire::NonEmptyString::new("2-QmHead").unwrap(),
                 control_key_digest: digest('c'),
             }
         }),
-        identity_fact_rejection: None,
     }
 }
 
@@ -321,29 +315,6 @@ fn missing_history_head_records_the_wider_limited_trust_reason() {
     );
 }
 
-#[test]
-fn every_identity_fact_rejection_maps_to_a_closed_status() {
-    use DidResolutionIdentityFactRejection as R;
-    for (rejection, expected) in [
-        (None, DidBindingStatus::Active),
-        (Some(R::CacheOnlyDegraded), DidBindingStatus::Stale),
-        (Some(R::DegradedResolverState), DidBindingStatus::Stale),
-        (Some(R::WebvhCacheTooStale), DidBindingStatus::Stale),
-        (Some(R::WeakResolverEvidence), DidBindingStatus::Stale),
-        (Some(R::DidWebFallback), DidBindingStatus::Quarantined),
-        (
-            Some(R::MissingWebvhHistoryEvidence),
-            DidBindingStatus::Quarantined,
-        ),
-        (
-            Some(R::ControllerProofUnverified),
-            DidBindingStatus::Quarantined,
-        ),
-    ] {
-        assert_eq!(status_for(rejection), expected, "rejection {rejection:?}");
-    }
-}
-
 /// The §5.2 receipt digest for a resolution, so a test varies exactly one
 /// input at a time.
 fn evidence_digest_of(resolution: &DidResolution) -> Hash {
@@ -392,34 +363,14 @@ fn the_evidence_digest_binds_the_method_and_the_pinned_document() {
 }
 
 /// The transport that produced a resolution is **not** an evidence dimension.
-///
-/// Before the §5.2 canonical receipt, coauth mixed `source`,
-/// `verified_local_binding` and `identity_fact_rejection` into its own digest
-/// input. §5.2 rejects that: a receipt is what the resolver *verified*, and a
-/// caller-chosen extension map is exactly how one document ended up with two
-/// incompatible evidence digests. Degradation is carried by `status` (see
-/// [`status_for`]) instead, which is a first-class acceptance field rather than
-/// an opaque digest input — so this asserts the values now coincide.
 #[test]
 fn coauth_transport_dimensions_are_not_evidence_digest_inputs() {
     let base = healthy_resolution("did:web:alice.example");
     let mut different_source = healthy_resolution("did:web:alice.example");
     different_source.source = DidResolutionSource::DidWeb;
-    let mut different_report = healthy_resolution("did:web:alice.example");
-    different_report.method_evidence = serde_json::json!({"method": "did:web"});
-    let mut degraded = healthy_resolution("did:web:alice.example");
-    degraded.identity_fact_rejection = Some(DidResolutionIdentityFactRejection::CacheOnlyDegraded);
 
     let base_digest = evidence_digest_of(&base);
     assert_eq!(base_digest, evidence_digest_of(&different_source));
-    assert_eq!(base_digest, evidence_digest_of(&different_report));
-    assert_eq!(base_digest, evidence_digest_of(&degraded));
-
-    // ...and the degradation is still recorded, on the acceptance itself.
-    assert_eq!(
-        status_for(degraded.identity_fact_rejection),
-        DidBindingStatus::Stale
-    );
 }
 
 /// §5.2 keeps `policy_digest` **out** of the evidence receipt: a binding carries
@@ -481,8 +432,6 @@ fn did_key_local_resolution_is_never_stored_as_a_binding() {
         "did:key:z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH",
         DidResolutionSource::DidKey,
         None,
-        None,
-        serde_json::json!({"resolver": "did_key", "verified_local_binding": false}),
     );
     let error = binding_from_resolution(
         &resolution,
@@ -629,12 +578,10 @@ fn a_deactivated_binding_is_never_usable_even_for_ordinary_reads() {
 }
 
 #[test]
-fn a_quarantined_resolution_is_stored_but_never_served() {
+fn a_quarantined_binding_is_stored_but_never_served() {
     let now = protocol_now();
     let store = DurableVerifiedDidBindingStore::new(16);
-    let mut resolution = healthy_resolution("did:webvh:ztest:alice.example");
-    resolution.identity_fact_rejection =
-        Some(DidResolutionIdentityFactRejection::ControllerProofUnverified);
+    let resolution = healthy_resolution("did:webvh:ztest:alice.example");
     let accepted = binding_from_resolution(
         &resolution,
         trust_domain("auth.production"),
@@ -644,8 +591,8 @@ fn a_quarantined_resolution_is_stored_but_never_served() {
         &high_risk_freshness(),
         now,
     )
-    .expect("quarantined resolutions are still representable");
-    assert_eq!(accepted.binding().status(), DidBindingStatus::Quarantined);
+    .unwrap()
+    .with_binding_status(DidBindingStatus::Quarantined);
     store.accept(accepted.clone()).unwrap();
 
     assert!(accepted_binding(&store, &accepted.binding().key(), now).is_none());
@@ -1037,8 +984,7 @@ fn mirroring_a_purpose_copies_the_evidence_but_not_the_authority() {
 fn mirroring_never_upgrades_a_quarantined_acceptance() {
     let now = protocol_now();
     let store = DurableVerifiedDidBindingStore::new(16);
-    let mut resolution = healthy_resolution("did:webvh:ztest:alice.example");
-    resolution.identity_fact_rejection = Some(DidResolutionIdentityFactRejection::DidWebFallback);
+    let resolution = healthy_resolution("did:webvh:ztest:alice.example");
     let source = binding_from_resolution(
         &resolution,
         trust_domain("auth.production"),
@@ -1048,7 +994,8 @@ fn mirroring_never_upgrades_a_quarantined_acceptance() {
         &high_risk_freshness(),
         now,
     )
-    .expect("quarantined resolutions are representable");
+    .unwrap()
+    .with_binding_status(DidBindingStatus::Quarantined);
 
     let mirrored = mirrored_acceptance(&source, DidBindingPurpose::Principal)
         .expect("mirroring succeeds")
@@ -1228,7 +1175,7 @@ fn all_five_key_dimensions_project_onto_distinct_columns() {
 }
 
 #[test]
-fn webvh_requires_both_verified_pins_and_never_uses_an_opaque_version() {
+fn webvh_requires_both_verified_pins() {
     let now = protocol_now();
     let accepted = stored_acceptance(now);
     assert_eq!(accepted.binding().version_id(), Some("2-QmHead"));
@@ -1239,7 +1186,6 @@ fn webvh_requires_both_verified_pins_and_never_uses_an_opaque_version() {
             resolution.key_log_head = None;
         } else {
             resolution.closed_method_evidence = None;
-            resolution.method_evidence["version_id"] = serde_json::json!("2-QmHead");
         }
         assert!(matches!(
             binding_from_resolution(

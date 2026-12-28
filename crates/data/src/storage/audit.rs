@@ -297,12 +297,6 @@ repository_impl! {
             filter: AdminOperationFilter,
         ) -> Result<Vec<AdminOperationLog>, Self::Error>;
 
-        /// Count admin operation log entries matching the given filter.
-        async fn count_admin_operations(
-            &mut self,
-            filter: AdminOperationFilter,
-        ) -> Result<usize, Self::Error>;
-
         /// Record a new account security event.
         async fn add_security_event(
             &mut self,

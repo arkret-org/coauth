@@ -314,10 +314,6 @@ impl Options {
                 shutdown_grace_seconds,
                 hsts_header,
                 csp_html_header,
-                // G4.T3 — load verified-profile descriptors at startup from
-                // COAUTH_VERIFIED_PROFILES_ARTIFACT (env var IS the feature
-                // flag). Empty Arc when unset.
-                verified_profiles: coauth_backend::services::verified_profiles::load_from_env(),
                 development_mode,
             };
             s.init_metrics();

@@ -432,9 +432,7 @@ pub(crate) mod fixtures {
                 source: DidResolutionSource::DidWeb,
                 verified_local_binding: false,
                 key_log_head: None,
-                method_evidence: serde_json::json!({"resolver":"did_web"}),
                 closed_method_evidence: None,
-                identity_fact_rejection: None,
             },
             inner: crate::services::did_resolver::default_did_resolver_service(config),
         })
@@ -455,13 +453,10 @@ pub(crate) mod fixtures {
                 source: DidResolutionSource::DidWebvh,
                 verified_local_binding: false,
                 key_log_head: Some(key_log_head),
-                method_evidence: serde_json::json!({ "method":"did:webvh",
-                    "history_evidence_kind":"webvh_key_log", "controller_proof_verified":true }),
                 closed_method_evidence: Some(crate::services::did_binding::test_webvh_evidence(
                     verified.head_version_id,
                     &verified.active_update_keys[0],
                 )),
-                identity_fact_rejection: None,
             },
             inner: crate::services::did_resolver::default_did_resolver_service(config),
         })

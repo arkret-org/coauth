@@ -682,12 +682,10 @@ async fn native_admin_for_token(
         source: crate::services::did_resolver::DidResolutionSource::DidWebvh,
         verified_local_binding: false,
         key_log_head: Some(key_log_head),
-        method_evidence: serde_json::json!({}),
         closed_method_evidence: Some(crate::services::did_resolver::WebvhBindingPins {
             version_id: arkret_wire::NonEmptyString::new(version_id).unwrap(),
             control_key_digest,
         }),
-        identity_fact_rejection: None,
     };
     state.did_resolver_service_override = Some(std::sync::Arc::new(NativeAdminResolver {
         base: state.did_resolver_service_override.clone().unwrap(),

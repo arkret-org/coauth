@@ -693,13 +693,6 @@ async fn pairing_failure_budget_is_durable_bounded_and_transactional() {
             .unwrap()
             .is_none()
     );
-    assert_eq!(
-        repo.account_handoff()
-            .record_device_pairing_code_failure(&unknown_code, now)
-            .await
-            .unwrap(),
-        DevicePairingFailureRecord::NotCounted
-    );
     repo.save().await.unwrap();
 
     let mut repo = factory.create().await.unwrap();

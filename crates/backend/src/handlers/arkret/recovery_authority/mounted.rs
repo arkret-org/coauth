@@ -27,13 +27,7 @@ async fn accept_station(state: &TestState) {
 
     let key = kat_key(33).verifying_key().to_bytes();
     let method = format!("{STATION}#service-1");
-    let mut resolution = test_resolution(
-        STATION,
-        DidResolutionSource::DidWeb,
-        None,
-        None,
-        json!({"resolver":"did:web"}),
-    );
+    let mut resolution = test_resolution(STATION, DidResolutionSource::DidWeb, None);
     resolution.document = serde_json::from_value(json!({
         "id": STATION,
         "verificationMethod": [{"id":method,"type":"Multikey","controller":STATION,

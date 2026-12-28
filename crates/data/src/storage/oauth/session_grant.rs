@@ -371,14 +371,6 @@ repository_impl! {
         /// Discard a definitively refused Agent issue before proof consumption.
         async fn discard_unissued_agent_operation(&mut self, operation_id: Ulid) -> Result<(), Self::Error>;
 
-        /// Persist an external one-shot authorization checkpoint before later commit.
-        async fn checkpoint_authorization(
-            &mut self,
-            clock: &dyn Clock,
-            operation_id: Ulid,
-            authorization: SessionGrantProofAuthorization<'_>,
-        ) -> Result<SessionGrantOperation, Self::Error>;
-
         /// Atomically persist the exact opaque outcome and commit its operation.
         async fn commit_issuance(
             &mut self,
@@ -437,18 +429,6 @@ repository_impl! {
             clock: &dyn Clock,
             grant: SessionGrant,
         ) -> Result<SessionGrant, Self::Error>;
-
-        /// Atomically consume a grant: set `revoked_at` **only if** it is still
-        /// `NULL`, returning whether this call performed the revocation.
-        ///
-        /// This is the single-use rotation gate (account-lifecycle §4.1). The
-        /// conditional `UPDATE ... WHERE revoked_at IS NULL` row-locks the grant,
-        /// so two concurrent rotations of the same parent contend on that lock;
-        /// exactly one observes the row still active and gets `true`, the other
-        /// re-reads the now-committed `revoked_at` and gets `false`. Returning
-        /// `false` MUST be treated as `grant_already_consumed` — never minting a
-        /// second active child of one parent.
-        async fn revoke_if_active(&mut self, clock: &dyn Clock, id: Ulid) -> Result<bool, Self::Error>;
 
         /// Revoke every still-active grant minted for `audience_id`, returning the
         /// number of grants revoked. Used when a Station trust pin is

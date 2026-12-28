@@ -88,12 +88,6 @@ repository_impl! {
             now: Timestamp,
         ) -> Result<AccountHandoffCreationAttemptCommit, Self::Error>;
 
-        /// Look up a handoff by its replay-protection request identifier.
-        async fn get_by_request_id(
-            &mut self,
-            request_id: &arkret_identifiers::RequestId,
-        ) -> Result<Option<AccountHandoffGrant>, Self::Error>;
-
         /// Resolve an unexpired, unconsumed handoff bearer value.
         async fn get_active_by_token(
             &mut self,
@@ -177,15 +171,6 @@ repository_impl! {
         async fn record_device_pairing_failure(
             &mut self,
             request_id: &arkret_models_kernel::device_pairing::DevicePairingRequestId,
-            now: Timestamp,
-        ) -> Result<DevicePairingFailureRecord, Self::Error>;
-
-        /// Spend one failure-budget unit only when an exact pairing code maps
-        /// to a retained request. An unknown or mistyped code cannot create a
-        /// request-keyed ledger row.
-        async fn record_device_pairing_code_failure(
-            &mut self,
-            pairing_code: &arkret_models_kernel::device_pairing::DevicePairingCode,
             now: Timestamp,
         ) -> Result<DevicePairingFailureRecord, Self::Error>;
 

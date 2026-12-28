@@ -183,12 +183,6 @@ pub(super) struct DevicePairingFailureCountRow {
     pub(super) failure_count: i16,
 }
 
-#[derive(QueryableByName)]
-pub(super) struct DevicePairingRequestIdRow {
-    #[diesel(sql_type = Text)]
-    pub(super) device_pairing_request_id: String,
-}
-
 pub(super) fn device_pairing_pending_from_row(
     row: DevicePairingPendingRow,
 ) -> Result<DevicePairingPendingRecord, DatabaseError> {

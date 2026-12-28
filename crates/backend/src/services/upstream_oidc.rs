@@ -7,9 +7,7 @@ use coauth_data::{UpstreamOAuthProvider, UrlBuilder};
 use coauth_jose::claims::{self, TokenHash};
 use coauth_keyring::{Encrypter, Keyring};
 use coauth_oauth_types::oidc::VerifiedProviderMetadata;
-use coauth_oauth_types::requests::{
-    AccessTokenRequest, AccessTokenResponse, AuthorizationCodeGrant,
-};
+use coauth_oauth_types::requests::{AccessTokenRequest, AuthorizationCodeGrant};
 use serde::Deserialize;
 use url::Url;
 
@@ -45,45 +43,19 @@ pub struct UpstreamOidcSessionGrantTarget {
     pub station_endpoint: Option<String>,
 }
 
-#[derive(Clone, Debug)]
-#[allow(clippy::large_enum_variant)]
-pub enum UpstreamOidcExchangeMode {
-    LocalCoauth,
-    Federated { provider: UpstreamOAuthProvider },
-}
-
-impl UpstreamOidcExchangeMode {
-    #[must_use]
-    pub const fn name(&self) -> &'static str {
-        match self {
-            Self::LocalCoauth => "local_coauth",
-            Self::Federated { .. } => "federated",
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub struct FederatedOidcExchange {
-    pub token_response: AccessTokenResponse,
-    pub userinfo: OidcUserinfoClaims,
-    pub userinfo_response_signed: bool,
-    pub id_token_subject: Option<String>,
-}
-
 #[async_trait]
 pub trait UpstreamOidcService: Send + Sync {
-    fn exchange_mode_for_issuer(
+    fn federated_provider_for_issuer(
         &self,
         url_builder: &UrlBuilder,
         providers: &[UpstreamOAuthProvider],
         issuer: &Url,
         client_id: &str,
-    ) -> Result<UpstreamOidcExchangeMode, String>;
+    ) -> Result<UpstreamOAuthProvider, String>;
 
     fn validate_exchange_endpoints(
         &self,
-        url_builder: &UrlBuilder,
-        mode: &UpstreamOidcExchangeMode,
+        provider: &UpstreamOAuthProvider,
         discovered_metadata: &VerifiedProviderMetadata,
         token_endpoint: &Url,
         userinfo_endpoint: &Url,
@@ -111,18 +83,6 @@ pub trait UpstreamOidcService: Send + Sync {
         requested_audience: Option<&str>,
     ) -> Result<UpstreamOidcSessionGrantTarget, String>;
 
-    #[allow(clippy::too_many_arguments, clippy::ptr_arg)]
-    async fn fetch_local_oidc_userinfo(
-        &self,
-        http_client: &reqwest::Client,
-        keyring: &coauth_keyring::Keyring,
-        userinfo_endpoint: &url::Url,
-        issuer: &url::Url,
-        access_token: &str,
-        expected_client_id: &String,
-        expected_signed_alg: Option<&coauth_iana::jose::JsonWebSignatureAlg>,
-    ) -> Result<(OidcUserinfoClaims, bool), String>;
-
     #[allow(clippy::too_many_arguments)]
     async fn exchange_federated_authorization_code(
         &self,
@@ -144,7 +104,7 @@ pub trait UpstreamOidcService: Send + Sync {
         expected_nonce: Option<&str>,
         now: Timestamp,
         rng: &mut coauth_data::BoxRng,
-    ) -> Result<FederatedOidcExchange, String>;
+    ) -> Result<String, String>;
 }
 
 #[derive(Default)]
@@ -152,18 +112,21 @@ pub struct DefaultUpstreamOidcService;
 
 #[async_trait]
 impl UpstreamOidcService for DefaultUpstreamOidcService {
-    fn exchange_mode_for_issuer(
+    fn federated_provider_for_issuer(
         &self,
         url_builder: &UrlBuilder,
         providers: &[UpstreamOAuthProvider],
         issuer: &Url,
         client_id: &str,
-    ) -> Result<UpstreamOidcExchangeMode, String> {
+    ) -> Result<UpstreamOAuthProvider, String> {
         if issuer == &url_builder.oidc_issuer() {
-            return Ok(UpstreamOidcExchangeMode::LocalCoauth);
+            return Err(
+                "local AccountHandoff OIDC must use the in-process authorization-code validator"
+                    .to_owned(),
+            );
         }
 
-        let provider = providers
+        providers
             .iter()
             .filter(|provider| provider.enabled())
             .filter(|provider| provider.client_id == client_id)
@@ -177,88 +140,53 @@ impl UpstreamOidcService for DefaultUpstreamOidcService {
             .cloned()
             .ok_or_else(|| {
                 format!(
-                    "issuer={issuer} is neither this coauth issuer nor a configured enabled upstream OIDC provider for client_id={client_id}"
+                    "issuer={issuer} is not an enabled upstream OIDC provider for client_id={client_id}"
                 )
-            })?;
-
-        Ok(UpstreamOidcExchangeMode::Federated { provider })
+            })
     }
 
     fn validate_exchange_endpoints(
         &self,
-        url_builder: &UrlBuilder,
-        mode: &UpstreamOidcExchangeMode,
+        provider: &UpstreamOAuthProvider,
         discovered_metadata: &VerifiedProviderMetadata,
         token_endpoint: &Url,
         userinfo_endpoint: &Url,
     ) -> Result<(), String> {
-        match mode {
-            UpstreamOidcExchangeMode::LocalCoauth => {
-                let expected_issuer = url_builder.oidc_issuer();
-                let expected_token_endpoint = url_builder.oauth_token_endpoint();
-                let expected_userinfo_endpoint = url_builder.oidc_userinfo_endpoint();
+        let provider_issuer = provider
+            .oidc_issuer_uri
+            .as_deref()
+            .ok_or_else(|| "federated upstream provider is missing issuer".to_owned())?;
+        if discovered_metadata.issuer() != provider_issuer {
+            return Err(format!(
+                "federated OIDC discovery issuer mismatch: discovered issuer={} but configured issuer={}",
+                discovered_metadata.issuer(),
+                provider_issuer
+            ));
+        }
 
-                if discovered_metadata.issuer() != expected_issuer.as_str()
-                    || discovered_metadata.token_endpoint() != &expected_token_endpoint
-                    || discovered_metadata.userinfo_endpoint() != &expected_userinfo_endpoint
-                {
-                    return Err(format!(
-                        "local OIDC discovery drift: discovered issuer={} token_endpoint={} userinfo_endpoint={} but expected issuer={} token_endpoint={} userinfo_endpoint={}",
-                        discovered_metadata.issuer(),
-                        discovered_metadata.token_endpoint(),
-                        discovered_metadata.userinfo_endpoint(),
-                        expected_issuer,
-                        expected_token_endpoint,
-                        expected_userinfo_endpoint
-                    ));
-                }
+        let expected_token_endpoint = provider
+            .token_endpoint_override
+            .as_ref()
+            .unwrap_or_else(|| discovered_metadata.token_endpoint());
+        let expected_userinfo_endpoint = provider
+            .userinfo_endpoint_override
+            .as_ref()
+            .unwrap_or_else(|| discovered_metadata.userinfo_endpoint());
 
-                if token_endpoint != &expected_token_endpoint
-                    || userinfo_endpoint != &expected_userinfo_endpoint
-                {
-                    return Err(format!(
-                        "OIDC exchange metadata does not match this coauth issuer/token/userinfo surface: expected token_endpoint={expected_token_endpoint} userinfo_endpoint={expected_userinfo_endpoint} but received token_endpoint={token_endpoint} userinfo_endpoint={userinfo_endpoint}"
-                    ));
-                }
-            }
-            UpstreamOidcExchangeMode::Federated { provider } => {
-                let provider_issuer = provider
-                    .oidc_issuer_uri
+        if token_endpoint != expected_token_endpoint
+            || userinfo_endpoint != expected_userinfo_endpoint
+        {
+            return Err(format!(
+                "federated OIDC endpoint binding mismatch for provider={}: expected token_endpoint={} userinfo_endpoint={} but received token_endpoint={} userinfo_endpoint={}",
+                provider
+                    .human_name
                     .as_deref()
-                    .ok_or_else(|| "federated upstream provider is missing issuer".to_owned())?;
-                if discovered_metadata.issuer() != provider_issuer {
-                    return Err(format!(
-                        "federated OIDC discovery issuer mismatch: discovered issuer={} but configured issuer={}",
-                        discovered_metadata.issuer(),
-                        provider_issuer
-                    ));
-                }
-
-                let expected_token_endpoint = provider
-                    .token_endpoint_override
-                    .as_ref()
-                    .unwrap_or_else(|| discovered_metadata.token_endpoint());
-                let expected_userinfo_endpoint = provider
-                    .userinfo_endpoint_override
-                    .as_ref()
-                    .unwrap_or_else(|| discovered_metadata.userinfo_endpoint());
-
-                if token_endpoint != expected_token_endpoint
-                    || userinfo_endpoint != expected_userinfo_endpoint
-                {
-                    return Err(format!(
-                        "federated OIDC endpoint binding mismatch for provider={}: expected token_endpoint={} userinfo_endpoint={} but received token_endpoint={} userinfo_endpoint={}",
-                        provider
-                            .human_name
-                            .as_deref()
-                            .unwrap_or(provider.client_id.as_str()),
-                        expected_token_endpoint,
-                        expected_userinfo_endpoint,
-                        token_endpoint,
-                        userinfo_endpoint
-                    ));
-                }
-            }
+                    .unwrap_or(provider.client_id.as_str()),
+                expected_token_endpoint,
+                expected_userinfo_endpoint,
+                token_endpoint,
+                userinfo_endpoint
+            ));
         }
 
         Ok(())
@@ -347,29 +275,6 @@ impl UpstreamOidcService for DefaultUpstreamOidcService {
         })
     }
 
-    async fn fetch_local_oidc_userinfo(
-        &self,
-        http_client: &reqwest::Client,
-        keyring: &coauth_keyring::Keyring,
-        userinfo_endpoint: &url::Url,
-        issuer: &url::Url,
-        access_token: &str,
-        expected_client_id: &String,
-        expected_signed_alg: Option<&coauth_iana::jose::JsonWebSignatureAlg>,
-    ) -> Result<(OidcUserinfoClaims, bool), String> {
-        let jwks = keyring.public_jwks();
-        fetch_oidc_userinfo(
-            http_client,
-            userinfo_endpoint,
-            issuer,
-            access_token,
-            expected_client_id,
-            expected_signed_alg,
-            Some(&jwks),
-        )
-        .await
-    }
-
     async fn exchange_federated_authorization_code(
         &self,
         http_client: &reqwest::Client,
@@ -386,7 +291,7 @@ impl UpstreamOidcService for DefaultUpstreamOidcService {
         expected_nonce: Option<&str>,
         now: Timestamp,
         rng: &mut coauth_data::BoxRng,
-    ) -> Result<FederatedOidcExchange, String> {
+    ) -> Result<String, String> {
         let client_credentials = crate::handlers::upstream_oauth::client_credentials_for_provider(
             provider,
             token_endpoint,
@@ -473,7 +378,7 @@ impl UpstreamOidcService for DefaultUpstreamOidcService {
             }
         }
 
-        let (userinfo, userinfo_response_signed) = fetch_oidc_userinfo(
+        let userinfo = fetch_oidc_userinfo(
             http_client,
             userinfo_endpoint,
             issuer,
@@ -497,12 +402,7 @@ impl UpstreamOidcService for DefaultUpstreamOidcService {
             ));
         }
 
-        Ok(FederatedOidcExchange {
-            token_response,
-            userinfo,
-            userinfo_response_signed,
-            id_token_subject,
-        })
+        Ok(userinfo.sub)
     }
 }
 
@@ -514,7 +414,7 @@ async fn fetch_oidc_userinfo(
     expected_client_id: &String,
     expected_signed_alg: Option<&coauth_iana::jose::JsonWebSignatureAlg>,
     jwks: Option<&coauth_jose::jwk::PublicJsonWebKeySet>,
-) -> Result<(OidcUserinfoClaims, bool), String> {
+) -> Result<OidcUserinfoClaims, String> {
     let response = http_client
         .get(userinfo_endpoint.clone())
         .bearer_auth(access_token)
@@ -554,7 +454,7 @@ async fn fetch_oidc_userinfo(
         let claims =
             serde_json::from_value::<OidcUserinfoClaims>(serde_json::json!(jwt.payload().clone()))
                 .map_err(|error| format!("failed to decode signed userinfo claims: {error}"))?;
-        return Ok((claims, true));
+        return Ok(claims);
     }
 
     if expected_signed_alg.is_some() {
@@ -568,7 +468,7 @@ async fn fetch_oidc_userinfo(
         .json::<OidcUserinfoClaims>()
         .await
         .map_err(|error| format!("failed to decode JSON userinfo response: {error}"))?;
-    Ok((claims, false))
+    Ok(claims)
 }
 
 #[must_use]
@@ -593,6 +493,15 @@ mod tests {
             }],
             ..ArkretConfig::default()
         }
+    }
+
+    #[test]
+    fn local_issuer_is_never_exchanged_over_http() {
+        let urls = UrlBuilder::new("https://auth.example/".parse().unwrap(), None, None);
+        let error = DefaultUpstreamOidcService
+            .federated_provider_for_issuer(&urls, &[], &urls.oidc_issuer(), "client")
+            .unwrap_err();
+        assert!(error.contains("in-process"));
     }
 
     #[tokio::test]

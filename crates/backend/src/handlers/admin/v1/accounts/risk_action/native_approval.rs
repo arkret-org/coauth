@@ -16,7 +16,6 @@ pub(in crate::handlers::admin::v1) fn verify_native_approval_jws(
     let did = resolution.document.id.clone();
     if did.method() != "webvh"
         || project_did_to_core_id(&did).map_err(|error| error.to_string())? != *principal
-        || resolution.identity_fact_rejection().is_some()
         || resolution.key_log_head.is_none()
     {
         return Err("current native authority does not bind the accepted admin principal".into());
@@ -86,10 +85,9 @@ mod tests {
     use arkret_identifiers::Did;
     use arkret_signatures::webvh::{PrincipalInceptionInput, PrincipalRotationInput};
     use arkret_wire::NonEmptyString;
-    use serde_json::json;
 
     use super::*;
-    use crate::services::did_resolver::{DidResolutionIdentityFactRejection, DidResolutionSource};
+    use crate::services::did_resolver::DidResolutionSource;
 
     fn multikey(seed: &[u8; 32]) -> String {
         arkret_canonical::ed25519_pubkey_to_did_key_multibase(
@@ -124,7 +122,6 @@ mod tests {
                 Hash::new(arkret_canonical::canonical_sha256(entries.last().unwrap()).unwrap())
                     .unwrap(),
             ),
-            method_evidence: json!({}),
             closed_method_evidence: Some(crate::services::did_resolver::WebvhBindingPins {
                 version_id: NonEmptyString::new(verified.log.head_version_id).unwrap(),
                 control_key_digest: Hash::new(format!(
@@ -133,7 +130,6 @@ mod tests {
                 ))
                 .unwrap(),
             }),
-            identity_fact_rejection: None,
         }
     }
 
@@ -231,12 +227,9 @@ mod tests {
             )
             .is_err()
         );
-        rotated.identity_fact_rejection =
-            Some(DidResolutionIdentityFactRejection::ControllerProofUnverified);
+        let head = rotated.key_log_head.take();
         assert!(verify_native_approval_jws(&rotated, &principal, payload, &valid).is_err());
-        rotated.identity_fact_rejection = None;
-        rotated.key_log_head = None;
-        assert!(verify_native_approval_jws(&rotated, &principal, payload, &valid).is_err());
+        rotated.key_log_head = head;
         rotated.closed_method_evidence = None;
         assert!(verify_native_approval_jws(&rotated, &principal, payload, &valid).is_err());
     }

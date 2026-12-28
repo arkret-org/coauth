@@ -98,7 +98,6 @@ async fn cold_start_state() -> (AppState, CancellationToken, TaskTracker) {
         shutdown_grace_seconds: 5,
         hsts_header: None,
         csp_html_header: None,
-        verified_profiles: Arc::default(),
         development_mode: false,
     };
     (state, cancellation, tasks)

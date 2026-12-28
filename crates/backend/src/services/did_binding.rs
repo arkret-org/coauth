@@ -68,8 +68,7 @@ use coauth_keyring::Keyring;
 use jiff::SignedDuration;
 
 use crate::services::did_resolver::{
-    DidResolution, DidResolutionIdentityFactRejection, DidResolutionSource, DidResolveError,
-    DidResolverService,
+    DidResolution, DidResolutionSource, DidResolveError, DidResolverService,
 };
 
 mod store;
@@ -326,47 +325,13 @@ pub fn enforce_purpose_did_method(
 // DidResolution -> VerifiedDidBinding
 // ============================================================================
 
-/// Map a resolution's identity-fact rejection onto a closed binding status.
-///
-/// | `DidResolutionIdentityFactRejection` | `DidBindingStatus` | why |
-/// | --- | --- | --- |
-/// | *(none)* | `Active` | authority-grade DID fact |
-/// | `CacheOnlyDegraded` | `Stale` | the evidence is genuine but the resolver served it from cache while degraded; §5 lets an ordinary read consume a stale binding, and an authority path with `require_fresh` still rejects it |
-/// | `DegradedResolverState` | `Stale` | same shape: real evidence, degraded availability |
-/// | `WebvhCacheTooStale` | `Stale` | literally an age problem; `Stale` is the status §5 names for it |
-/// | `WeakResolverEvidence` | `Stale` | `trust_profile`/`resolver_assurance` says limited/read-only; the document is what the method published, only the assurance level is reduced |
-/// | `DidWebFallback` | `Quarantined` | the resolver **substituted a weaker DID method**. §5: "trust must not be downgraded to another DID method on failure". Serving it even on a low-risk read would render a document whose control was never demonstrated under the requested method |
-/// | `MissingWebvhHistoryEvidence` | `Quarantined` | a `did:webvh` answer with `history_evidence_kind = none` proves nothing about key continuity |
-/// | `ControllerProofUnverified` | `Quarantined` | control was explicitly *not* proven; conflicting evidence is exactly what `Quarantined` is for |
-///
-/// `Stale` entries remain readable (`is_usable_for_ordinary_verification`);
-/// `Quarantined` entries are never usable, by either path.
-#[must_use]
-pub const fn status_for(rejection: Option<DidResolutionIdentityFactRejection>) -> DidBindingStatus {
-    match rejection {
-        None => DidBindingStatus::Active,
-        Some(
-            DidResolutionIdentityFactRejection::CacheOnlyDegraded
-            | DidResolutionIdentityFactRejection::DegradedResolverState
-            | DidResolutionIdentityFactRejection::WebvhCacheTooStale
-            | DidResolutionIdentityFactRejection::WeakResolverEvidence,
-        ) => DidBindingStatus::Stale,
-        Some(
-            DidResolutionIdentityFactRejection::DidWebFallback
-            | DidResolutionIdentityFactRejection::MissingWebvhHistoryEvidence
-            | DidResolutionIdentityFactRejection::ControllerProofUnverified,
-        ) => DidBindingStatus::Quarantined,
-    }
-}
-
 /// Whether a resolution may be persisted as an authority-grade binding.
 ///
 /// A `did:key` answer produced by `did_resolver::local_resolution` carries
 /// `verified_local_binding = false` and an **empty** `verificationMethod`
 /// array: it is a syntactic echo of the DID string, not a resolution. Storing
 /// it would let a later store hit assert an acceptance that pins nothing, so it
-/// is rejected here rather than downgraded. Every other source is storable; its
-/// trust level is expressed through [`status_for`] and `LimitedTrustReason`.
+/// is rejected here. Method-specific pin checks follow during admission.
 pub const fn is_storable(resolution: &DidResolution) -> Result<(), &'static str> {
     match (resolution.source, resolution.verified_local_binding) {
         (DidResolutionSource::DidKey, false) => {
@@ -460,7 +425,6 @@ pub fn enforce_formal_accepted_binding_admission(
 /// | closed WebVH method evidence | `version_id` |
 /// | the pins above, graded by [`method_is_evidence_bearing`] | `limited_trust` |
 /// | [`evidence_receipt`] over the pinned document digest and the surfaced pins | `evidence_digest` + `evidence_dependencies` |
-/// | `identity_fact_rejection` | `status` (see [`status_for`]) |
 /// | *(caller)* | `trust_domain`, `purpose`, `policy_digest`, `verification_method`, `verified_at` |
 /// | *(caller's [`FreshnessProfile`])* | `refresh_at`, `expires_at` |
 #[allow(clippy::too_many_arguments)]
@@ -531,7 +495,7 @@ pub fn binding_from_resolution(
             verified_at: now,
             refresh_at: freshness.refresh_at(now),
             expires_at: freshness.expires_at(now),
-            status: status_for(resolution.identity_fact_rejection),
+            status: DidBindingStatus::Active,
         },
     )
     .map_err(|error| DidBindingError::Binding(error.to_string()))?;
@@ -942,8 +906,6 @@ pub(crate) fn test_resolution(
     did: &str,
     source: DidResolutionSource,
     key_log_head: Option<Hash>,
-    rejection: Option<DidResolutionIdentityFactRejection>,
-    method_evidence: serde_json::Value,
 ) -> DidResolution {
     DidResolution {
         document: serde_json::from_value(serde_json::json!({ "id": did }))
@@ -951,9 +913,7 @@ pub(crate) fn test_resolution(
         source,
         verified_local_binding: false,
         key_log_head,
-        method_evidence,
         closed_method_evidence: None,
-        identity_fact_rejection: rejection,
     }
 }
 

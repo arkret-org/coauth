@@ -25,17 +25,6 @@ pub enum DidResolutionSource {
     DidWebvh,
 }
 
-impl DidResolutionSource {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::DidWeb => "did_web",
-            Self::DidKey => "did_key",
-            Self::DidWebvh => "did_webvh",
-        }
-    }
-}
-
 /// Derived exclusively from a verified native WebVH history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebvhBindingPins {
@@ -49,43 +38,8 @@ pub struct DidResolution {
     pub source: DidResolutionSource,
     pub verified_local_binding: bool,
     pub key_log_head: Option<arkret_identifiers::Hash>,
-    pub method_evidence: Value,
     /// Pins derived from the same verified history as the returned document.
     pub closed_method_evidence: Option<WebvhBindingPins>,
-    pub identity_fact_rejection: Option<DidResolutionIdentityFactRejection>,
-}
-
-impl DidResolution {
-    #[must_use]
-    pub const fn identity_fact_rejection(&self) -> Option<DidResolutionIdentityFactRejection> {
-        self.identity_fact_rejection
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DidResolutionIdentityFactRejection {
-    CacheOnlyDegraded,
-    DegradedResolverState,
-    WebvhCacheTooStale,
-    DidWebFallback,
-    MissingWebvhHistoryEvidence,
-    ControllerProofUnverified,
-    WeakResolverEvidence,
-}
-
-impl DidResolutionIdentityFactRejection {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::CacheOnlyDegraded => "cache_only_degraded",
-            Self::DegradedResolverState => "degraded_resolver_state",
-            Self::WebvhCacheTooStale => "webvh_cache_too_stale",
-            Self::DidWebFallback => "did_web_fallback",
-            Self::MissingWebvhHistoryEvidence => "missing_webvh_history_evidence",
-            Self::ControllerProofUnverified => "controller_proof_unverified",
-            Self::WeakResolverEvidence => "weak_resolver_evidence",
-        }
-    }
 }
 
 #[derive(Debug, Error)]
@@ -252,12 +206,10 @@ fn native_webvh_resolution(
         source: DidResolutionSource::DidWebvh,
         verified_local_binding: false,
         key_log_head: Some(arkret_identifiers::Hash::new(head).map_err(|_| unavailable())?),
-        method_evidence: serde_json::json!({"method":"did:webvh", "version_id": version_id, "control_key_digest":control_key_digest}),
         closed_method_evidence: Some(WebvhBindingPins {
             version_id,
             control_key_digest,
         }),
-        identity_fact_rejection: None,
     })
 }
 
@@ -483,12 +435,7 @@ fn local_resolution(
         source,
         verified_local_binding,
         key_log_head: None,
-        method_evidence: serde_json::json!({
-            "resolver": source.as_str(),
-            "verified_local_binding": verified_local_binding,
-        }),
         closed_method_evidence: None,
-        identity_fact_rejection: None,
     }
 }
 
@@ -504,18 +451,17 @@ async fn resolve_http_did(
     let request_client = egress.request_client(&url).await?;
 
     let response = request_client
-        .get(url.clone())
+        .get(url)
         .send_traced()
         .await?
         .error_for_status()?;
 
-    parse_resolution_http_response(response, did, &url, source).await
+    parse_resolution_http_response(response, did, source).await
 }
 
 async fn parse_resolution_http_response(
     response: reqwest::Response,
     did: &str,
-    url: &Url,
     source: DidResolutionSource,
 ) -> Result<DidResolution, DidResolveError> {
     // Reject responses that declare an oversized payload before we ever
@@ -547,7 +493,6 @@ async fn parse_resolution_http_response(
     let body: Value = serde_json::from_slice(&bytes)?;
     let key_log_head = parse_key_log_head(&body)?;
     let document: W3cDidDocument = serde_json::from_value(body)?;
-    let method_evidence = default_method_evidence(source, url);
     if document.id.as_str() != did {
         return Err(DidResolveError::DocumentIdMismatch {
             expected: did.to_owned(),
@@ -555,15 +500,12 @@ async fn parse_resolution_http_response(
         });
     }
 
-    let identity_fact_rejection = identity_fact_rejection_for(did, &method_evidence);
     Ok(DidResolution {
         document,
         source,
         verified_local_binding: false,
         key_log_head,
-        method_evidence,
         closed_method_evidence: None,
-        identity_fact_rejection,
     })
 }
 
@@ -578,132 +520,6 @@ fn parse_key_log_head(body: &Value) -> Result<Option<arkret_identifiers::Hash>, 
             "key_log_head must be a string".to_owned(),
         )),
         None => Ok(None),
-    }
-}
-
-fn default_method_evidence(source: DidResolutionSource, url: &Url) -> Value {
-    serde_json::json!({
-        "resolver": source.as_str(),
-        "document_url": url,
-    })
-}
-
-fn identity_fact_rejection_for(
-    did: &str,
-    method_evidence: &Value,
-) -> Option<DidResolutionIdentityFactRejection> {
-    if contains_key(method_evidence, "fallback_to_did_web") {
-        return Some(DidResolutionIdentityFactRejection::DidWebFallback);
-    }
-    if bool_at(method_evidence, &["degraded"]) == Some(true)
-        || bool_at(method_evidence, &["webvh_unreachable"]) == Some(true)
-        || bool_at(method_evidence, &["cache_only_degraded"]) == Some(true)
-        || bool_at(method_evidence, &["single_witness_cache_degraded"]) == Some(true)
-    {
-        return Some(DidResolutionIdentityFactRejection::CacheOnlyDegraded);
-    }
-    if bool_at(method_evidence, &["webvh_cache_too_stale"]) == Some(true) {
-        return Some(DidResolutionIdentityFactRejection::WebvhCacheTooStale);
-    }
-    if bool_at(method_evidence, &["controller_proof_verified"]) == Some(false)
-        || bool_at(method_evidence, &["controller_proof", "verified"]) == Some(false)
-    {
-        return Some(DidResolutionIdentityFactRejection::ControllerProofUnverified);
-    }
-    if did.starts_with("did:webvh:") {
-        if string_is_one_of(method_evidence, &["method"], &["did:web", "web", "did_web"]) {
-            return Some(DidResolutionIdentityFactRejection::DidWebFallback);
-        }
-        if string_is_one_of(method_evidence, &["history_evidence_kind"], &["none"]) {
-            return Some(DidResolutionIdentityFactRejection::MissingWebvhHistoryEvidence);
-        }
-    }
-    if string_contains_any(
-        method_evidence,
-        &["resolver_state"],
-        &[
-            "degraded",
-            "stale_history",
-            "write_unavailable",
-            "untrusted",
-        ],
-    ) || string_contains_any(
-        method_evidence,
-        &["health", "state"],
-        &[
-            "degraded",
-            "stale_history",
-            "write_unavailable",
-            "untrusted",
-        ],
-    ) {
-        return Some(DidResolutionIdentityFactRejection::DegradedResolverState);
-    }
-    if string_contains_any(
-        method_evidence,
-        &["outage_mode"],
-        &["cache_only", "low_risk_read"],
-    ) || string_contains_any(
-        method_evidence,
-        &["trust_profile"],
-        &["limited", "weak", "read_only"],
-    ) || string_contains_any(
-        method_evidence,
-        &["resolver_assurance"],
-        &["limited", "weak", "read_only", "degraded"],
-    ) {
-        return Some(DidResolutionIdentityFactRejection::WeakResolverEvidence);
-    }
-    if let Some(age) = number_at(method_evidence, &["cached_evidence_age_ms"])
-        && age > 7 * 24 * 60 * 60 * 1000
-    {
-        return Some(DidResolutionIdentityFactRejection::WebvhCacheTooStale);
-    }
-
-    None
-}
-
-fn value_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
-    let mut current = value;
-    for segment in path {
-        current = current.get(*segment)?;
-    }
-    Some(current)
-}
-
-fn bool_at(value: &Value, path: &[&str]) -> Option<bool> {
-    value_at(value, path).and_then(Value::as_bool)
-}
-
-fn number_at(value: &Value, path: &[&str]) -> Option<u64> {
-    value_at(value, path).and_then(Value::as_u64)
-}
-
-fn string_at<'a>(value: &'a Value, path: &[&str]) -> Option<&'a str> {
-    value_at(value, path).and_then(Value::as_str)
-}
-
-fn string_is_one_of(value: &Value, path: &[&str], needles: &[&str]) -> bool {
-    string_at(value, path).is_some_and(|text| {
-        let text = text.to_ascii_lowercase();
-        needles.iter().any(|needle| text == *needle)
-    })
-}
-
-fn string_contains_any(value: &Value, path: &[&str], needles: &[&str]) -> bool {
-    string_at(value, path).is_some_and(|text| {
-        let text = text.to_ascii_lowercase();
-        needles.iter().any(|needle| text.contains(needle))
-    })
-}
-
-fn contains_key(value: &Value, key: &str) -> bool {
-    match value {
-        Value::Object(map) => map
-            .iter()
-            .any(|(candidate, child)| candidate == key || contains_key(child, key)),
-        Value::Array(items) => items.iter().any(|child| contains_key(child, key)),
-        _ => false,
     }
 }
 

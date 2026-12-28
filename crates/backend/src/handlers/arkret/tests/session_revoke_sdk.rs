@@ -261,8 +261,6 @@ async fn session_revoke_sdk_real_http_pg_selectors_replay_and_isolation() {
         &did,
         crate::services::did_resolver::DidResolutionSource::DidWebvh,
         Some(head),
-        None,
-        serde_json::json!({}),
     );
     let verified = arkret_identity::verify_did_webvh_v1_chain_bytes(
         &arkret_wire::Did::new(did.clone()).unwrap(),

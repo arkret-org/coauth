@@ -166,56 +166,6 @@ fn configured_trusted_hosts_are_the_only_loopback_widening() {
 }
 
 #[test]
-fn degraded_and_weak_webvh_evidence_is_not_an_authority_grade_did_fact() {
-    let did = "did:webvh:ztest:resolver.example:users:alice";
-    for (evidence, expected) in [
-        (
-            serde_json::json!({"degraded": true}),
-            DidResolutionIdentityFactRejection::CacheOnlyDegraded,
-        ),
-        (
-            serde_json::json!({"fallback_to_did_web": true}),
-            DidResolutionIdentityFactRejection::DidWebFallback,
-        ),
-        (
-            serde_json::json!({"method": "did:web", "history_evidence_kind": "none"}),
-            DidResolutionIdentityFactRejection::DidWebFallback,
-        ),
-        (
-            serde_json::json!({"method": "did:webvh", "history_evidence_kind": "none"}),
-            DidResolutionIdentityFactRejection::MissingWebvhHistoryEvidence,
-        ),
-        (
-            serde_json::json!({"controller_proof": {"verified": false}}),
-            DidResolutionIdentityFactRejection::ControllerProofUnverified,
-        ),
-        (
-            serde_json::json!({"cached_evidence_age_ms": 7 * 24 * 60 * 60 * 1000_u64 + 1}),
-            DidResolutionIdentityFactRejection::WebvhCacheTooStale,
-        ),
-        (
-            serde_json::json!({"resolver_assurance": "read_only_cache"}),
-            DidResolutionIdentityFactRejection::WeakResolverEvidence,
-        ),
-    ] {
-        assert_eq!(identity_fact_rejection_for(did, &evidence), Some(expected));
-    }
-}
-
-#[test]
-fn healthy_webvh_evidence_can_back_identity_facts() {
-    let did = "did:webvh:ztest:resolver.example:users:alice";
-    let evidence = serde_json::json!({
-        "method": "did:webvh",
-        "history_evidence_kind": "webvh_key_log",
-        "controller_proof_verified": true,
-        "cached_evidence_age_ms": 60_000
-    });
-
-    assert_eq!(identity_fact_rejection_for(did, &evidence), None);
-}
-
-#[test]
 fn resolver_history_head_is_typed_and_invalid_values_fail_closed() {
     let digest = format!("sha256:{}", "a".repeat(64));
     let parsed = parse_key_log_head(&serde_json::json!({"key_log_head": digest}))

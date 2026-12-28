@@ -145,15 +145,10 @@ pub(crate) struct TestState {
     pub http_client: reqwest::Client,
     pub did_resolver_service_override:
         Option<crate::services::did_resolver::DidResolverServiceHandle>,
-    // Keep-alive handles: never read, held so the spawned worker/tasks they
-    // own outlive the `TestState` that started them.
-    #[allow(dead_code)]
     pub task_tracker: TaskTracker,
-    #[allow(dead_code)]
-    queue_worker: Arc<tokio::sync::Mutex<QueueWorker>>,
-
-    #[allow(dead_code)] // It is used, as it will cancel the CancellationToken when dropped
-    cancellation_drop_guard: Arc<DropGuard>,
+    // Keep the worker alive and cancel outstanding tasks when TestState drops.
+    _queue_worker: Arc<tokio::sync::Mutex<QueueWorker>>,
+    _cancellation_drop_guard: Arc<DropGuard>,
 }
 
 fn workspace_root() -> camino::Utf8PathBuf {
@@ -606,8 +601,8 @@ impl TestState {
             http_client,
             did_resolver_service_override: Some(status_issuer_fixture),
             task_tracker,
-            queue_worker,
-            cancellation_drop_guard: Arc::new(shutdown_token.drop_guard()),
+            _queue_worker: queue_worker,
+            _cancellation_drop_guard: Arc::new(shutdown_token.drop_guard()),
         })
     }
 

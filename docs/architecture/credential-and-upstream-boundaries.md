@@ -63,10 +63,9 @@ identical business boundary to justify one.
 
 `upstream_link::attributes` is the existing provider-configured claim-template
 engine. Signed ID-token claims keep precedence over userinfo when merging `user`.
-It also serves the upstream callback. `services/upstream_oidc_mapping` performs a
-different trust/policy function and remains a separate owner. The shared
-post-auth destination helper is pure URL policy; the HTTP form wrapper retains
-its existing serialization shape.
+It also serves the upstream callback. Federated AccountHandoff requires an
+existing local link for the verified upstream subject. The shared post-auth
+destination helper applies URL policy, and the HTTP form wrapper serializes it.
 
 ## Remaining internal error mappings
 

@@ -1,5 +1,3 @@
-use std::collections::{BTreeMap, BTreeSet};
-
 use coauth_data::oauth::OAuthClientI18n;
 use coauth_data::{Client, Clock, LocalizedClientMetadata};
 use coauth_iana::jose::JsonWebSignatureAlg;
@@ -48,23 +46,6 @@ repository_impl! {
             &mut self,
             digest: &str,
         ) -> Result<Option<Client>, Self::Error>;
-
-        /// Load a batch of OAuth clients by their IDs
-        ///
-        /// Returns a map of client IDs to clients. If a client does not exist, it
-        /// is not present in the map.
-        ///
-        /// # Parameters
-        ///
-        /// * `ids`: The IDs of the clients to load
-        ///
-        /// # Errors
-        ///
-        /// Returns [`Self::Error`] if the underlying repository fails
-        async fn load_batch(
-            &mut self,
-            ids: BTreeSet<Ulid>,
-        ) -> Result<BTreeMap<Ulid, Client>, Self::Error>;
 
         /// Add a new OAuth client
         ///
