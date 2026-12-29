@@ -40,11 +40,32 @@ async fn test_create_personal_session_with_token() {
     });
 
     let request = Request::post("/_coauth/admin/personal-sessions")
+        .header("user-agent", "coauth-audit-test")
         .bearer(&token)
         .json(&payload);
 
     let response = state.request(request).await;
     response.assert_status(StatusCode::CREATED);
+    {
+        let mut repo = state.repository().await.unwrap();
+        let logs = repo
+            .audit()
+            .list_admin_operations(coauth_data::audit::AdminOperationFilter::new().with_limit(1))
+            .await
+            .unwrap();
+        let log = logs.first().unwrap();
+        assert_eq!(log.user_agent.as_deref(), Some("coauth-audit-test"));
+        let issuer = crate::services::station_trust::owning_station_did_for(&state.arkret_config);
+        assert_eq!(
+            crate::handlers::admin::audit_helper::verify_admin_operation_signature(
+                log,
+                &state.keyring,
+                &issuer
+            ),
+            coauth_admin_types::AuditSignatureStatus::Verified
+        );
+        repo.cancel().await.unwrap();
+    }
 
     let mut body: Value = response.json();
     // The raw access token is minted from the process RNG: assert its

@@ -16,6 +16,7 @@ use crate::schema::{erasure_page_handles, user_erasure_requests};
 /// PostgreSQL implementation of [`UserErasureRequestRepository`].
 pub struct PgUserErasureRequestRepository<'c, P = diesel_async::AsyncPgConnection> {
     conn: &'c mut P,
+    protection: &'c crate::session_grant_protection::GrantProtection,
 }
 
 impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Sync>
@@ -23,8 +24,11 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
 {
     /// Construct from an active PostgreSQL connection.
     #[must_use]
-    pub fn new(conn: &'c mut P) -> Self {
-        Self { conn }
+    pub(crate) fn new(
+        conn: &'c mut P,
+        protection: &'c crate::session_grant_protection::GrantProtection,
+    ) -> Self {
+        Self { conn, protection }
     }
 }
 
@@ -109,9 +113,16 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .select(UserErasureRequestRow::as_select())
             .first(self.conn)
             .await
-            .optional()
-            .map(|row| row.map(Into::into))
-            .map_err(Into::into)
+            .optional()?
+            .map(|mut row| {
+                row.canonical_outcome = self.protection.open(
+                    row.user_id,
+                    &format!("erasure/{}", row.request_id),
+                    &row.canonical_outcome,
+                )?;
+                Ok(row.into())
+            })
+            .transpose()
     }
 
     #[tracing::instrument(name = "db.user_erasure_request.lookup_page_handle", skip_all)]
@@ -178,9 +189,16 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .select(UserErasureRequestRow::as_select())
             .first(self.conn)
             .await
-            .optional()
-            .map(|row| row.map(Into::into))
-            .map_err(Into::into)
+            .optional()?
+            .map(|mut row| {
+                row.canonical_outcome = self.protection.open(
+                    row.user_id,
+                    &format!("erasure/{}", row.request_id),
+                    &row.canonical_outcome,
+                )?;
+                Ok(row.into())
+            })
+            .transpose()
     }
 
     #[tracing::instrument(name = "db.user_erasure_request.find_live_for_user", skip_all, err)]
@@ -194,18 +212,30 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .select(UserErasureRequestRow::as_select())
             .first(self.conn)
             .await
-            .optional()
-            .map(|row| row.map(Into::into))
-            .map_err(Into::into)
+            .optional()?
+            .map(|mut row| {
+                row.canonical_outcome = self.protection.open(
+                    row.user_id,
+                    &format!("erasure/{}", row.request_id),
+                    &row.canonical_outcome,
+                )?;
+                Ok(row.into())
+            })
+            .transpose()
     }
 
     #[tracing::instrument(name = "db.user_erasure_request.insert", skip_all, err)]
     async fn insert(&mut self, parameters: NewUserErasureRequest) -> Result<bool, Self::Error> {
+        let sealed = self.protection.seal(
+            parameters.user_id.into(),
+            &format!("erasure/{}", parameters.request_id),
+            &parameters.canonical_outcome,
+        )?;
         let row = InsertableUserErasureRequest {
             request_id: parameters.request_id,
             user_id: parameters.user_id.into(),
             request_digest: parameters.request_digest,
-            canonical_outcome: parameters.canonical_outcome,
+            canonical_outcome: sealed.into_bytes(),
             recorded_at: parameters.recorded_at,
             withdrawal_window_ends_at: parameters.withdrawal_window_ends_at,
         };
@@ -249,7 +279,8 @@ mod tests {
     use super::*;
 
     async fn seed(pool: &crate::test_utils::TestDatabase) -> ErasurePageHandle {
-        let factory = crate::PgRepositoryFactory::new((**pool).clone());
+        let factory = crate::PgRepositoryFactory::new((**pool).clone())
+            .with_grant_encrypter(&coauth_keyring::Encrypter::new(&[31; 32]));
         let mut repo = factory.create().await.unwrap();
         let clock = coauth_data::clock::SystemClock::default();
         let mut rng = rand_chacha::ChaChaRng::seed_from_u64(1508);
@@ -273,6 +304,13 @@ mod tests {
                 .await
                 .unwrap()
         );
+        let retained = repo
+            .user_erasure_request()
+            .lookup(&request_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retained.canonical_outcome, b"{}");
         repo.save().await.unwrap();
         ErasurePageHandle {
             handle: arkret_canonical::base64url_encode([1u8; 32]),

@@ -238,10 +238,9 @@ impl Options {
         let metadata_cache = MetadataCache::new();
 
         // Initialize the activity tracker
-        // Activity is flushed every minute
         let activity_tracker = ActivityTracker::new(
             grant_factory.clone().boxed(),
-            Duration::from_mins(1),
+            Duration::from_millis(config.http.activity_flush_interval_ms.get()),
             shutdown.task_tracker(),
             shutdown.soft_shutdown_token(),
         );

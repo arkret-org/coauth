@@ -50,6 +50,12 @@ struct StoredApplication {
     ticket_key: [u8; 32],
 }
 
+impl Drop for StoredApplication {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.ticket_key);
+    }
+}
+
 mod pages;
 
 /// Only the retention horizon crosses the private channel. The ticket key and
@@ -108,7 +114,7 @@ impl StoredApplication {
         let tag = self.mac(&raw[..24]).finalize().into_bytes();
         raw[24..].copy_from_slice(&tag);
         let outcome = AccountRequestErasureResponseBody {
-            application: self.application,
+            application: self.application.clone(),
             read_grant: ErasureReadGrant {
                 expires_at,
                 erasure_status_token: B64::encode_string(&raw),
@@ -448,13 +454,13 @@ pub(crate) async fn accept_erasure_request(
         withdrawal_window_ends_at: None,
     };
     outcome.validate()?;
-    let mut ticket_key = [0u8; 32];
-    rng.fill_bytes(&mut ticket_key);
+    let mut ticket_key = zeroize::Zeroizing::new([0u8; 32]);
+    rng.fill_bytes(&mut *ticket_key);
     let canonical_outcome = arkret_canonical::canonical_json_bytes(&StoredApplication {
         application: outcome,
         issuer_id: owning_station_id_for(arkret_config),
         holder_jkt: holder.to_owned(),
-        ticket_key,
+        ticket_key: *ticket_key,
     })?;
 
     // ── Durable intent record. The insert races both on request_id and on

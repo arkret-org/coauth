@@ -184,6 +184,10 @@ impl NewAccountSecurityEvent {
 /// Filter criteria for querying admin operation logs.
 #[derive(Debug, Clone, Default)]
 pub struct AdminOperationFilter {
+    /// Restrict the history page to proposal transitions before applying its limit.
+    pub risk_actions_only: bool,
+    /// Match a single committed proposal revision for attribution.
+    pub risk_revision: Option<(Ulid, u64)>,
     /// Only return operations performed by this admin user.
     pub admin_user_id: Option<Ulid>,
     /// Only return operations on this resource type.
@@ -201,6 +205,13 @@ pub struct AdminOperationFilter {
 }
 
 impl AdminOperationFilter {
+    /// Select only risk actions.
+    #[must_use]
+    pub fn risk_actions(mut self) -> Self {
+        self.risk_actions_only = true;
+        self
+    }
+
     /// Create a new empty filter.
     #[must_use]
     pub fn new() -> Self {

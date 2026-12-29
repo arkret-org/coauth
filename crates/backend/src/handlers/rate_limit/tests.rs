@@ -305,3 +305,51 @@ async fn a_zero_threshold_disables_the_lockout() {
 
     assert!(limiter.check_login_lockout(&alice).await.is_ok());
 }
+
+#[tokio::test]
+async fn saturation_does_not_discard_live_guards_or_penalties() {
+    let limiter = KeyedLimiter::<usize>::from_config(&RateLimiterConfiguration {
+        burst: std::num::NonZeroU32::new(1).unwrap(),
+        per_second: 0.01,
+    })
+    .unwrap();
+    let now = Instant::now();
+    let mut state = limiter.state[shard(&0usize)].lock().await;
+    for key in 1..=SHARD_CAPACITY {
+        state.guards.insert(
+            key,
+            GuardEntry {
+                guard: SlidingGuard::default(),
+                last_seen: now,
+            },
+        );
+    }
+    drop(state);
+    assert!(!limiter.check(&0).await);
+    assert_eq!(
+        limiter.state[shard(&0usize)].lock().await.guards.len(),
+        SHARD_CAPACITY
+    );
+    let mut tracker = FailedLoginTracker::new(&coauth_config::LoginLockoutConfig::default());
+    tracker.threshold = 10;
+    let victim = Ulid::from(1u128);
+    let mut state = tracker.state[shard(&victim)].lock().await;
+    for id in 1..=SHARD_CAPACITY {
+        state.insert(
+            Ulid::from(id as u128),
+            FailedLoginState {
+                consecutive_failures: 10,
+                last_failure: now,
+                locked_until: Some(now + Duration::from_secs(60)),
+            },
+        );
+    }
+    let other = (SHARD_CAPACITY + 1..)
+        .map(|id| Ulid::from(id as u128))
+        .find(|id| shard(id) == shard(&victim))
+        .unwrap();
+    drop(state);
+    assert!(tracker.check(other).await.is_err());
+    tracker.record_failure(other).await;
+    assert!(tracker.check(victim).await.is_err());
+}

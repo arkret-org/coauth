@@ -192,6 +192,8 @@ macro_rules! repository_access {
         /// `repository_access!` list below and implement the accessor on the
         /// storage backend; the wrapper implementations are generated.
         pub trait RepositoryAccess: Send {
+            /// Access the risk action proposal repository.
+            fn risk_action_proposals(&mut self) -> Box<dyn crate::risk_action_proposals::RiskActionProposalsRepository + '_>;
             /// The backend-specific error type used by each repository.
             type Error: std::error::Error + Send + Sync + 'static;
 
@@ -210,6 +212,7 @@ macro_rules! repository_access {
             E: std::error::Error + Send + Sync + 'static,
         {
             type Error = E;
+            fn risk_action_proposals(&mut self) -> Box<dyn crate::risk_action_proposals::RiskActionProposalsRepository + '_> { self.inner.risk_action_proposals() }
 
             $(
                 fn $name<'c>(&'c mut self)
@@ -224,6 +227,7 @@ macro_rules! repository_access {
 
         impl<R: RepositoryAccess + ?Sized> RepositoryAccess for ::std::boxed::Box<R> {
             type Error = R::Error;
+            fn risk_action_proposals(&mut self) -> Box<dyn crate::risk_action_proposals::RiskActionProposalsRepository + '_> { (**self).risk_action_proposals() }
 
             $(
                 fn $name<'c>(&'c mut self)

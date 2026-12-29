@@ -15,6 +15,7 @@ use serde::Deserialize;
 use tracing::error;
 use ulid::Ulid;
 
+use crate::handlers::admin::audit_helper::GovernanceOperation;
 use crate::handlers::admin::call_context::{CallerSession, extract_call_context};
 use crate::handlers::admin::model::{PersonalSession, Resource, to_personal_session};
 use crate::handlers::admin::parameters::{IncludeCount, extract_pagination, extract_ulid_param};
@@ -51,6 +52,7 @@ pub async fn add_session(
         mut repo,
         clock,
         session: caller_session,
+        user: admin_user,
         ..
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
@@ -115,6 +117,18 @@ pub async fn add_session(
         )
         .await?;
 
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
+        &mut repo,
+        &mut rng,
+        &*clock,
+        admin_user.as_ref(),
+        GovernanceOperation::PersonalSessionCreated.into(),
+        "personal_session",
+        Some(new_session.id),
+        serde_json::json!({"expires_in":body.expires_in}),
+    )
+    .await?;
     repo.save().await?;
 
     Ok(crate::handlers::admin::CreatedJson(
@@ -416,6 +430,7 @@ pub async fn regenerate_session(
         mut repo,
         clock,
         session: caller_session,
+        user: admin_user,
         ..
     } = ctx;
     let target_id = extract_ulid_param(req)?;
@@ -470,6 +485,18 @@ pub async fn regenerate_session(
         )
         .await?;
 
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
+        &mut repo,
+        &mut rng,
+        &*clock,
+        admin_user.as_ref(),
+        GovernanceOperation::PersonalSessionRotated.into(),
+        "personal_session",
+        Some(target_id),
+        serde_json::json!({"expires_in":body.expires_in}),
+    )
+    .await?;
     repo.save().await?;
 
     Ok(crate::handlers::admin::CreatedJson(
@@ -512,7 +539,8 @@ pub async fn revoke_session(
 
     let revoked = repo.personal_session().revoke(&clock, entry).await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

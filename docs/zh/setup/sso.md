@@ -2,12 +2,13 @@
 
 coauth 支持把外部身份提供商接入为 upstream，用于登录、注册和账户关联。
 
-常见场景分两类：
+部署时按登录需求选择上游提供商。
 
-- 标准 OIDC 提供商：Google、GitLab、Keycloak、Authentik、Azure AD 等
-- 非标准 OAuth 提供商：GitHub，以及 QQ / 微信 / 飞书 / 钉钉等需要自定义端点或特殊 token 交换逻辑的平台
+- 标准 OIDC 提供商包括 Google、GitLab、Keycloak、Authentik 和 Azure AD。
+- 企业协作平台包括企业微信、飞书和钉钉，使用各自的适配器。
+- GitHub、QQ 互联和微信开放平台是可选的第三方登录渠道。仅在需要时配置相应的回调地址和客户端凭据。
 
-如果你只关心「GitHub / Google 怎么配」和「callback URL 到底是什么」，先看下面两节。
+上游登录只提供登录和账户关联凭据。启用连接器不会增加可接受的 DID 方法，也不会赋予上游提供商签发本站主体绑定的权限。
 
 ## 先确定 callback URL
 

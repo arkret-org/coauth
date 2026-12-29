@@ -324,6 +324,10 @@ pub struct HttpConfig {
     #[serde(default = "default_max_body_bytes")]
     pub max_body_bytes: u64,
 
+    /// Interval for persisting batched session activity. Zero is invalid.
+    #[serde(default = "default_activity_flush_interval_ms")]
+    pub activity_flush_interval_ms: std::num::NonZeroU64,
+
     /// Per-request handling deadline, in seconds. Long-running upstream calls
     /// have their own timeouts; this guards against accidentally unbounded
     /// handlers. Defaults to 30 seconds. Set to 0 to disable.
@@ -402,6 +406,10 @@ const fn default_max_body_bytes() -> u64 {
     1_048_576
 }
 
+const fn default_activity_flush_interval_ms() -> std::num::NonZeroU64 {
+    std::num::NonZeroU64::new(60_000).unwrap()
+}
+
 const fn default_request_timeout_seconds() -> u64 {
     30
 }
@@ -450,6 +458,7 @@ impl Default for HttpConfig {
             public_base_url: base,
             max_body_bytes: default_max_body_bytes(),
             request_timeout_seconds: default_request_timeout_seconds(),
+            activity_flush_interval_ms: default_activity_flush_interval_ms(),
             shutdown_grace_seconds: default_shutdown_grace_seconds(),
             hsts: None,
             csp_html: default_csp_html(),
@@ -545,6 +554,29 @@ mod tests {
     use std::net::IpAddr;
 
     use super::*;
+
+    #[test]
+    fn activity_interval_defaults_to_one_minute_and_rejects_zero() {
+        let base = serde_json::json!({"public_base_url":"https://example.org/"});
+        let mut input = base.clone();
+        assert_eq!(
+            serde_json::from_value::<super::HttpConfig>(base)
+                .unwrap()
+                .activity_flush_interval_ms
+                .get(),
+            60000
+        );
+        input["activity_flush_interval_ms"] = serde_json::json!(0);
+        assert!(serde_json::from_value::<super::HttpConfig>(input.clone()).is_err());
+        input["activity_flush_interval_ms"] = serde_json::json!(150);
+        assert_eq!(
+            serde_json::from_value::<super::HttpConfig>(input)
+                .unwrap()
+                .activity_flush_interval_ms
+                .get(),
+            150
+        );
+    }
 
     #[test]
     fn default_trusted_proxies_cover_rfc1918_ten_eight() {

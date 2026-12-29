@@ -306,6 +306,15 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .select(AdminOperationLogRow::as_select())
             .into_boxed();
 
+        if filter.risk_actions_only {
+            query = query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>(
+                "details ? 'proposal_id' AND details ? 'state_revision'",
+            ));
+        }
+        if let Some((proposal_id, revision)) = filter.risk_revision {
+            query=query.filter(diesel::dsl::sql::<diesel::sql_types::Bool>("details @> ")
+                .bind::<diesel::sql_types::Jsonb,_>(serde_json::json!({"proposal_id":proposal_id.to_string(),"state_revision":revision})));
+        }
         if let Some(admin_user_id) = filter.admin_user_id {
             query = query.filter(admin_operation_logs::admin_user_id.eq(Uuid::from(admin_user_id)));
         }

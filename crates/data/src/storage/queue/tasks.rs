@@ -496,3 +496,11 @@ pub struct CleanupInactiveUserSessionIpsJob;
 impl InsertableJob for CleanupInactiveUserSessionIpsJob {
     const QUEUE_NAME: &'static str = "cleanup-inactive-user-session-ips";
 }
+
+/// Remove expired proof reservations and cached DID evidence.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct PruneAuthenticationStateJob;
+
+impl InsertableJob for PruneAuthenticationStateJob {
+    const QUEUE_NAME: &'static str = "prune-authentication-state";
+}

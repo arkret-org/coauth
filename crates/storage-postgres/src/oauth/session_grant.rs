@@ -24,7 +24,7 @@ use serde_json::Value;
 use ulid::Ulid;
 use uuid::Uuid;
 
-use crate::schema::{oauth_session_grant_operations, oauth_session_grants, user_sessions};
+use crate::schema::{oauth_session_grant_operations, oauth_session_grants};
 use crate::session_grant_codec::session_grant_id_from_uuid;
 use crate::session_grant_protection::GrantProtection;
 use crate::{DatabaseError, DatabaseInconsistencyError};
@@ -944,15 +944,7 @@ macro_rules! apply_session_grant_filter {
         }
 
         if let Some(account_id) = $filter.account_id() {
-            // Owning account is the `user_id` of the browser session the grant
-            // is bound to. Push the ownership check down as a subquery on
-            // `user_sessions` instead of paging the whole table and resolving
-            // each owner in memory. Grants with `user_session_id IS NULL` are
-            // excluded because the subquery never yields NULL.
-            let owned_sessions = user_sessions::table
-                .filter(user_sessions::user_id.eq(Uuid::from(account_id)))
-                .select(user_sessions::id.nullable());
-            q = q.filter(oauth_session_grants::user_session_id.eq_any(owned_sessions));
+            q = q.filter(oauth_session_grants::local_account_id.eq(account_id.to_string()));
         }
 
         if let Some(subject_id) = $filter.subject_id() {
@@ -1823,6 +1815,98 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .execute(self.conn)
         .await?;
         Ok(rows_affected)
+    }
+
+    async fn revoke_local_account(
+        &mut self,
+        clock: &dyn Clock,
+        account: Ulid,
+    ) -> Result<usize, Self::Error> {
+        Ok(diesel::update(
+            oauth_session_grants::table
+                .filter(oauth_session_grants::local_account_id.eq(account.to_string()))
+                .filter(oauth_session_grants::lifecycle_state.eq("active")),
+        )
+        .set((
+            oauth_session_grants::lifecycle_state.eq("revoked"),
+            oauth_session_grants::revoked_at.eq(Some(clock.now())),
+        ))
+        .execute(self.conn)
+        .await?)
+    }
+
+    async fn device_inventory(
+        &mut self,
+        account: Option<Ulid>,
+        now: Timestamp,
+    ) -> Result<Vec<coauth_data::oauth::DeviceInventoryRow>, Self::Error> {
+        use diesel::sql_types::{Nullable, Text, Timestamptz};
+        #[derive(diesel::QueryableByName)]
+        struct Row {
+            #[diesel(sql_type=Text)]
+            device_id: String,
+            #[diesel(sql_type=Text)]
+            local_account_id: String,
+            #[diesel(sql_type=Timestamptz)]
+            registered_at: Timestamp,
+            #[diesel(sql_type=Nullable<Timestamptz>)]
+            revoked_at: Option<Timestamp>,
+        }
+        let rows = diesel::sql_query("
+            WITH live AS (
+                SELECT local_account_id,device_id,MIN(created_at) AS registered_at
+                FROM oauth_session_grants
+                WHERE device_id IS NOT NULL AND lifecycle_state='active' AND expires_at > $2
+                AND ($1 IS NULL OR local_account_id=$1)
+                GROUP BY local_account_id,device_id
+            ), revoked AS (
+                SELECT * FROM device_revocations WHERE $1 IS NULL OR local_account_id=$1
+            )
+            SELECT local_account_id,device_id,LEAST(l.registered_at,r.registered_at) AS registered_at,
+                CASE WHEN l.registered_at IS NULL THEN r.revoked_at END AS revoked_at
+            FROM live l FULL JOIN revoked r USING(local_account_id,device_id)
+            ORDER BY device_id,local_account_id")
+            .bind::<Nullable<Text>,_>(account.map(|id|id.to_string())).bind::<Timestamptz,_>(now)
+            .get_results::<Row>(self.conn).await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| coauth_data::oauth::DeviceInventoryRow {
+                device_id: r.device_id,
+                account_id: r.local_account_id,
+                registered_at: r.registered_at,
+                revoked_at: r.revoked_at,
+            })
+            .collect())
+    }
+
+    async fn revoke_device(
+        &mut self,
+        account: Option<Ulid>,
+        device: &str,
+        now: Timestamp,
+    ) -> Result<usize, Self::Error> {
+        use diesel::sql_types::{Nullable, Text, Timestamptz};
+        #[derive(diesel::QueryableByName)]
+        struct Affected {
+            #[diesel(sql_type = diesel::sql_types::BigInt)]
+            count: i64,
+        }
+        let affected = diesel::sql_query("
+            WITH affected AS (
+                UPDATE oauth_session_grants SET lifecycle_state='revoked',revoked_at=$3
+                WHERE device_id=$2 AND ($1 IS NULL OR local_account_id=$1)
+                    AND lifecycle_state='active' AND expires_at > $3
+                RETURNING local_account_id,device_id,created_at
+            ), recorded AS (
+                INSERT INTO device_revocations(local_account_id,device_id,registered_at,revoked_at)
+                SELECT local_account_id,device_id,min(created_at),$3 FROM affected GROUP BY local_account_id,device_id
+                ON CONFLICT(local_account_id,device_id) DO UPDATE
+                SET revoked_at=GREATEST(device_revocations.revoked_at,excluded.revoked_at)
+            )
+            SELECT count(*) AS count FROM affected")
+            .bind::<Nullable<Text>,_>(account.map(|id|id.to_string())).bind::<Text,_>(device).bind::<Timestamptz,_>(now)
+            .get_result::<Affected>(self.conn).await?;
+        Ok(usize::try_from(affected.count)?)
     }
 
     #[tracing::instrument(

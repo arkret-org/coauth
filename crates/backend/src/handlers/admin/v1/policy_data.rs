@@ -83,7 +83,10 @@ pub async fn set_data(
     let mut rng = crate::handlers::account::make_rng();
     let factory = depot.policy_factory()?;
 
-    let body: SetPolicyDataRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: SetPolicyDataRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let record = repo.policy_data().set(&mut rng, &clock, body.data).await?;
 
@@ -101,7 +104,8 @@ pub async fn set_data(
             )
         })?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

@@ -219,6 +219,6 @@ async fn admin_invite_review_permissions_precede_input_and_resource_lookup() {
                 .json(json!({"decision": "maybe"})),
         )
         .await;
-    response.assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+    response.assert_status(StatusCode::BAD_REQUEST);
     assert_eq!(token_count(&pool).await, 0);
 }

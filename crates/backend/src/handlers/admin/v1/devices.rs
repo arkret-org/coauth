@@ -1,20 +1,15 @@
 //! Arkret device administration endpoints.
 
-use std::collections::BTreeMap;
-use std::collections::btree_map::Entry;
-
-use arkret_canonical::Timestamp;
 use coauth_admin_types::{
     DeviceListResBody, DeviceMfaState, DeviceRecord, DeviceRevocationStatusView, DeviceRiskLevel,
     RevokeDeviceRequestBody,
 };
-use coauth_data::audit::{AdminOperation, AdminOperationFilter};
 use coauth_data::oauth::SessionGrantFilter;
 use coauth_data::{Pagination, RepositoryAccess};
 use salvo::prelude::*;
 use ulid::Ulid;
 
-use crate::handlers::admin::audit_helper::record_admin_operation;
+use crate::handlers::admin::audit_helper::{GovernanceOperation, record_admin_operation_signed};
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::salvo_utils::endpoint;
@@ -57,51 +52,38 @@ fn validate_destructive_reason(reason: &str) -> Result<String, AppError> {
     Ok(reason.to_owned())
 }
 
-struct DeviceDraft {
-    id: String,
-    account_id: Option<String>,
-    display_name: Option<String>,
-    registered_at: Option<Timestamp>,
-    revoked_at: Option<Timestamp>,
-}
-
-impl DeviceDraft {
-    fn new(id: String) -> Self {
-        Self {
-            id,
-            account_id: None,
+async fn inventory(
+    repo: &mut coauth_data::BoxRepository,
+    account: Option<Ulid>,
+    now: arkret_canonical::Timestamp,
+) -> Result<Vec<DeviceRecord>, coauth_data::RepositoryError> {
+    Ok(repo
+        .oauth_session_grant()
+        .device_inventory(account, now)
+        .await?
+        .into_iter()
+        .map(|row| DeviceRecord {
+            id: row.device_id,
+            account_id: Some(row.account_id),
             display_name: None,
-            registered_at: None,
-            revoked_at: None,
-        }
-    }
-
-    fn into_record(self) -> DeviceRecord {
-        DeviceRecord {
-            id: self.id,
-            account_id: self.account_id,
-            display_name: self.display_name,
             risk_level: DeviceRiskLevel::Unknown,
             mfa_state: DeviceMfaState::Unknown,
-            registered_at: self.registered_at,
-            revoked_at: self.revoked_at,
-        }
-    }
+            registered_at: Some(row.registered_at),
+            revoked_at: row.revoked_at,
+        })
+        .collect())
 }
 
 #[endpoint]
 #[tracing::instrument(name = "handler.admin.v1.devices.list", skip_all)]
 pub async fn list_devices(req: &mut Request, depot: &Depot) -> JsonResult<DeviceListResBody> {
     let ctx = extract_call_context(req, depot).await?;
-    let crate::handlers::admin::call_context::CallContext { mut repo, .. } = ctx;
-
-    let devices = aggregate_devices(&mut repo, None).await?;
+    let crate::handlers::admin::call_context::CallContext {
+        mut repo, clock, ..
+    } = ctx;
 
     Ok(Json(DeviceListResBody {
-        data: devices
-            .into_values()
-            .map(DeviceDraft::into_record)
-            .collect(),
+        data: inventory(&mut repo, None, clock.now()).await?,
     }))
 }
 
@@ -117,7 +99,9 @@ pub async fn list_account_devices(
     depot: &Depot,
 ) -> JsonResult<DeviceListResBody> {
     let ctx = extract_call_context(req, depot).await?;
-    let crate::handlers::admin::call_context::CallContext { mut repo, .. } = ctx;
+    let crate::handlers::admin::call_context::CallContext {
+        mut repo, clock, ..
+    } = ctx;
     let account_id = extract_ulid_param(req)?;
 
     // 404 if the account does not exist, mirroring the other
@@ -128,91 +112,9 @@ pub async fn list_account_devices(
         )));
     }
 
-    let devices = aggregate_devices(&mut repo, Some(account_id)).await?;
-
     Ok(Json(DeviceListResBody {
-        data: devices
-            .into_values()
-            .map(DeviceDraft::into_record)
-            .collect(),
+        data: inventory(&mut repo, Some(account_id), clock.now()).await?,
     }))
-}
-
-/// Aggregate device drafts from active session grants.
-///
-/// When `account_filter` is `Some`, only devices owned by that account ULID
-/// are retained. The owning account is resolved via the browser session
-/// behind each session grant, exactly as the flat inventory does.
-async fn aggregate_devices(
-    repo: &mut coauth_data::BoxRepository,
-    account_filter: Option<Ulid>,
-) -> Result<BTreeMap<String, DeviceDraft>, coauth_data::RepositoryError> {
-    let mut devices = BTreeMap::<String, DeviceDraft>::new();
-    let mut after = None;
-
-    loop {
-        let mut pagination = Pagination::first(100);
-        if let Some(cursor) = after {
-            pagination = pagination.after(cursor);
-        }
-
-        // Push the owning-account constraint down to the query layer so we
-        // only page grants for the target account instead of scanning the
-        // whole table and resolving each owner in memory.
-        let mut filter = SessionGrantFilter::new();
-        if let Some(wanted) = account_filter {
-            filter = filter.for_account(wanted);
-        }
-
-        let page = repo.oauth_session_grant().list(filter, pagination).await?;
-        let has_next = page.has_next_page;
-
-        for edge in page.edges {
-            after = Some(edge.cursor);
-            let grant = edge.node;
-            let Some(device_id) = grant.device_id.clone() else {
-                continue;
-            };
-
-            // When `account_filter` is set the query already restricted the
-            // page to that account, so the owner is known without a lookup.
-            // Otherwise resolve it once per grant to populate the draft.
-            let owner = if let Some(wanted) = account_filter {
-                Some(wanted)
-            } else if let Some(browser_session_id) = grant.browser_session_id {
-                repo.browser_session()
-                    .lookup(browser_session_id)
-                    .await?
-                    .map(|browser_session| browser_session.user.id)
-            } else {
-                None
-            };
-
-            let entry = match devices.entry(device_id.clone()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => entry.insert(DeviceDraft::new(device_id)),
-            };
-            entry.registered_at = Some(
-                entry
-                    .registered_at
-                    .map_or(grant.created_at, |current| current.min(grant.created_at)),
-            );
-
-            if entry.account_id.is_none()
-                && let Some(owner) = owner
-            {
-                entry.account_id = Some(owner.to_string());
-            }
-        }
-
-        if !has_next {
-            break;
-        }
-    }
-
-    apply_device_revocation_audit(repo, &mut devices, account_filter).await?;
-
-    Ok(devices)
 }
 
 #[endpoint]
@@ -226,7 +128,10 @@ pub async fn revoke_device(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::bad_request("missing device id"))?;
-    let body: RevokeDeviceRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: RevokeDeviceRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     let reason = validate_destructive_reason(&body.reason)?;
 
     let ctx = extract_call_context(req, depot).await?;
@@ -268,12 +173,13 @@ pub async fn revoke_device(
         .await
         .map_err(AppError::internal)?;
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
         Some(admin_user),
-        AdminOperation::Other("device.revoke".to_owned()),
+        GovernanceOperation::DeviceRevoked.into(),
         "device",
         None,
         serde_json::json!({
@@ -320,7 +226,10 @@ pub async fn revoke_account_device(
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| AppError::bad_request("missing device id"))?;
-    let body: RevokeDeviceRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: RevokeDeviceRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     let reason = validate_destructive_reason(&body.reason)?;
 
     let ctx = extract_call_context(req, depot).await?;
@@ -381,12 +290,13 @@ pub async fn revoke_account_device(
         .await
         .map_err(AppError::internal)?;
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
         Some(admin_user),
-        AdminOperation::Other("device.revoke".to_owned()),
+        GovernanceOperation::DeviceRevoked.into(),
         "device",
         None,
         serde_json::json!({
@@ -416,59 +326,11 @@ pub async fn revoke_account_device(
     }))
 }
 
-async fn apply_device_revocation_audit(
-    repo: &mut coauth_data::BoxRepository,
-    devices: &mut BTreeMap<String, DeviceDraft>,
-    account_filter: Option<Ulid>,
-) -> Result<(), coauth_data::RepositoryError> {
-    let logs = repo
-        .audit()
-        .list_admin_operations(
-            AdminOperationFilter::new()
-                .for_resource_type("device")
-                .with_limit(1000),
-        )
-        .await?;
-    let account_filter_str = account_filter.map(|id| id.to_string());
-
-    for log in logs {
-        if log.operation != AdminOperation::Other("device.revoke".to_owned()) {
-            continue;
-        }
-        let Some(device_id) = log.details.get("device_id").and_then(|v| v.as_str()) else {
-            continue;
-        };
-        if let Some(wanted) = account_filter_str.as_deref() {
-            let log_account = log.details.get("account_id").and_then(|v| v.as_str());
-            let matches_account = log_account == Some(wanted)
-                || (log_account.is_none() && devices.contains_key(device_id));
-            if !matches_account {
-                continue;
-            }
-        }
-        let revoked_at = log
-            .details
-            .get("revoked_at")
-            .and_then(|v| serde_json::from_value::<Timestamp>(v.clone()).ok())
-            .unwrap_or(log.created_at);
-
-        let entry = match devices.entry(device_id.to_owned()) {
-            Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(DeviceDraft::new(device_id.to_owned())),
-        };
-        entry.revoked_at = Some(
-            entry
-                .revoked_at
-                .map_or(revoked_at, |current| current.max(revoked_at)),
-        );
-    }
-
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
 
+    use arkret_canonical::Timestamp;
+    use coauth_data::audit::AdminOperationFilter;
     use hyper::{Request, StatusCode};
 
     use super::*;
@@ -480,33 +342,6 @@ mod tests {
         assert!(validate_destructive_reason("first\nsecond").is_err());
         assert!(validate_destructive_reason("token=secret-value").is_err());
         assert!(validate_destructive_reason(&"x".repeat(513)).is_err());
-    }
-
-    #[test]
-    fn device_draft_does_not_synthesize_device_did() {
-        // A device is not a DID subject. `DeviceDraft` no longer derives any
-        // device DID; a device only has its typed device id.
-        let record = DeviceDraft::new("ak:device:0196419b-0000-7000-8000-000000000006".to_owned())
-            .into_record();
-
-        assert_eq!(record.id, "ak:device:0196419b-0000-7000-8000-000000000006");
-        assert!(record.revoked_at.is_none());
-    }
-
-    #[test]
-    fn device_draft_keeps_earliest_registration_and_latest_revoke() {
-        let first = arkret_canonical::Timestamp::from_parts(1_700_000_000, 0).unwrap();
-        let second = arkret_canonical::Timestamp::from_parts(1_700_100_000, 0).unwrap();
-        let mut draft = DeviceDraft::new("device-1".to_owned());
-
-        draft.registered_at = Some(second);
-        draft.registered_at = Some(draft.registered_at.unwrap().min(first));
-        draft.revoked_at = Some(first);
-        draft.revoked_at = Some(draft.revoked_at.unwrap().max(second));
-
-        let record = draft.into_record();
-        assert_eq!(record.registered_at, Some(first));
-        assert_eq!(record.revoked_at, Some(second));
     }
 
     #[tokio::test]
@@ -536,60 +371,10 @@ mod tests {
             .await
             .unwrap();
         let device_id = "ak:device:0196419b-0000-7000-8000-000000000006";
-        let grant_config = coauth_config::ArkretConfig {
-            deployment_profile: coauth_config::DeploymentProfileConfig::PersonalNode,
-            principal_method: coauth_config::PrincipalMethodConfig::DidWebvh,
-            runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
-                "did:web:auth.example",
-            ),
-            // Session-grant audiences are Station core DIDs.
-            admin_audience: Some("ak:did_core:web:principal.example.com".to_owned()),
-            ..coauth_config::ArkretConfig::default()
-        };
-        let session_private = coauth_keyring::PrivateKey::generate_ed25519(&mut rng);
-        let session_public = coauth_jose::jwk::PublicJsonWebKey::new(
-            coauth_jose::jwk::JsonWebKeyPublicParameters::from(&session_private),
-        );
-        let principal_id = "ak:did_core:web:alice.example";
-        let station_id = crate::services::station_trust::required_audience_for(
-            &state.url_builder,
-            &grant_config,
-        );
-        let account_id = arkret_wire::AccountId::new(
-            arkret_identifiers::DidCoreId::new(principal_id).unwrap(),
-            arkret_identifiers::DidCoreId::new(station_id).unwrap(),
-        );
-        // The revoke cascade selects grants active at the wall clock, so the
-        // seeded grant has to be minted against the same clock; one minted at
-        // the mock epoch is already years expired.
         let grant_clock = coauth_data::SystemClock::default();
-        let mut material = crate::services::session_grant::issue_session_grant(
-            &mut rng,
-            &grant_clock,
-            &state.url_builder,
-            &grant_config,
-            crate::services::session_grant::TestGrantIssuance {
-                browser_session: &browser_session,
-                session_public_key: session_public,
-                subject_id: principal_id,
-                account_id: &account_id,
-                device_id: arkret_identifiers::DeviceId::new(device_id.to_owned()).unwrap(),
-                scopes: vec![
-                    "ak.self.committed_event.stream.subscribe.v1".to_owned(),
-                    format!("urn:arkret:client:device:{device_id}"),
-                ],
-            },
-        )
-        .unwrap();
-        let grant = crate::services::session_grant::persist_session_grant(
-            &mut repo,
-            &mut rng,
-            &grant_clock,
-            &browser_session,
-            &mut material,
-        )
-        .await
-        .unwrap();
+        let grant = state
+            .seed_device_grant(&mut repo, &browser_session, device_id)
+            .await;
         repo.save().await.unwrap();
 
         let cascade_at =
@@ -679,6 +464,36 @@ mod tests {
         let audit_at: Timestamp =
             serde_json::from_value(log.details["revoked_at"].clone()).unwrap();
         assert_eq!(audit_at, revoked_at);
+
+        assert_eq!(
+            crate::handlers::admin::audit_helper::verify_admin_operation_signature(
+                log,
+                &state.keyring,
+                &crate::services::station_trust::owning_station_did_for(&state.arkret_config)
+            ),
+            coauth_admin_types::AuditSignatureStatus::Verified
+        );
+        for _ in 0..1001 {
+            repo.audit()
+                .add_admin_operation(
+                    &mut rng,
+                    &grant_clock,
+                    coauth_data::audit::NewAdminOperationLog::new(
+                        user.id,
+                        GovernanceOperation::DeviceRevoked.into(),
+                        "device",
+                        serde_json::json!({"device_id":"unrelated"}),
+                    ),
+                )
+                .await
+                .unwrap();
+        }
+        for account in [None, Some(user.id)] {
+            let devices = inventory(&mut repo, account, finished_at).await.unwrap();
+            assert_eq!(devices.len(), 1);
+            assert_eq!(devices[0].account_id, Some(user.id.to_string()));
+            assert_eq!(devices[0].revoked_at, Some(outcome_at));
+        }
 
         // Cross-account isolation: revoking a device belonging to `user`
         // under another account's URL must return 404 Not Found without

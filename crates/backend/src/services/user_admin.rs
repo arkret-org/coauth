@@ -19,7 +19,7 @@ use thiserror::Error;
 use ulid::Ulid;
 
 use crate::handlers::admin::audit_helper::{
-    AdminAuditSigning, record_admin_operation, record_admin_operation_signed,
+    AdminAuditSigning, RequestAudit, record_admin_operation_signed,
 };
 use crate::services::account_status_publication::{
     author_and_enqueue_transition, validate_transition_plan,
@@ -178,21 +178,7 @@ pub async fn patch_user(
     });
     if let Some(signing) = audit_signing {
         record_admin_operation_signed(
-            repo,
-            rng,
-            clock,
-            signing.keyring,
-            signing.service_did,
-            signing.fail_closed,
-            admin_user,
-            AdminOperation::UserUpdated,
-            "user",
-            Some(updated.id),
-            details,
-        )
-        .await?;
-    } else {
-        record_admin_operation(
+            signing.audit,
             repo,
             rng,
             clock,
@@ -209,6 +195,7 @@ pub async fn patch_user(
 }
 
 pub async fn patch_user_email(
+    audit: &RequestAudit,
     repo: &mut BoxRepository,
     rng: &mut (dyn RngCore + Send),
     clock: &dyn Clock,
@@ -246,7 +233,8 @@ pub async fn patch_user_email(
         .patch(clock, user_email, patch.clone())
         .await?;
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        audit,
         repo,
         rng,
         clock,
@@ -264,6 +252,7 @@ pub async fn patch_user_email(
 }
 
 pub async fn patch_upstream_oauth_link(
+    audit: &RequestAudit,
     repo: &mut BoxRepository,
     rng: &mut (dyn RngCore + Send),
     clock: &dyn Clock,
@@ -313,7 +302,8 @@ pub async fn patch_upstream_oauth_link(
         .patch(clock, link, patch.clone())
         .await?;
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        audit,
         repo,
         rng,
         clock,

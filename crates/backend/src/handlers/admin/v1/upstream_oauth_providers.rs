@@ -289,7 +289,10 @@ pub async fn add_provider(
     } = ctx;
     let encrypter = depot.encrypter().map_err(AppError::internal)?;
     let mut rng = crate::handlers::account::make_rng();
-    let body: ProviderRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: ProviderRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let parameters = parse_request(body, &encrypter, provider::ProviderSource::Manual)?;
 
@@ -298,7 +301,8 @@ pub async fn add_provider(
         .add(&mut rng, &clock, parameters)
         .await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -339,7 +343,10 @@ pub async fn update_provider(
     let encrypter = depot.encrypter().map_err(AppError::internal)?;
     let id = extract_ulid_param(req)?;
     let mut rng = crate::handlers::account::make_rng();
-    let body: ProviderRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: ProviderRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let existing = repo
         .upstream_oauth_provider()
@@ -361,7 +368,8 @@ pub async fn update_provider(
         .upsert(&clock, id, parameters)
         .await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -414,7 +422,8 @@ pub async fn delete_provider(req: &mut Request, depot: &Depot) -> AppResult<Stat
 
     repo.upstream_oauth_provider().delete_by_id(id).await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -459,7 +468,8 @@ pub async fn disable_provider(
         .disable(&clock, provider)
         .await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -503,7 +513,8 @@ pub async fn enable_provider(
 
     let provider = repo.upstream_oauth_provider().enable(provider).await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

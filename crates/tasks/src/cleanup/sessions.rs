@@ -70,3 +70,39 @@ cleanup_time_cursor_job!(
     empty = "no expired session grants to clean up",
     done = "cleaned up expired session grants",
 );
+
+#[async_trait::async_trait]
+impl crate::new_queue::RunnableJob for coauth_data::queue::PruneAuthenticationStateJob {
+    async fn run(
+        &self,
+        state: &crate::State,
+        _: crate::new_queue::JobContext,
+    ) -> Result<crate::new_queue::JobCompletion, crate::new_queue::JobError> {
+        use crate::new_queue::{JobCompletion, JobError};
+        let mut repo = state.repository().await.map_err(JobError::retry)?;
+        let now = state.clock().now();
+        let replay = repo
+            .dpop_replay()
+            .prune_expired(now)
+            .await
+            .map_err(JobError::retry)?;
+        let proofs = repo
+            .agent_session_proof_replay()
+            .prune_expired_replay(state.clock())
+            .await
+            .map_err(JobError::retry)?;
+        let bindings = repo
+            .verified_did_binding()
+            .prune_expired(now)
+            .await
+            .map_err(JobError::retry)?;
+        repo.save().await.map_err(JobError::retry)?;
+        tracing::debug!(
+            replay,
+            proofs,
+            bindings,
+            "pruned expired authentication state"
+        );
+        Ok(JobCompletion::Completed)
+    }
+}

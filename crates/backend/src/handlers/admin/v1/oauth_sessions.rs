@@ -54,7 +54,8 @@ pub async fn finish_session(
 
     let ended = repo.oauth_session().finish(&clock, oauth_session).await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

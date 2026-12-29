@@ -1335,6 +1335,20 @@ async fn principal_did_rejects_a_second_did_for_the_same_user_and_audience() {
         .await
         .unwrap()
         .expect("the original audience_id binding must remain intact");
+    let page = repo
+        .principal_did()
+        .list_for_users_and_audience(&[alice.id, ulid::Ulid::nil()], audience_id)
+        .await
+        .unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].verified_did, binding.verified_did);
+    assert!(
+        repo.principal_did()
+            .list_for_users_and_audience(&[alice.id], "other-audience")
+            .await
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(binding.principal_id.as_str(), first_did);
     assert!(
         repo.principal_did()

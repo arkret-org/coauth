@@ -312,6 +312,7 @@ pub async fn complete_account_recovery(
 
     if !password_manager
         .is_password_complex_enough(&new_password)
+        .await
         .map_err(|error| CompleteAccountRecoveryError::Password(error.into()))?
     {
         return Err(CompleteAccountRecoveryError::PasswordTooWeak);

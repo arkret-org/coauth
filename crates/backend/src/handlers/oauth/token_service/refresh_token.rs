@@ -44,7 +44,7 @@ pub async fn handle_refresh_token(
 
     let refresh_token = repo
         .oauth_refresh_token()
-        .find_by_token(&grant.refresh_token)
+        .find_by_token_for_update(&grant.refresh_token)
         .await?
         .ok_or(RefreshTokenExchangeError::RefreshTokenNotFound)?;
 

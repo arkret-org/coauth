@@ -34,63 +34,84 @@ pub struct AdminAuditSigning<'a> {
     pub issuer_context: &'a crate::services::account_status_publication::AccountStatusIssuerContext,
     pub keyring: &'a Keyring,
     pub service_id: &'a DidCoreId,
-    pub service_did: &'a Did,
-    pub fail_closed: bool,
+    pub audit: &'a RequestAudit,
 }
 
-/// Record an admin operation in the audit log, if the caller is an
-/// authenticated admin user.
-///
-/// When `admin_user` is `None` (e.g. the request was made with a
-/// service-level token that has no associated user), the function is a
-/// no-op.
-pub async fn record_admin_operation(
-    repo: &mut BoxRepository,
-    rng: &mut (dyn RngCore + Send),
-    clock: &dyn coauth_data::Clock,
-    admin_user: Option<&coauth_data::User>,
-    operation: AdminOperation,
-    resource_type: &str,
-    resource_id: Option<Ulid>,
-    details: serde_json::Value,
-) -> Result<(), RepositoryError> {
-    if let Some(admin) = admin_user {
-        let mut parameters = NewAdminOperationLog::new(admin.id, operation, resource_type, details);
-        if let Some(id) = resource_id {
-            parameters = parameters.with_resource_id(id);
-        }
-        repo.audit()
-            .add_admin_operation(rng, clock, parameters)
-            .await?;
+// Keep the signed operation encoding stable while making fixed operations
+// exhaustive at their call sites. Dynamic proposal transitions carry an action.
+pub(crate) enum GovernanceOperation {
+    PersonalSessionCreated,
+    PersonalSessionRotated,
+    AccountDidRevoked,
+    DeviceRevoked,
+    AccountClaimIssued,
+    AccountClaimRevoked,
+    ClientRegistered,
+}
+
+impl From<GovernanceOperation> for AdminOperation {
+    fn from(value: GovernanceOperation) -> Self {
+        let operation = match value {
+            GovernanceOperation::PersonalSessionCreated => "personal_session.create",
+            GovernanceOperation::PersonalSessionRotated => "personal_session.rotate",
+            GovernanceOperation::AccountDidRevoked => "account_did_binding_revoked",
+            GovernanceOperation::DeviceRevoked => "device.revoke",
+            GovernanceOperation::AccountClaimIssued => "account_claim.issue",
+            GovernanceOperation::AccountClaimRevoked => "account_claim.revoke",
+            GovernanceOperation::ClientRegistered => "oauth_client.register",
+        };
+        AdminOperation::Other(operation.to_owned())
     }
-    Ok(())
 }
 
-/// Like [`record_admin_operation`] but signs the persisted row's full
-/// canonical transcript with the coauth service signing key.
-///
-/// When `fail_closed` is false, missing signing keys or signature-update
-/// failures leave the row unsigned and the caller continues. Production
-/// deployments can set `fail_closed` true to reject the surrounding write when
-/// a signed audit row cannot be produced.
+pub struct RequestAudit {
+    keyring: Keyring,
+    service_did: Did,
+    fail_closed: bool,
+    ip_address: Option<std::net::IpAddr>,
+    user_agent: Option<String>,
+}
+
+impl RequestAudit {
+    pub fn new(req: &salvo::Request, depot: &salvo::Depot) -> Result<Self, crate::AppError> {
+        use crate::handlers::common::DepotExt;
+        let config = depot.arkret_config()?;
+        Ok(Self {
+            keyring: depot.keyring()?,
+            service_did: crate::services::station_trust::owning_station_did_for(&config),
+            fail_closed: config.audit_signature_fail_closed,
+            ip_address: crate::handlers::account::extract_bound_activity_tracker(req, depot).ip(),
+            user_agent: req
+                .headers()
+                .get("user-agent")
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_owned),
+        })
+    }
+}
+
 pub async fn record_admin_operation_signed(
+    audit: &RequestAudit,
     repo: &mut BoxRepository,
     rng: &mut (dyn RngCore + Send),
     clock: &dyn coauth_data::Clock,
-    keyring: &Keyring,
-    service_did: &Did,
-    fail_closed: bool,
     admin_user: Option<&coauth_data::User>,
     operation: AdminOperation,
     resource_type: &str,
     resource_id: Option<Ulid>,
     details: serde_json::Value,
 ) -> Result<(), RepositoryError> {
-    let Some(admin) = admin_user else {
-        return Ok(());
-    };
-
-    let mut parameters = NewAdminOperationLog::new(admin.id, operation, resource_type, details);
+    let id = admin_user.map_or_else(
+        || service_admin_user_id(&audit.service_did),
+        |admin| admin.id,
+    );
+    let mut parameters = NewAdminOperationLog::new(id, operation, resource_type, details);
+    if let Some(ip) = audit.ip_address {
+        parameters = parameters.with_ip_address(ip);
+    }
+    if let Some(ua) = &audit.user_agent {
+        parameters = parameters.with_user_agent(ua);
+    }
     if let Some(id) = resource_id {
         parameters = parameters.with_resource_id(id);
     }
@@ -99,40 +120,14 @@ pub async fn record_admin_operation_signed(
         .audit()
         .add_admin_operation(rng, clock, parameters)
         .await?;
-    sign_persisted_admin_operation(repo, keyring, service_did, fail_closed, &log).await
-}
-
-/// Record a signed service-originated admin audit row.
-///
-/// Service-originated actions have no `User` row to pass into
-/// [`record_admin_operation_signed`]. The audit table does not currently
-/// foreign-key `admin_user_id`, so we derive a stable synthetic id from the
-/// service DID and keep the actual actor identity in the signed details
-/// payload.
-pub(crate) async fn record_service_admin_operation_signed(
-    repo: &mut BoxRepository,
-    rng: &mut (dyn RngCore + Send),
-    clock: &dyn coauth_data::Clock,
-    keyring: &Keyring,
-    service_did: &Did,
-    fail_closed: bool,
-    operation: AdminOperation,
-    resource_type: &str,
-    resource_id: Option<Ulid>,
-    details: serde_json::Value,
-) -> Result<(), RepositoryError> {
-    let admin_user_id = service_admin_user_id(service_did);
-    let mut parameters =
-        NewAdminOperationLog::new(admin_user_id, operation, resource_type, details);
-    if let Some(id) = resource_id {
-        parameters = parameters.with_resource_id(id);
-    }
-
-    let log = repo
-        .audit()
-        .add_admin_operation(rng, clock, parameters)
-        .await?;
-    sign_persisted_admin_operation(repo, keyring, service_did, fail_closed, &log).await
+    sign_persisted_admin_operation(
+        repo,
+        &audit.keyring,
+        &audit.service_did,
+        audit.fail_closed,
+        &log,
+    )
+    .await
 }
 
 async fn sign_persisted_admin_operation(
@@ -542,13 +537,18 @@ mod tests {
         let service_did = test_service_did();
         let keyring = test_keyring();
 
-        record_service_admin_operation_signed(
+        record_admin_operation_signed(
+            &RequestAudit {
+                keyring: keyring.clone(),
+                service_did: service_did.clone(),
+                fail_closed: true,
+                ip_address: None,
+                user_agent: None,
+            },
             &mut repo,
             &mut rng,
             &clock,
-            &keyring,
-            &service_did,
-            false,
+            None,
             AdminOperation::Other("accountability_grant_issued".to_owned()),
             "agent",
             None,

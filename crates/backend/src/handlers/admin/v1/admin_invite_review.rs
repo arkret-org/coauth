@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::handlers::admin::audit_helper::record_admin_operation;
+use crate::handlers::admin::audit_helper::record_admin_operation_signed;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::model::UserRegistrationToken;
 use crate::handlers::admin::response::SingleOutcome;
@@ -243,8 +243,10 @@ pub async fn resolve_admin_invite_review(
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
     let id = extract_uuid_param(req)?;
-    let body: AdminInviteReviewResolveRequestBody =
-        req.parse_json().await.map_err(AppError::internal)?;
+    let body: AdminInviteReviewResolveRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     let queue = depot.admin_invite_review_service()?;
     let now = clock.now();
 
@@ -283,7 +285,8 @@ pub async fn resolve_admin_invite_review(
                 &clock,
                 &mut rng,
                 &parameters,
-                admin_user.as_ref().map(|u| u.id),
+                admin_user.as_ref(),
+                &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
             )
             .await
             {
@@ -313,7 +316,8 @@ pub async fn resolve_admin_invite_review(
         AdminInviteReviewDecision::Reject => "admin_invite_review.reject",
     };
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

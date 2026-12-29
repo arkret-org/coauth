@@ -40,6 +40,12 @@ repository_impl! {
             refresh_token: &str,
         ) -> Result<Option<RefreshToken>, Self::Error>;
 
+        /// Lock the current row before deciding a state transition.
+        async fn find_by_token_for_update(
+            &mut self,
+            refresh_token: &str,
+        ) -> Result<Option<RefreshToken>, Self::Error>;
+
         /// Add a new refresh token to the database
         ///
         /// Returns the newly created [`RefreshToken`]

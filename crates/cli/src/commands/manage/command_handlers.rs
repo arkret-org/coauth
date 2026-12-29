@@ -46,7 +46,11 @@ pub(super) async fn handle_set_password(
         return Ok(ExitCode::from(1));
     }
 
-    if !ignore_complexity && !password_manager.is_password_complex_enough(&password)? {
+    if !ignore_complexity
+        && !password_manager
+            .is_password_complex_enough(&password)
+            .await?
+    {
         error!("That password is too weak.");
         return Ok(ExitCode::from(1));
     }

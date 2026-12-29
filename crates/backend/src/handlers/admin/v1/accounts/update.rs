@@ -13,7 +13,7 @@ use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::admin::response::SingleOutcome;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
-use crate::services::station_trust::{owning_station_did_for, owning_station_id_for};
+use crate::services::station_trust::owning_station_id_for;
 use crate::{AppError, JsonResult};
 
 #[derive(Deserialize)]
@@ -49,15 +49,13 @@ pub async fn update_account(
     let keyring = depot.keyring()?;
     let arkret_config = depot.arkret_config()?;
     let service_id = owning_station_id_for(&arkret_config);
-    let service_did = owning_station_did_for(&arkret_config);
     let issuer_context =
         crate::services::account_status_publication::AccountStatusIssuerContext::from_depot(depot)?;
     let audit_signing = AdminAuditSigning {
         issuer_context: &issuer_context,
         keyring: &keyring,
         service_id: &service_id,
-        service_did: &service_did,
-        fail_closed: arkret_config.audit_signature_fail_closed,
+        audit: &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
     };
     let mut rng = crate::handlers::account::make_rng();
     let body: UpdateRequestBody = req

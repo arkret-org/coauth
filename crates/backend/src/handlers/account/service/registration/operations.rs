@@ -233,6 +233,7 @@ pub async fn begin_password_registration(
     if issues.is_empty()
         && !password_manager
             .is_password_complex_enough(&request.password)
+            .await
             .map_err(AnyhowError::from)?
     {
         issues.push(BeginPasswordRegistrationIssue::PasswordTooWeak);

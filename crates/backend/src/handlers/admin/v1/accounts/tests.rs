@@ -160,13 +160,15 @@ async fn test_risk_action_execute_requires_approval_and_locks_account() {
     state.seed_principal_binding(&user, "riskexectarget").await;
     // The proposal endpoint already resolves the acting admin's principal
     // DID, so the admin binding has to exist before the first request.
+    let proposer_token = state.token_with_scope("urn:coauth:admin").await;
+    let _proposer = native_admin_for_token(&mut state, &proposer_token, "riskexecproposer").await;
     let admin = native_admin_for_token(&mut state, &token, "riskexec").await;
     let admin_did = admin.principal_id.clone();
 
     let response = state
         .request(
             Request::post(format!("/_coauth/admin/accounts/{}/risk-action", user.id))
-                .bearer(&token)
+                .bearer(&proposer_token)
                 .json(serde_json::json!({
                     "action": "lock",
                     "reason": "suspicious recovery activity",
@@ -189,10 +191,15 @@ async fn test_risk_action_execute_requires_approval_and_locks_account() {
         &admin_did,
     );
 
-    let proposals =
-        coauth_storage_postgres::risk_action_proposals::risk_action_proposals_service(pool.clone());
     let proposal_ulid = proposal_id.parse::<ulid::Ulid>().unwrap();
-    let persisted = proposals.get(proposal_ulid).await.unwrap().unwrap();
+    let mut check = state.repository().await.unwrap();
+    let persisted = check
+        .risk_action_proposals()
+        .get(proposal_ulid)
+        .await
+        .unwrap()
+        .unwrap();
+    check.cancel().await.unwrap();
     assert_eq!(persisted.account_id, user.id);
     assert_eq!(persisted.action, "lock");
     assert_eq!(persisted.state.as_str(), "draft");
@@ -219,6 +226,22 @@ async fn test_risk_action_execute_requires_approval_and_locks_account() {
                 "/_coauth/admin/accounts/{}/risk-action/{}/approve",
                 user.id, proposal_id
             ))
+            .bearer(&proposer_token)
+            .json(serde_json::json!({
+                "action": "lock",
+                "ticket": "INC-2.1",
+                "approval_note": approval_note,
+                "approval_proof_jws": approval_proof_jws,
+            })),
+        )
+        .await;
+    response.assert_status(StatusCode::FORBIDDEN);
+    let response = state
+        .request(
+            Request::post(format!(
+                "/_coauth/admin/accounts/{}/risk-action/{}/approve",
+                user.id, proposal_id
+            ))
             .bearer(&token)
             .json(serde_json::json!({
                 "action": "lock",
@@ -231,10 +254,26 @@ async fn test_risk_action_execute_requires_approval_and_locks_account() {
     response.assert_status(StatusCode::OK);
     let body: serde_json::Value = response.json();
     assert_eq!(body["approval_state"], "approved");
-    let persisted = proposals.get(proposal_ulid).await.unwrap().unwrap();
+    let mut check = state.repository().await.unwrap();
+    let persisted = check
+        .risk_action_proposals()
+        .get(proposal_ulid)
+        .await
+        .unwrap()
+        .unwrap();
+    check.cancel().await.unwrap();
     assert_eq!(persisted.state.as_str(), "approved");
     assert_eq!(persisted.approval_proofs.len(), 1);
 
+    // A later failure in the caller transaction must leave the approved
+    // proposal usable by the real HTTP execution below.
+    let mut rollback = state.repository().await.unwrap();
+    rollback
+        .risk_action_proposals()
+        .mark_executed(proposal_ulid, state.clock.now())
+        .await
+        .unwrap();
+    rollback.cancel().await.unwrap();
     let response = state
         .request(
             Request::post(format!(
@@ -256,7 +295,14 @@ async fn test_risk_action_execute_requires_approval_and_locks_account() {
     assert_eq!(body["account"]["data"]["attributes"]["status"], "locked");
     assert!(body["account"]["data"]["attributes"]["locked_at"].is_string());
 
-    let persisted = proposals.get(proposal_ulid).await.unwrap().unwrap();
+    let mut check = state.repository().await.unwrap();
+    let persisted = check
+        .risk_action_proposals()
+        .get(proposal_ulid)
+        .await
+        .unwrap()
+        .unwrap();
+    check.cancel().await.unwrap();
     assert_eq!(persisted.state.as_str(), "executed");
     assert!(persisted.executed_at.is_some());
 
@@ -323,13 +369,16 @@ async fn test_risk_action_approve_rejects_forged_approved_by_threshold_bypass() 
     state
         .seed_principal_binding(&user, "riskapprovetarget")
         .await;
+    let proposer_token = state.token_with_scope("urn:coauth:admin").await;
+    let _proposer =
+        native_admin_for_token(&mut state, &proposer_token, "riskapproveproposer").await;
     let admin = native_admin_for_token(&mut state, &token, "riskapprove").await;
     let admin_did = admin.principal_id.clone();
 
     let response = state
         .request(
             Request::post(format!("/_coauth/admin/accounts/{}/risk-action", user.id))
-                .bearer(&token)
+                .bearer(&proposer_token)
                 .json(serde_json::json!({
                     "action": "disable",
                     "reason": "confirmed account takeover",
@@ -341,8 +390,6 @@ async fn test_risk_action_approve_rejects_forged_approved_by_threshold_bypass() 
     let body: serde_json::Value = response.json();
     let proposal_id = body["proposal_id"].as_str().unwrap().to_owned();
     let proposal_ulid = proposal_id.parse::<ulid::Ulid>().unwrap();
-    let proposals =
-        coauth_storage_postgres::risk_action_proposals::risk_action_proposals_service(pool.clone());
     let approval_note = "first real admin approval";
     let approval_proof_jws = sign_risk_action_approval_proof(
         &admin,
@@ -374,7 +421,14 @@ async fn test_risk_action_approve_rejects_forged_approved_by_threshold_bypass() 
     assert_eq!(body["approval_state"], "draft");
     let authenticated_admin_id = body["approved_by"].as_str().unwrap().to_owned();
 
-    let persisted = proposals.get(proposal_ulid).await.unwrap().unwrap();
+    let mut check = state.repository().await.unwrap();
+    let persisted = check
+        .risk_action_proposals()
+        .get(proposal_ulid)
+        .await
+        .unwrap()
+        .unwrap();
+    check.cancel().await.unwrap();
     assert_eq!(persisted.required_approvals, 2);
     assert_eq!(persisted.state.as_str(), "draft");
     assert_eq!(persisted.approval_proofs.len(), 1);
@@ -405,7 +459,14 @@ async fn test_risk_action_approve_rejects_forged_approved_by_threshold_bypass() 
             .await;
         response.assert_status(StatusCode::BAD_REQUEST);
 
-        let persisted = proposals.get(proposal_ulid).await.unwrap().unwrap();
+        let mut check = state.repository().await.unwrap();
+        let persisted = check
+            .risk_action_proposals()
+            .get(proposal_ulid)
+            .await
+            .unwrap()
+            .unwrap();
+        check.cancel().await.unwrap();
         assert_eq!(persisted.state.as_str(), "draft");
         assert_eq!(persisted.approval_proofs.len(), 1);
         assert_eq!(
@@ -453,6 +514,11 @@ async fn test_account_dids_list_uses_accepted_binding_projection() {
         .unwrap();
     repo.save().await.unwrap();
     let bound_principal_id = state.seed_principal_binding(&user, "didinventory").await;
+    let missing = state
+        .request(Request::get("/_coauth/admin/accounts").empty())
+        .await;
+    missing.assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(missing.headers()["www-authenticate"], "Bearer");
 
     let response = state
         .request(
@@ -496,6 +562,60 @@ async fn test_account_dids_list_uses_accepted_binding_projection() {
     assert_eq!(body["data"][0]["active"], true);
     assert_eq!(body["meta"]["supports_write_operations"], true);
     assert_eq!(body["data"][0]["did"], did);
+    let url = format!("/_coauth/admin/accounts/{}/dids/{did}", user.id);
+    let mut repo = state.repository().await.unwrap();
+    let session = repo
+        .browser_session()
+        .add(&mut rng, &*state.clock, &user, None)
+        .await
+        .unwrap();
+    let grant = state
+        .seed_device_grant(
+            &mut repo,
+            &session,
+            "ak:device:0196419b-0000-7000-8000-000000000007",
+        )
+        .await;
+    repo.save().await.unwrap();
+    let response = state
+        .request(
+            Request::delete(&url)
+                .bearer(&token)
+                .json(serde_json::json!({"revoke_related_sessions":true})),
+        )
+        .await;
+    response.assert_status(StatusCode::OK);
+    let mut repo = state.repository().await.unwrap();
+    assert!(
+        repo.oauth_session_grant()
+            .lookup(grant.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .revoked_at
+            .is_some()
+    );
+    assert!(
+        repo.principal_did()
+            .get_by_principal_id(&bound_principal_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        repo.browser_session()
+            .lookup(session.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .finished_at
+            .is_some()
+    );
+    repo.cancel().await.unwrap();
+    state
+        .request(Request::delete(&url).bearer(&token).empty())
+        .await
+        .assert_status(StatusCode::NOT_FOUND);
 }
 
 struct NativeAdminFixture {

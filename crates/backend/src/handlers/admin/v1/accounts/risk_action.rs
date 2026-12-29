@@ -201,12 +201,15 @@ fn parse_proposal_id(value: &str) -> Result<Ulid, AppError> {
         .map_err(|_| AppError::bad_request("invalid proposal_id"))
 }
 
-fn map_risk_action_proposals_error(error: RiskActionProposalsError) -> AppError {
+pub(super) fn map_risk_action_proposals_error(error: RiskActionProposalsError) -> AppError {
     match error {
         RiskActionProposalsError::Storage(error) => AppError::internal_box(error),
         RiskActionProposalsError::NotFound => AppError::not_found("risk action proposal not found"),
         RiskActionProposalsError::NotDraft => {
             AppError::bad_request("risk action proposal is not in draft state")
+        }
+        RiskActionProposalsError::SelfApproval => {
+            AppError::forbidden("proposer cannot approve their own proposal")
         }
         RiskActionProposalsError::DuplicateApproval(admin_did) => AppError::conflict(format!(
             "risk action proposal already has an approval from {admin_did}"
@@ -371,7 +374,6 @@ async fn verify_approval_proof_jws(
     keyring: &coauth_keyring::Keyring,
     repo: &mut coauth_data::BoxRepository,
     did_resolver: &dyn DidResolverService,
-    binding_store: &crate::services::did_binding::DurableVerifiedDidBindingStore,
     proof_jws: &str,
     authority_did: &str,
     proposal_id: &str,
@@ -380,8 +382,7 @@ async fn verify_approval_proof_jws(
     ticket: Option<&str>,
     approval_note: &str,
     approved_by: &str,
-    clock: &dyn coauth_data::Clock,
-) -> Result<(String, Timestamp), AppError> {
+) -> Result<(String, crate::services::did_resolver::DidResolution), AppError> {
     if proof_jws.trim().is_empty() {
         return Err(AppError::bad_request(
             "risk action approvals require approval_proof_jws",
@@ -424,25 +425,7 @@ async fn verify_approval_proof_jws(
         proof_jws,
     )
     .map_err(|error| AppError::bad_request(format!("approval_proof_jws_invalid: {error}")))?;
-    let approved_at = clock.now();
-    // Persist and grade the very same resolution at the durable approval
-    // cut, with the acting admin's registered purpose and freshness. A new
-    // approval always requests current native pins; document reuse cannot
-    // stand in for a rotated or deactivated method-control key.
-    crate::services::did_binding::accept_authority_resolution(
-        url_builder,
-        arkret_config,
-        repo,
-        binding_store,
-        &resolution,
-        authority_did,
-        arkret_identity::DidBindingPurpose::AdminAction,
-        crate::services::did_binding::high_risk_freshness(),
-        approved_at,
-    )
-    .await
-    .map_err(|error| AppError::bad_request(format!("admin_did_resolve_failed: {error}")))?;
-    Ok((method, approved_at))
+    Ok((method, resolution))
 }
 
 fn state_revision_for(proposal: &RiskActionProposalRecord) -> u64 {
@@ -467,8 +450,10 @@ pub async fn propose(
     req: &mut Request,
     depot: &Depot,
 ) -> JsonResult<AccountRiskActionProposalOutcome> {
-    let parameters: AccountRiskActionProposalRequestBody =
-        req.parse_json().await.map_err(AppError::internal)?;
+    let parameters: AccountRiskActionProposalRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     if parameters.action.trim().is_empty() {
         return Err(AppError::bad_request("risk action is required"));
     }
@@ -484,10 +469,7 @@ pub async fn propose(
 
     let _mutation = account_risk_action_mutation(&parameters.action)?;
     let risk_action_state = depot.risk_action_state_service()?;
-    let risk_action_proposals = depot.risk_action_proposals_service()?;
     let arkret_config = depot.arkret_config()?;
-    let keyring = depot.keyring()?;
-    let service_did = crate::services::station_trust::owning_station_did_for(&arkret_config);
     let crate::handlers::admin::call_context::CallContext {
         mut repo,
         clock,
@@ -506,7 +488,8 @@ pub async fn propose(
         .await?
         .principal_id;
     let requested_by = Some(proposer_id.clone());
-    let proposal = risk_action_proposals
+    let proposal = repo
+        .risk_action_proposals()
         .create(CreateProposal {
             account_id: account.id,
             action: parameters.action.clone(),
@@ -528,12 +511,10 @@ pub async fn propose(
     if admin_user.is_some() {
         let mut rng = crate::handlers::account::make_rng();
         record_admin_operation_signed(
+            &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
             &mut repo,
             &mut rng,
             &*clock,
-            &keyring,
-            &service_did,
-            arkret_config.audit_signature_fail_closed,
             admin_user.as_ref(),
             AdminOperation::Other(format!("account_{}_proposal", parameters.action)),
             "account",
@@ -586,8 +567,10 @@ pub async fn approve(
     req: &mut Request,
     depot: &Depot,
 ) -> JsonResult<AccountRiskActionApprovalOutcome> {
-    let parameters: AccountRiskActionApprovalRequestBody =
-        req.parse_json().await.map_err(AppError::internal)?;
+    let parameters: AccountRiskActionApprovalRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     if parameters.action.trim().is_empty() {
         return Err(AppError::bad_request("risk action is required"));
     }
@@ -607,16 +590,13 @@ pub async fn approve(
     }
 
     let risk_action_state = depot.risk_action_state_service()?;
-    let risk_action_proposals = depot.risk_action_proposals_service()?;
     let arkret_config = depot.arkret_config()?;
     let did_resolver = depot.did_resolver_service()?;
     let keyring = depot.keyring()?;
     let url_builder = depot.url_builder()?;
     let http_client = depot.http_client().map_err(AppError::internal)?;
-    let service_did = crate::services::station_trust::owning_station_did_for(&arkret_config);
     let crate::handlers::admin::call_context::CallContext {
         mut repo,
-        clock,
         user: admin_user,
         ..
     } = extract_call_context(req, depot).await?;
@@ -630,7 +610,8 @@ pub async fn approve(
         .lookup(id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("Account ID {id} not found")))?;
-    let existing = risk_action_proposals
+    let existing = repo
+        .risk_action_proposals()
         .get(proposal_ulid)
         .await
         .map_err(map_risk_action_proposals_error)?
@@ -651,14 +632,20 @@ pub async fn approve(
             .map(arkret_identifiers::DidCoreId::as_str),
     )?;
     let approval_note = parameters.approval_note.as_deref().unwrap_or_default();
-    let (verification_method, approved_at) = verify_approval_proof_jws(
+    if existing.proposer_id == caller_identity.principal_id {
+        return Err(AppError::forbidden(
+            "proposer cannot approve their own proposal",
+        ));
+    }
+    repo.cancel().await?;
+    let mut reads = depot.read_repo().await?;
+    let (verification_method, resolution) = verify_approval_proof_jws(
         &http_client,
         &url_builder,
         &arkret_config,
         &keyring,
-        &mut repo,
+        &mut reads,
         did_resolver.as_ref(),
-        depot.verified_did_binding_store()?.as_ref(),
         &parameters.approval_proof_jws,
         &caller_identity.verified_did,
         &proposal_id,
@@ -667,10 +654,43 @@ pub async fn approve(
         existing.ticket.as_deref(),
         approval_note,
         &approved_by,
-        &*clock,
     )
     .await?;
-    let approved = risk_action_proposals
+    reads.cancel().await?;
+    // Re-authenticate after remote resolution. Bind the result to the same
+    // local principal before persisting evidence and the approval together.
+    let crate::handlers::admin::call_context::CallContext {
+        mut repo,
+        clock,
+        user: admin_user,
+        ..
+    } = extract_call_context(req, depot).await?;
+    let current = admin_actor_identity(&mut repo, admin_user.as_ref(), &arkret_config).await?;
+    if current.principal_id != caller_identity.principal_id
+        || current.verified_did != caller_identity.verified_did
+    {
+        return Err(AppError::forbidden("admin binding changed during approval"));
+    }
+    let approved_at = clock.now();
+    // Persist and grade the very same resolution at the durable approval
+    // cut, with the acting admin's registered purpose and freshness. A new
+    // approval always requests current native pins; document reuse cannot
+    // stand in for a rotated or deactivated method-control key.
+    crate::services::did_binding::accept_authority_resolution(
+        &url_builder,
+        &arkret_config,
+        &mut repo,
+        depot.verified_did_binding_store()?.as_ref(),
+        &resolution,
+        &caller_identity.verified_did,
+        arkret_identity::DidBindingPurpose::AdminAction,
+        crate::services::did_binding::high_risk_freshness(),
+        approved_at,
+    )
+    .await
+    .map_err(|error| AppError::bad_request(format!("admin_did_resolve_failed: {error}")))?;
+    let approved = repo
+        .risk_action_proposals()
         .approve(
             proposal_ulid,
             ApprovalProof {
@@ -692,12 +712,10 @@ pub async fn approve(
     if admin_user.is_some() {
         let mut rng = crate::handlers::account::make_rng();
         record_admin_operation_signed(
+            &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
             &mut repo,
             &mut rng,
             &*clock,
-            &keyring,
-            &service_did,
-            arkret_config.audit_signature_fail_closed,
             admin_user.as_ref(),
             AdminOperation::Other(format!("account_{}_proposal_approved", parameters.action)),
             "account",
@@ -807,8 +825,10 @@ pub async fn execute(
     req: &mut Request,
     depot: &Depot,
 ) -> JsonResult<AccountRiskActionExecuteOutcome> {
-    let parameters: AccountRiskActionExecuteRequestBody =
-        req.parse_json().await.map_err(AppError::internal)?;
+    let parameters: AccountRiskActionExecuteRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     if parameters.action.trim().is_empty() {
         return Err(AppError::bad_request("risk action is required"));
     }
@@ -824,7 +844,6 @@ pub async fn execute(
 
     let mutation = account_risk_action_mutation(&parameters.action)?;
     let risk_action_state = depot.risk_action_state_service()?;
-    let risk_action_proposals = depot.risk_action_proposals_service()?;
     let crate::handlers::admin::call_context::CallContext {
         mut repo,
         clock,
@@ -835,15 +854,13 @@ pub async fn execute(
     let station = depot.station()?;
     let keyring = depot.keyring()?;
     let service_id = owning_station_id_for(&arkret_config);
-    let service_did = crate::services::station_trust::owning_station_did_for(&arkret_config);
     let issuer_context =
         crate::services::account_status_publication::AccountStatusIssuerContext::from_depot(depot)?;
     let audit_signing = AdminAuditSigning {
         issuer_context: &issuer_context,
         keyring: &keyring,
         service_id: &service_id,
-        service_did: &service_did,
-        fail_closed: arkret_config.audit_signature_fail_closed,
+        audit: &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
     };
     let executed_by = admin_actor_identity(&mut repo, admin_user.as_ref(), &arkret_config)
         .await?
@@ -859,7 +876,8 @@ pub async fn execute(
         .lookup(id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("Account ID {id} not found")))?;
-    let existing = risk_action_proposals
+    let existing = repo
+        .risk_action_proposals()
         .get(proposal_ulid)
         .await
         .map_err(map_risk_action_proposals_error)?
@@ -870,7 +888,8 @@ pub async fn execute(
         &parameters.action,
         parameters.ticket.as_deref(),
     )?;
-    let executed_proposal = risk_action_proposals
+    let executed_proposal = repo
+        .risk_action_proposals()
         .mark_executed(proposal_ulid, executed_at)
         .await
         .map_err(map_risk_action_proposals_error)?;
@@ -908,12 +927,10 @@ pub async fn execute(
     };
 
     record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
-        &keyring,
-        &service_did,
-        arkret_config.audit_signature_fail_closed,
         admin_user.as_ref(),
         AdminOperation::Other(format!("account_{}_proposal_executed", parameters.action)),
         "account",
@@ -982,6 +999,7 @@ pub async fn list_history(
             coauth_data::audit::AdminOperationFilter::new()
                 .for_resource_type("account")
                 .for_resource(id)
+                .risk_actions()
                 .with_limit(100),
         )
         .await?;
@@ -1012,43 +1030,75 @@ pub async fn get_current(
         .await?
         .ok_or_else(|| AppError::not_found(format!("Account ID {id} not found")))?;
 
-    let logs = repo
-        .audit()
-        .list_admin_operations(
-            coauth_data::audit::AdminOperationFilter::new()
-                .for_resource_type("account")
-                .for_resource(id)
-                .with_limit(100),
-        )
-        .await?;
-
-    repo.cancel().await?;
-
-    let current = if let Some(log) = logs
+    let latest = repo
+        .risk_action_proposals()
+        .list_for_account(id)
+        .await
+        .map_err(map_risk_action_proposals_error)?
         .into_iter()
-        .find(|log| is_account_risk_action_log(log, id))
-    {
+        .next();
+    let current = if let Some(record) = latest {
+        // Only enrich attribution from the exact committed revision. Missing
+        // audit history never changes the proposal's lifecycle or permissions.
+        let mut filter = coauth_data::audit::AdminOperationFilter::new()
+            .for_resource_type("account")
+            .for_resource(id)
+            .with_limit(1);
+        filter.risk_revision = Some((record.id, state_revision_for(&record)));
+        let attribution = repo
+            .audit()
+            .list_admin_operations(filter)
+            .await?
+            .into_iter()
+            .next()
+            .map(|log| risk_action_transition_record(id, &log))
+            .transpose()?;
+        let proposal_id = record.id.to_string();
+        let (lifecycle, transition, previous, operation, actor) = match record.state {
+            ProposalState::Executed => (
+                "mutation_recorded",
+                "proposal_executed",
+                Some("approved"),
+                Some("proposal_executed"),
+                None,
+            ),
+            ProposalState::Draft if record.approval_proofs.is_empty() => (
+                "draft",
+                "proposal_requested",
+                Some("idle"),
+                Some("proposal"),
+                Some(record.proposer_id.clone()),
+            ),
+            ProposalState::Draft | ProposalState::Approved => (
+                record.state.as_str(),
+                transition_for_state(record.state),
+                Some("draft"),
+                Some("proposal_approved"),
+                record.approval_proofs.last().map(|p| p.admin_id.clone()),
+            ),
+            other => (
+                other.as_str(),
+                transition_for_state(other),
+                None,
+                None,
+                None,
+            ),
+        };
         AccountRiskActionCurrentOutcome {
             account_id: id.to_string(),
-            state_record_id: risk_action_detail_string(&log.details, "state_record_id"),
-            proposal_id: risk_action_detail_string(&log.details, "proposal_id"),
-            action: risk_action_detail_string(&log.details, "action"),
-            lifecycle_state: risk_action_detail_string(&log.details, "next_state")
-                .unwrap_or_else(|| "idle".to_owned()),
-            last_operation: risk_action_operation_name(&log.operation),
-            transition_kind: risk_action_detail_string(&log.details, "transition_kind"),
-            previous_state: risk_action_detail_string(&log.details, "previous_state"),
-            state_revision: risk_action_detail_u64(&log.details, "state_revision"),
-            allowed_next_transitions: risk_action_detail_vec_string(
-                &log.details,
-                "allowed_next_transitions",
-            ),
-            ticket: risk_action_detail_string(&log.details, "ticket"),
-            recorded_at: Some(log.created_at),
-            recorded_by: risk_action_recorded_by(&log.details)?,
-            recorded_by_handle: risk_action_detail_string(&log.details, "requested_by_handle")
-                .or_else(|| risk_action_detail_string(&log.details, "approved_by_handle"))
-                .or_else(|| risk_action_detail_string(&log.details, "executed_by_handle")),
+            state_record_id: Some(risk_action_state.record_id(id, &proposal_id)),
+            proposal_id: Some(proposal_id),
+            last_operation: operation.map(|op| format!("account_{}_{op}", record.action)),
+            state_revision: Some(state_revision_for(&record)),
+            action: Some(record.action),
+            lifecycle_state: lifecycle.to_owned(),
+            transition_kind: Some(transition.to_owned()),
+            previous_state: previous.map(str::to_owned),
+            allowed_next_transitions: risk_action_state.allowed_next_transitions(lifecycle),
+            ticket: record.ticket,
+            recorded_at: Some(record.updated_at),
+            recorded_by: actor.or_else(|| attribution.as_ref().and_then(|a| a.recorded_by.clone())),
+            recorded_by_handle: attribution.and_then(|a| a.recorded_by_handle),
         }
     } else {
         AccountRiskActionCurrentOutcome {
@@ -1069,6 +1119,7 @@ pub async fn get_current(
         }
     };
 
+    repo.cancel().await?;
     Ok(Json(SingleOutcome::new_canonical(current)))
 }
 
@@ -1088,13 +1139,6 @@ fn is_account_risk_action_log(
                     || operation.ends_with("_proposal_approved")
                     || operation.ends_with("_proposal_executed"))
     )
-}
-
-fn risk_action_operation_name(operation: &coauth_data::audit::AdminOperation) -> Option<String> {
-    match operation {
-        coauth_data::audit::AdminOperation::Other(operation) => Some(operation.clone()),
-        _ => None,
-    }
 }
 
 fn risk_action_transition_record(
@@ -1148,17 +1192,4 @@ fn risk_action_detail_string(details: &serde_json::Value, field: &str) -> Option
 
 fn risk_action_detail_u64(details: &serde_json::Value, field: &str) -> Option<u64> {
     details.get(field).and_then(serde_json::Value::as_u64)
-}
-
-fn risk_action_detail_vec_string(details: &serde_json::Value, field: &str) -> Vec<String> {
-    details
-        .get(field)
-        .and_then(serde_json::Value::as_array)
-        .map_or_default(|values| {
-            values
-                .iter()
-                .filter_map(serde_json::Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
 }

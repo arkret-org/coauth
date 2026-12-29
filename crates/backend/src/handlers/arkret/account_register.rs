@@ -56,6 +56,54 @@ pub async fn account_register_endpoint(
     req: &mut Request,
     depot: &Depot,
 ) -> Result<Json<AccountRegisterResponseBody>, ArkretRouteError> {
+    let mut phase = RegistrationPhase::new();
+    let result = register(req, depot, &mut phase).await;
+    phase.record(if result.is_ok() { "ok" } else { "error" });
+    result
+}
+
+// Measure work per HTTP attempt, including resumed registrations. Do not
+// attach identifiers, proof material or error messages to metric labels.
+struct RegistrationPhase {
+    name: &'static str,
+    started: std::time::Instant,
+}
+
+impl RegistrationPhase {
+    fn new() -> Self {
+        Self {
+            name: "reserve",
+            started: std::time::Instant::now(),
+        }
+    }
+    fn advance(&mut self, name: &'static str) {
+        self.record("ok");
+        self.name = name;
+        self.started = std::time::Instant::now();
+    }
+    fn record(&self, result: &'static str) {
+        static DURATION: std::sync::LazyLock<opentelemetry::metrics::Histogram<f64>> =
+            std::sync::LazyLock::new(|| {
+                crate::telemetry::METER
+                    .f64_histogram("coauth.registration.phase.duration")
+                    .with_unit("s")
+                    .build()
+            });
+        DURATION.record(
+            self.started.elapsed().as_secs_f64(),
+            &[
+                opentelemetry::KeyValue::new("phase", self.name),
+                opentelemetry::KeyValue::new("result", result),
+            ],
+        );
+    }
+}
+
+async fn register(
+    req: &mut Request,
+    depot: &Depot,
+    phase: &mut RegistrationPhase,
+) -> Result<Json<AccountRegisterResponseBody>, ArkretRouteError> {
     // Exact outcome replay accepts a consumed handoff, but each HTTP request
     // still proves fresh possession and consumes its own DPoP nonce.
     let (grant, replay_dpop) = authenticate_account_handoff_state(req, depot).await?;
@@ -335,6 +383,7 @@ pub async fn account_register_endpoint(
         account_authority_id: station.service_id.clone(),
         anchor: intent.principal_registration_anchor.clone(),
     };
+    phase.advance("did");
     let (operation_status, registration_did_evidence) = match context.lease.state {
         IdentityCreationLeaseState::Reserved => {
             let dispatch_now = clock.now();
@@ -445,6 +494,7 @@ pub async fn account_register_endpoint(
         }
     };
 
+    phase.advance("pcr");
     let pcr_request = PcrGenesisAdmissionInput {
         account_subject: intent.account_subject.clone(),
         identity_creation_lease_handle: intent.identity_creation_lease_handle.clone(),
@@ -537,6 +587,7 @@ pub async fn account_register_endpoint(
         arkret_wire::AccountId::new(intent.principal_id.clone(), station.service_id.clone());
 
     let log_head_digest = validated.method_history_head.clone();
+    phase.advance("bind");
     let frozen = match (context.lease.state, context.lease.binding_receipt.as_ref()) {
         (IdentityCreationLeaseState::AccountBound, Some(receipt)) => Some(receipt),
         (IdentityCreationLeaseState::AccountBound, None) | (_, Some(_)) => {
@@ -658,6 +709,7 @@ pub async fn account_register_endpoint(
         repo = depot.repo().await?;
     }
 
+    phase.advance("grant");
     // The account-first flow mints its initial grant directly instead of
     // passing through the OIDC exchange path. Keep the same fail-closed
     // invariant here: the Station account and primary localpart must

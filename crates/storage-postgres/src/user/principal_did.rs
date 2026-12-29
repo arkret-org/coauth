@@ -206,6 +206,24 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 {
     type Error = DatabaseError;
 
+    async fn list_for_users_and_audience(
+        &mut self,
+        users: &[Ulid],
+        audience_id: &str,
+    ) -> Result<Vec<PrincipalDidBinding>, Self::Error> {
+        if users.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows = principal_did_bindings::table
+            .inner_join(principal_did_owners::table)
+            .filter(principal_did_bindings::user_id.eq_any(users.iter().copied().map(Uuid::from)))
+            .filter(principal_did_bindings::audience_id.eq(audience_id))
+            .select(PrincipalDidJoinedRow::as_select())
+            .load::<PrincipalDidJoinedRow>(self.conn)
+            .await?;
+        rows.into_iter().map(binding_from_row).collect()
+    }
+
     async fn get_for_user_and_audience(
         &mut self,
         user: &User,
@@ -403,13 +421,13 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         user: &User,
         principal_id: &str,
     ) -> Result<(), Self::Error> {
-        diesel::delete(
+        let rows = diesel::delete(
             principal_did_owners::table
                 .filter(principal_did_owners::user_id.eq(Uuid::from(user.id)))
                 .filter(principal_did_owners::principal_id.eq(principal_id)),
         )
         .execute(self.conn)
         .await?;
-        Ok(())
+        DatabaseError::ensure_affected_rows_usize(rows, 1)
     }
 }

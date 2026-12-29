@@ -22,9 +22,7 @@ CREATE TABLE public.account_claims (
     CONSTRAINT account_claims_verifier_did_non_empty CHECK ((btrim(verifier_did) <> ''::text))
 );
 
--- Full-hash collision evidence for Agent authorization Events. Rows are
--- append-only variants; the parent authorization is unusable while
--- quarantined, and neither variant is selected as authoritative by hash.
+-- Account security events recorded independently of administrative actions.
 CREATE TABLE public.account_security_events (
     id uuid NOT NULL,
     user_id uuid NOT NULL,
@@ -73,7 +71,7 @@ CREATE TABLE public.agent_session_proof_replay (
 -- `history_head` is not a key dimension but *is* a Â§5 invalidation dimension
 -- (witness fork), so it gets its own index. `expires_at` bounds how long an
 -- acceptance is readable; expired rows are filtered out on read and dropped
--- on the next write (see `dpop_jti_replay` for the same lazy-prune pattern).
+-- by the periodic authentication-state cleanup job.
 CREATE TABLE public.verified_did_bindings (
     did text NOT NULL,
     trust_domain text NOT NULL,
@@ -174,7 +172,8 @@ CREATE TABLE public.user_erasure_requests (
     withdrawal_window_ends_at timestamp with time zone,
     record_issued_at timestamp with time zone,
     account_status_record_id text,
-    PRIMARY KEY (request_id)
+    PRIMARY KEY (request_id),
+    CONSTRAINT erasure_outcome_sealed CHECK (substring(canonical_outcome FROM 1 FOR 4) = convert_to('sg1:', 'UTF8'))
 );
 
 CREATE UNIQUE INDEX user_erasure_requests_live_intent_idx
@@ -441,6 +440,11 @@ CREATE TABLE public.oauth_clients (
 );
 
 CREATE TABLE public.oauth_device_code_grant (
+    CONSTRAINT device_code_grant_state CHECK (
+        num_nonnulls(fulfilled_at, rejected_at) = num_nonnulls(user_session_id)
+        AND (exchanged_at IS NULL) = (oauth_session_id IS NULL)
+        AND (exchanged_at IS NULL OR fulfilled_at IS NOT NULL)
+    ),
     id uuid NOT NULL,
     oauth_client_id uuid NOT NULL,
     scope text NOT NULL,
@@ -523,6 +527,14 @@ CREATE TABLE public.oauth_session_grant_operations (
     CONSTRAINT oauth_session_grant_operations_retention_valid CHECK ((retained_until > created_at)),
     CONSTRAINT oauth_session_grant_operations_authorization_shape CHECK ((((state = 'reserved'::text) AND (proof_authorization_ref IS NULL) AND (proof_authorization_checkpoint IS NULL) AND (proof_expires_at IS NULL)) OR ((state = ANY (ARRAY['authorized'::text, 'committed'::text])) AND (proof_authorization_ref IS NOT NULL) AND (proof_authorization_checkpoint IS NOT NULL) AND (proof_expires_at IS NOT NULL) AND (retained_until >= proof_expires_at)) OR ((state = 'evicted'::text) AND (proof_authorization_ref IS NULL) AND (proof_authorization_checkpoint IS NULL) AND (proof_expires_at IS NULL)))),
     CONSTRAINT oauth_session_grant_operations_outcome_shape CHECK ((((state = ANY (ARRAY['reserved'::text, 'authorized'::text])) AND (result_grant_id IS NULL) AND (cardinality(affected_grant_ids) = 0) AND (outcome_digest IS NULL) AND (canonical_outcome IS NULL) AND (committed_at IS NULL)) OR ((state = 'committed'::text) AND (outcome_digest IS NOT NULL) AND (canonical_outcome IS NOT NULL) AND (committed_at IS NOT NULL) AND (((operation_kind = 'issue'::text) AND (target_session_grant_id IS NULL) AND (result_grant_id IS NOT NULL) AND (cardinality(affected_grant_ids) = 0)) OR ((operation_kind = 'refresh'::text) AND (target_session_grant_id IS NOT NULL) AND (result_grant_id IS NOT NULL) AND (cardinality(affected_grant_ids) = 0)) OR ((operation_kind = 'revoke'::text) AND (result_grant_id IS NULL)))) OR ((state = 'evicted'::text) AND (canonical_intent IS NULL) AND (proof_authorization_ref IS NULL) AND (proof_authorization_checkpoint IS NULL) AND (proof_expires_at IS NULL) AND (outcome_digest IS NULL) AND (canonical_outcome IS NULL))))
+);
+
+CREATE TABLE public.device_revocations (
+    local_account_id text NOT NULL,
+    device_id text NOT NULL,
+    registered_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone NOT NULL,
+    PRIMARY KEY (local_account_id, device_id)
 );
 
 CREATE TABLE public.oauth_session_grants (
@@ -1631,6 +1643,49 @@ CREATE INDEX admin_invite_review_queue_holder_principal_id_idx ON public.admin_i
 
 CREATE INDEX admin_invite_review_queue_status_created_idx ON public.admin_invite_review_queue USING btree (status, created_at DESC);
 
+CREATE INDEX queue_jobs_available_idx ON public.queue_jobs (queue_name, id) WHERE status = 'available';
+CREATE INDEX queue_jobs_schedule_idx ON public.queue_jobs (scheduled_at) WHERE status = 'scheduled';
+CREATE INDEX queue_jobs_worker_idx ON public.queue_jobs (started_by) WHERE status = 'running';
+CREATE INDEX user_emails_lookup_idx ON public.user_emails (lower(email));
+CREATE INDEX user_emails_user_idx ON public.user_emails (user_id, is_primary);
+CREATE INDEX user_passwords_user_idx ON public.user_passwords (user_id, created_at DESC);
+CREATE INDEX user_session_authentications_latest_idx ON public.user_session_authentications (user_session_id, created_at DESC);
+CREATE INDEX user_session_authentications_upstream_idx ON public.user_session_authentications (upstream_oauth_authorization_session_id) WHERE upstream_oauth_authorization_session_id IS NOT NULL;
+CREATE INDEX personal_sessions_user_idx ON public.personal_sessions (owner_user_id) WHERE owner_user_id IS NOT NULL;
+CREATE INDEX personal_sessions_client_idx ON public.personal_sessions (owner_oauth_client_id) WHERE owner_oauth_client_id IS NOT NULL;
+CREATE INDEX personal_access_tokens_session_idx ON public.personal_access_tokens (personal_session_id);
+CREATE INDEX oauth_authorization_grants_session_idx ON public.oauth_authorization_grants (oauth_session_id) WHERE oauth_session_id IS NOT NULL;
+CREATE INDEX oauth_authorization_grants_client_idx ON public.oauth_authorization_grants (oauth_client_id);
+CREATE INDEX oauth_device_grants_session_idx ON public.oauth_device_code_grant (oauth_session_id) WHERE oauth_session_id IS NOT NULL;
+CREATE INDEX oauth_device_grants_browser_idx ON public.oauth_device_code_grant (user_session_id) WHERE user_session_id IS NOT NULL;
+CREATE INDEX oauth_device_grants_client_idx ON public.oauth_device_code_grant (oauth_client_id);
+CREATE INDEX account_handoff_grants_session_idx ON public.account_handoff_grants (browser_session_id);
+CREATE INDEX queue_jobs_next_attempt_idx ON public.queue_jobs (next_attempt_id) WHERE next_attempt_id IS NOT NULL;
+CREATE INDEX upstream_oauth_links_user_idx ON public.upstream_oauth_links (user_id);
+CREATE INDEX upstream_oauth_sessions_link_idx ON public.upstream_oauth_authorization_sessions (upstream_oauth_link_id);
+CREATE INDEX upstream_oauth_sessions_provider_idx ON public.upstream_oauth_authorization_sessions (upstream_oauth_provider_id);
+CREATE INDEX upstream_oauth_sessions_browser_idx ON public.upstream_oauth_authorization_sessions (user_session_id) WHERE user_session_id IS NOT NULL;
+CREATE INDEX user_recovery_tickets_session_idx ON public.user_recovery_tickets (user_recovery_session_id);
+CREATE INDEX user_recovery_tickets_email_idx ON public.user_recovery_tickets (user_email_id);
+CREATE INDEX user_phones_user_idx ON public.user_phones (user_id);
+CREATE INDEX user_phone_codes_auth_idx ON public.user_phone_authentication_codes (user_phone_authentication_id);
+CREATE INDEX user_email_authentications_session_idx ON public.user_email_authentications (user_session_id) WHERE user_session_id IS NOT NULL;
+CREATE INDEX webauthn_ceremonies_account_idx ON public.webauthn_ceremonies (account_id);
+
+CREATE INDEX user_sessions_user_idx ON public.user_sessions (user_id, finished_at);
+CREATE INDEX user_sessions_activity_idx ON public.user_sessions (last_active_at);
+CREATE INDEX oauth_sessions_user_idx ON public.oauth_sessions (user_id, finished_at);
+CREATE INDEX oauth_sessions_browser_idx ON public.oauth_sessions (user_session_id);
+CREATE INDEX oauth_sessions_client_idx ON public.oauth_sessions (oauth_client_id);
+CREATE INDEX oauth_sessions_activity_idx ON public.oauth_sessions (last_active_at);
+CREATE INDEX oauth_access_tokens_session_idx ON public.oauth_access_tokens (oauth_session_id);
+CREATE INDEX oauth_access_tokens_expiration_idx ON public.oauth_access_tokens (expires_at);
+CREATE INDEX oauth_refresh_tokens_session_idx ON public.oauth_refresh_tokens (oauth_session_id);
+CREATE INDEX oauth_refresh_tokens_access_idx ON public.oauth_refresh_tokens (oauth_access_token_id);
+CREATE INDEX oauth_refresh_tokens_successor_idx ON public.oauth_refresh_tokens (next_oauth_refresh_token_id);
+CREATE INDEX device_pairing_account_idx ON public.device_pairing_pending (account_id, state);
+CREATE INDEX device_pairing_expiry_idx ON public.device_pairing_pending (state, expires_at);
+
 CREATE INDEX queue_jobs_account_status_lane_idx ON public.queue_jobs (
     (payload #>> '{body,record,account_authority_id}'),
     (payload #> '{body,record,account_id}'),
@@ -1687,6 +1742,7 @@ CREATE UNIQUE INDEX oauth_session_grant_operations_reserved_credential_idx ON pu
 
 CREATE INDEX oauth_session_grant_operations_retention_idx ON public.oauth_session_grant_operations USING btree (retained_until) WHERE (state <> 'evicted'::text);
 
+CREATE INDEX oauth_session_grants_owner_device_idx ON public.oauth_session_grants (local_account_id,device_id);
 CREATE INDEX oauth_session_grants_device_id_idx ON public.oauth_session_grants USING btree (device_id) WHERE (device_id IS NOT NULL);
 
 -- Opaque credentials have canonical 43-byte ASCII form. Issuer-scoped digest
@@ -1703,7 +1759,7 @@ CREATE INDEX oauth_session_grants_subject_id_idx ON public.oauth_session_grants 
 
 CREATE INDEX oauth_session_grants_user_session_idx ON public.oauth_session_grants USING btree (user_session_id);
 
-CREATE INDEX risk_action_proposals_account_idx ON public.risk_action_proposals USING btree (account_id, created_at DESC);
+CREATE INDEX risk_action_proposals_account_idx ON public.risk_action_proposals USING btree (account_id, updated_at DESC, id DESC);
 
 CREATE INDEX risk_action_proposals_state_idx ON public.risk_action_proposals USING btree (state);
 

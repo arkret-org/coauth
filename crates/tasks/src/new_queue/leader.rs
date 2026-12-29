@@ -1,13 +1,39 @@
 use coauth_data::queue::InsertableJob;
 use coauth_data::{BoxRepository, RepositoryAccess};
 use jiff::SignedDuration;
-use jiff_cron::Schedule;
 
 use super::QueueRunnerError;
 use super::shared::MAX_ATTEMPTS;
 use crate::State;
 
-/// A cron-like schedule definition that the leader evaluates every tick.
+/// Every recurring job is aligned to a fixed UTC interval. There is no
+/// local timezone, daylight-saving transition or monthly calendar rule.
+#[derive(Clone, Copy)]
+pub(crate) enum Schedule {
+    EveryMinuteAt15,
+    EveryFiveMinutes,
+    QuarterHourlyAt30,
+    HourlyAt(u8),
+    FourHourlyAt05,
+    DailyAt02,
+}
+
+impl Schedule {
+    fn next(self, now: arkret_canonical::Timestamp) -> arkret_canonical::Timestamp {
+        let (period, offset): (i64, i64) = match self {
+            Self::EveryMinuteAt15 => (60, 15),
+            Self::EveryFiveMinutes => (300, 0),
+            Self::QuarterHourlyAt30 => (900, 30),
+            Self::HourlyAt(minute) => (3600, i64::from(minute) * 60),
+            Self::FourHourlyAt05 => (4 * 3600, 300),
+            Self::DailyAt02 => (24 * 3600, 2 * 3600),
+        };
+        let tick = ((now.as_second() - offset).div_euclid(period) + 1) * period + offset;
+        arkret_canonical::Timestamp::from_parts(tick, 0).expect("next queue tick fits UTC range")
+    }
+}
+
+/// A recurring schedule definition that the leader evaluates every tick.
 pub(super) struct ScheduleDefinition {
     pub(super) schedule_name: &'static str,
     pub(super) expression: Schedule,
@@ -175,18 +201,7 @@ pub(super) async fn run_leader_duties(
             }
         }
 
-        let next_tick = {
-            let after = jiff02::Timestamp::from_nanosecond(now.as_nanosecond())
-                .expect("queue time fits Jiff scheduler range")
-                .to_zoned(jiff02::tz::TimeZone::UTC);
-            let next = schedule
-                .expression
-                .after(after)
-                .next()
-                .expect("a periodic schedule has a next occurrence");
-            arkret_canonical::Timestamp::from_nanosecond(next.timestamp().as_nanosecond())
-                .expect("schedule instant fits UTC civil range")
-        };
+        let next_tick = schedule.expression.next(now);
 
         tracing::info!(
             "Scheduling job for {}, next run at {}",
@@ -229,10 +244,26 @@ mod tests {
 
     use super::{ScheduleDefinition, missing_schedule_names};
 
+    #[test]
+    fn utc_ticks_are_strictly_after_now_and_roll_over() {
+        use super::Schedule::*;
+        for (schedule, at, expected) in [
+            (EveryMinuteAt15, 15, 75),
+            (EveryFiveMinutes, 299, 300),
+            (QuarterHourlyAt30, 930, 1830),
+            (HourlyAt(27), 1620, 5220),
+            (FourHourlyAt05, 300, 14700),
+            (DailyAt02, 86399, 93600),
+        ] {
+            let now = arkret_canonical::Timestamp::from_parts(at, 123).unwrap();
+            assert_eq!(schedule.next(now).as_second(), expected);
+        }
+    }
+
     fn schedule(name: &'static str) -> ScheduleDefinition {
         ScheduleDefinition {
             schedule_name: name,
-            expression: "* * * * * *".parse().expect("valid cron"),
+            expression: super::Schedule::EveryMinuteAt15,
             queue_name: "queue",
             payload: serde_json::json!({}),
         }
