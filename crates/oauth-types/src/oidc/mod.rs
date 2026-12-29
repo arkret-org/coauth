@@ -1,4 +1,5 @@
-// Copyright 2026 Taidge Contributors
+// Copyright 2026 Arkret Team
+//
 // SPDX-License-Identifier: Apache-2.0
 
 //! OpenID Connect Discovery 1.0 and RFC 8414 types.

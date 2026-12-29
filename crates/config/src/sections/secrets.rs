@@ -1,5 +1,6 @@
-// Copyright (c) 2026 Arkret Authors. Licensed under the Apache License,
-// Version 2.0; see LICENSE-APACHE for details.
+// Copyright 2026 Arkret Team
+//
+// SPDX-License-Identifier: Apache-2.0
 
 //! Durable custody for Coauth's runtime cryptographic material.
 //!

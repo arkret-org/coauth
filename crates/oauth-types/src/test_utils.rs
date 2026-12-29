@@ -1,5 +1,4 @@
-// Copyright 2025 Taidge Ltd.
-// Copyright 2021-2024 The Matrix.org Foundation C.I.C.
+// Copyright 2026 Arkret Team
 //
 // SPDX-License-Identifier: Apache-2.0
 

@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Arkret Authors.
+// Copyright 2026 Arkret Team
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 

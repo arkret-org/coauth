@@ -1,4 +1,5 @@
-// Copyright 2026 Taidge Contributors
+// Copyright 2026 Arkret Team
+//
 // SPDX-License-Identifier: Apache-2.0
 
 //! String-backed enums and default static arrays used by the OpenID Connect

@@ -1,8 +1,6 @@
-// Copyright 2025 Taidge Ltd.
-// SPDX-License-Identifier: AGPL-3.0-only
-// SPDX-FileCopyrightText: 2025 Taidge Ltd.
+// Copyright 2026 Arkret Team
 //
-// Portions based on mas-cli by The Matrix.org Foundation C.I.C.
+// SPDX-License-Identifier: AGPL-3.0-only
 
 //! CLI subcommands for managing the coauth instance (users, tokens, sessions,
 //! etc.).
