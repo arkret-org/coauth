@@ -1,23 +1,7 @@
-//! Admin DTOs for the per-account claim inventory surface.
+//! Admin DTOs for the per-account claim inventory and claim lifecycle.
 //!
-//! Mirrors the wire shape emitted by:
-//!
-//! - `GET /_coauth/admin/accounts/{account_id}/claims` — `AccountClaimsOutcome { data:
-//!   [AccountClaimRecord, ...] }` from `coauth/crates/backend/src/handlers/admin/v1/accounts.rs`.
-//!
-//! The claim issuance / revocation request bodies and the
-//! richer `ClaimRecord` returned by `POST /admin/v1/claims` and
-//! `POST /admin/v1/claims/{id}/revoke` live in
-//! `coauth/crates/backend/src/handlers/admin/v1/claims.rs`. They use a
-//! `status` enum (active/revoked/expired) on the wire whereas the
-//! per-account inventory endpoint emits a free-form `state` string the
-//! UI displays as-is. Sharing the inventory shape is the priority
-//! because that's what the account-detail page consumes; the issuance
-//! path is codmin-server-only and can lift in a later round.
-//!
-//! The shared shape carries every field the backend emits, with
-//! chrono-typed timestamps so a malformed or missing datetime fails to
-//! decode rather than silently rendering as an empty cell.
+//! The account inventory exposes a display state. Issuing or revoking a claim
+//! returns a `ClaimRecord` with a typed `ClaimStatus`.
 
 use arkret_canonical::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -122,6 +106,75 @@ impl AdminAccountClaimRecord {
 pub struct AdminAccountClaimsOutcome {
     #[serde(default)]
     pub data: Vec<AdminAccountClaimRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaimStatus {
+    Active,
+    Revoked,
+    Expired,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
+pub struct ClaimRecord {
+    /// Claim identifier.
+    pub id: String,
+
+    /// Bound local account, when the subject resolves to a coauth account.
+    pub account_id: Option<String>,
+
+    /// Claim kind, for example `verified_email_domain` or `organization_role`.
+    pub claim_kind: String,
+
+    /// Subject account or DID.
+    pub subject: String,
+
+    /// Issuer DID or trusted issuer identifier.
+    pub issuer: String,
+
+    /// DID of the verifier that checked the progressive-disclosure claim.
+    pub verifier_did: String,
+
+    /// Organization represented by the verifier.
+    pub represented_organization: String,
+
+    /// Claim payload.
+    pub payload: serde_json::Value,
+
+    /// Current lifecycle state.
+    pub status: ClaimStatus,
+
+    /// When the claim was issued.
+    pub issued_at: Timestamp,
+
+    /// When the claim expires.
+    pub expires_at: Option<Timestamp>,
+
+    /// When the claim was revoked.
+    pub revoked_at: Option<Timestamp>,
+
+    /// Operator-supplied revocation reason.
+    pub revoked_reason: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
+#[serde(rename = "RevokeClaimRequestBody")]
+pub struct RevokeClaimRequestBody {
+    /// Operator-supplied revocation reason for audit.
+    pub reason: String,
 }
 
 #[cfg(test)]

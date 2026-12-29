@@ -1,6 +1,7 @@
 //! Arkret claim and attestation administration endpoints.
 
 use arkret_canonical::Timestamp;
+pub use coauth_admin_types::{ClaimRecord, ClaimStatus, RevokeClaimRequestBody};
 use coauth_data::RepositoryAccess;
 use coauth_data::account_claims::{
     AccountClaimFilter, AccountClaimRecord as StoredClaimRecord, AccountClaimStatus,
@@ -18,19 +19,11 @@ use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult, JsonResult};
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[cfg_attr(
-    feature = "openapi",
-    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ClaimStatus {
-    Active,
-    Revoked,
-    Expired,
+trait ClaimStatusMapping {
+    fn from_service(status: AccountClaimStatus) -> Self;
+    fn into_service(self) -> AccountClaimStatus;
 }
-
-impl ClaimStatus {
+impl ClaimStatusMapping for ClaimStatus {
     fn from_service(status: AccountClaimStatus) -> Self {
         match status {
             AccountClaimStatus::Active => Self::Active,
@@ -46,52 +39,6 @@ impl ClaimStatus {
             Self::Expired => AccountClaimStatus::Expired,
         }
     }
-}
-
-#[derive(Serialize)]
-#[cfg_attr(
-    feature = "openapi",
-    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
-)]
-pub struct ClaimRecord {
-    /// Claim identifier.
-    id: String,
-
-    /// Bound local account, when the subject resolves to a coauth account.
-    account_id: Option<String>,
-
-    /// Claim kind, for example `verified_email_domain` or `organization_role`.
-    claim_kind: String,
-
-    /// Subject account or DID.
-    subject: String,
-
-    /// Issuer DID or trusted issuer identifier.
-    issuer: String,
-
-    /// DID of the verifier that checked the progressive-disclosure claim.
-    verifier_did: String,
-
-    /// Organization represented by the verifier.
-    represented_organization: String,
-
-    /// Claim payload.
-    payload: serde_json::Value,
-
-    /// Current lifecycle state.
-    status: ClaimStatus,
-
-    /// When the claim was issued.
-    issued_at: Timestamp,
-
-    /// When the claim expires.
-    expires_at: Option<Timestamp>,
-
-    /// When the claim was revoked.
-    revoked_at: Option<Timestamp>,
-
-    /// Operator-supplied revocation reason.
-    revoked_reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -139,17 +86,6 @@ pub struct IssueClaimRequestBody {
 
     /// Optional expiry.
     expires_at: Option<Timestamp>,
-}
-
-#[derive(Deserialize)]
-#[cfg_attr(
-    feature = "openapi",
-    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
-)]
-#[serde(rename = "RevokeClaimRequestBody")]
-pub struct RevokeClaimRequestBody {
-    /// Operator-supplied revocation reason for audit.
-    reason: String,
 }
 
 #[derive(Deserialize, Default)]

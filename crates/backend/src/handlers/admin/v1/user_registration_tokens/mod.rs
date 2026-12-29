@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use arkret_canonical::Timestamp;
+pub use coauth_admin_types::CreateRegistrationTokenBody as AddRequestBody;
 use coauth_data::RepositoryAccess;
 use coauth_data::audit::AdminOperation;
 use coauth_data::user::UserRegistrationTokenFilter;
@@ -19,22 +20,6 @@ use crate::handlers::admin::response::{
 };
 use crate::salvo_utils::endpoint;
 use crate::{AppError, CreatedJsonResult, JsonResult};
-
-/// Payload for `POST /_coauth/admin/user-registration-tokens`.
-#[derive(Deserialize)]
-#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
-#[serde(rename = "AddUserRegistrationTokenRequest")]
-pub struct AddRequestBody {
-    /// Explicit token string. A random one is generated when omitted.
-    token: Option<String>,
-
-    /// Cap on how many times this token may be redeemed. Unlimited when absent.
-    usage_limit: Option<u32>,
-
-    /// Point in time after which the token is no longer valid. Never expires
-    /// when absent.
-    expires_at: Option<Timestamp>,
-}
 
 /// Create a new user-registration token.
 #[endpoint]

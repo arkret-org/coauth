@@ -207,3 +207,98 @@ impl_resource!(
     "personal-session",
     "/_coauth/admin/personal-sessions"
 );
+
+/// JSON request body for creating or updating an upstream OAuth provider.
+///
+/// Mirrors `UpstreamOAuthProviderParams` but accepts the client secret in
+/// plaintext (the server encrypts it before persisting) and accepts enums as
+/// strings to keep the API stable across data-layer refactors.
+#[derive(Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
+#[serde(rename = "UpstreamOAuthProviderRequest")]
+pub struct UpstreamProviderRequestBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oidc_issuer_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub human_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brand_name: Option<String>,
+    /// Space-separated OAuth scope, e.g. "openid email profile"
+    pub scope: String,
+    /// One of: none, `client_secret_basic`, `client_secret_post`,
+    /// `client_secret_jwt`, `private_key_jwt`, `sign_in_with_apple`,
+    /// `qq_connect`, feishu, lark, dingtalk, wechat, wecom
+    pub token_endpoint_auth_method: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_endpoint_signing_alg: Option<String>,
+    /// JWS algorithm name, e.g. "RS256"
+    pub id_token_signed_response_alg: String,
+    #[serde(default)]
+    pub fetch_userinfo: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub userinfo_signed_response_alg: Option<String>,
+    pub client_id: String,
+    /// Plaintext client secret. Encrypted server-side before being persisted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_secret: Option<String>,
+    /// Claims-import configuration as JSON. See
+    /// `provider::ClaimsImports`.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schemars(with = "serde_json::Value"))]
+    pub claims_imports: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorization_endpoint_override: Option<url::Url>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_endpoint_override: Option<url::Url>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub userinfo_endpoint_override: Option<url::Url>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jwks_uri_override: Option<url::Url>,
+    /// One of: oidc, insecure, disabled
+    #[serde(default = "default_discovery_mode")]
+    pub discovery_mode: String,
+    /// One of: auto, s256, disabled
+    #[serde(default = "default_pkce_mode")]
+    pub pkce_mode: String,
+    /// One of: query, `form_post`
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub response_mode: Option<String>,
+    #[serde(default)]
+    pub additional_authorization_parameters: Vec<(String, String)>,
+    #[serde(default)]
+    pub forward_login_hint: bool,
+    #[serde(default)]
+    pub ui_order: i32,
+    /// One of: `do_nothing`, `logout_browser_only`, `logout_all`
+    #[serde(default = "default_on_backchannel_logout")]
+    pub on_backchannel_logout: String,
+}
+
+fn default_discovery_mode() -> String {
+    "oidc".to_owned()
+}
+fn default_pkce_mode() -> String {
+    "auto".to_owned()
+}
+fn default_on_backchannel_logout() -> String {
+    "do_nothing".to_owned()
+}
+
+/// Payload for `POST /_coauth/admin/user-registration-tokens`.
+#[derive(Deserialize, Serialize, Default)]
+#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
+#[serde(rename = "AddUserRegistrationTokenRequest")]
+pub struct CreateRegistrationTokenBody {
+    /// Explicit token string. A random one is generated when omitted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+
+    /// Cap on how many times this token may be redeemed. Unlimited when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage_limit: Option<u32>,
+
+    /// Point in time after which the token is no longer valid. Never expires
+    /// when absent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
+}

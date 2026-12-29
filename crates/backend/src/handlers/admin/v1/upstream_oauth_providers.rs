@@ -13,7 +13,6 @@ use coauth_oauth_types::scope::Scope;
 use salvo::http::StatusCode;
 use salvo::prelude::*;
 use serde::Deserialize;
-use url::Url;
 
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::model::{Resource, UpstreamOAuthProvider, to_upstream_oauth_provider};
@@ -123,70 +122,7 @@ pub async fn list_providers(
     Ok(Json(result))
 }
 
-/// JSON request body for creating or updating an upstream OAuth provider.
-///
-/// Mirrors [`UpstreamOAuthProviderParams`] but accepts the client secret in
-/// plaintext (the server encrypts it before persisting) and accepts enums as
-/// strings to keep the API stable across data-layer refactors.
-#[derive(Deserialize)]
-#[cfg_attr(feature = "openapi", derive(schemars::JsonSchema))]
-#[serde(rename = "UpstreamOAuthProviderRequest")]
-pub struct ProviderRequestBody {
-    oidc_issuer_uri: Option<String>,
-    human_name: Option<String>,
-    brand_name: Option<String>,
-    /// Space-separated OAuth scope, e.g. "openid email profile"
-    scope: String,
-    /// One of: none, `client_secret_basic`, `client_secret_post`,
-    /// `client_secret_jwt`, `private_key_jwt`, `sign_in_with_apple`,
-    /// `qq_connect`, feishu, lark, dingtalk, wechat, wecom
-    token_endpoint_auth_method: String,
-    token_endpoint_signing_alg: Option<String>,
-    /// JWS algorithm name, e.g. "RS256"
-    id_token_signed_response_alg: String,
-    #[serde(default)]
-    fetch_userinfo: bool,
-    userinfo_signed_response_alg: Option<String>,
-    client_id: String,
-    /// Plaintext client secret. Encrypted server-side before being persisted.
-    client_secret: Option<String>,
-    /// Claims-import configuration as JSON. See
-    /// [`provider::ClaimsImports`].
-    #[serde(default)]
-    #[cfg_attr(feature = "openapi", schemars(with = "serde_json::Value"))]
-    claims_imports: serde_json::Value,
-    authorization_endpoint_override: Option<Url>,
-    token_endpoint_override: Option<Url>,
-    userinfo_endpoint_override: Option<Url>,
-    jwks_uri_override: Option<Url>,
-    /// One of: oidc, insecure, disabled
-    #[serde(default = "default_discovery_mode")]
-    discovery_mode: String,
-    /// One of: auto, s256, disabled
-    #[serde(default = "default_pkce_mode")]
-    pkce_mode: String,
-    /// One of: query, `form_post`
-    response_mode: Option<String>,
-    #[serde(default)]
-    additional_authorization_parameters: Vec<(String, String)>,
-    #[serde(default)]
-    forward_login_hint: bool,
-    #[serde(default)]
-    ui_order: i32,
-    /// One of: `do_nothing`, `logout_browser_only`, `logout_all`
-    #[serde(default = "default_on_backchannel_logout")]
-    on_backchannel_logout: String,
-}
-
-fn default_discovery_mode() -> String {
-    "oidc".to_owned()
-}
-fn default_pkce_mode() -> String {
-    "auto".to_owned()
-}
-fn default_on_backchannel_logout() -> String {
-    "do_nothing".to_owned()
-}
+pub use coauth_admin_types::UpstreamProviderRequestBody as ProviderRequestBody;
 
 fn parse_request(
     body: ProviderRequestBody,

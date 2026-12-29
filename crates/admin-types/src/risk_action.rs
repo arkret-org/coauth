@@ -411,3 +411,55 @@ pub struct AccountRiskActionTransitionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_note: Option<String>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "openapi",
+    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
+)]
+pub struct AccountRiskActionExecuteOutcome<
+    Account = crate::SingleOutcome<crate::AdminAccountAttributes>,
+> {
+    /// Stable persisted state-record identifier for this risk-action state
+    /// machine.
+    pub state_record_id: String,
+
+    /// Proposal identifier being executed.
+    pub proposal_id: String,
+
+    /// Account targeted by the proposal.
+    pub account_id: String,
+
+    /// Executed action.
+    pub action: String,
+
+    /// Optional ticket or incident reference.
+    pub ticket: Option<String>,
+
+    /// Previous lifecycle state before this transition.
+    pub previous_state: String,
+
+    /// Execution state reported by the workflow.
+    pub execution_state: String,
+
+    /// Account mutation kind performed by the controlled executor.
+    pub mutation_kind: String,
+
+    /// Monotonic state-machine revision.
+    pub state_revision: u64,
+
+    /// Explicit transition kind written by the workflow.
+    pub transition_kind: String,
+
+    /// When the execute step was recorded.
+    pub executed_at: Timestamp,
+
+    /// Human execution note for the audit trail.
+    pub execution_note: Option<String>,
+
+    /// Account state after the mutation was applied.
+    pub account: Account,
+
+    /// Allowed next transitions from this execution state.
+    pub allowed_next_transitions: Vec<String>,
+}

@@ -3,7 +3,7 @@
 //! Split from `admin/v1/accounts.rs`. The execute step applies mutations via
 //! `services::user_admin`; proposals are persisted before approval and
 //! execution, with each transition recorded in the signed admin audit trail.
-use arkret_canonical::{Timestamp, canonical_json_bytes};
+use arkret_canonical::canonical_json_bytes;
 use coauth_admin_types::{
     AccountRiskActionApprovalOutcome, AccountRiskActionApprovalRequestBody,
     AccountRiskActionCurrentOutcome, AccountRiskActionExecuteRequestBody,
@@ -32,55 +32,8 @@ use crate::{AppError, JsonResult};
 
 pub(in crate::handlers::admin::v1) mod native_approval;
 
-#[derive(Serialize)]
-#[cfg_attr(
-    feature = "openapi",
-    derive(schemars::JsonSchema, salvo::oapi::ToSchema)
-)]
-pub struct AccountRiskActionExecuteOutcome {
-    /// Stable persisted state-record identifier for this risk-action state
-    /// machine.
-    state_record_id: String,
-
-    /// Proposal identifier being executed.
-    proposal_id: String,
-
-    /// Account targeted by the proposal.
-    account_id: String,
-
-    /// Executed action.
-    action: String,
-
-    /// Optional ticket or incident reference.
-    ticket: Option<String>,
-
-    /// Previous lifecycle state before this transition.
-    previous_state: String,
-
-    /// Execution state reported by the workflow.
-    execution_state: String,
-
-    /// Account mutation kind performed by the controlled executor.
-    mutation_kind: String,
-
-    /// Monotonic state-machine revision.
-    state_revision: u64,
-
-    /// Explicit transition kind written by the workflow.
-    transition_kind: String,
-
-    /// When the execute step was recorded.
-    executed_at: Timestamp,
-
-    /// Human execution note for the audit trail.
-    execution_note: Option<String>,
-
-    /// Account state after the mutation was applied.
-    account: SingleOutcome<super::AccountRecord>,
-
-    /// Allowed next transitions from this execution state.
-    allowed_next_transitions: Vec<String>,
-}
+type AccountRiskActionExecuteOutcome =
+    coauth_admin_types::AccountRiskActionExecuteOutcome<SingleOutcome<super::AccountRecord>>;
 
 // `impl Resource for AccountRiskActionCurrentOutcome` lives next to the
 // type in `coauth_admin_types::risk_action` — both moved together to
