@@ -7,7 +7,7 @@
 use arkret_wire::{ConsentScope, DidCoreId};
 use coauth_config::ArkretConfig;
 use coauth_data::admin_invite_review::EnqueueAdminInviteReview;
-use coauth_data::audit::{AdminOperation, NewAdminOperationLog};
+use coauth_data::audit::AdminOperation;
 use coauth_data::{BoxClock, BoxRepository};
 use rand::distributions::{Alphanumeric, DistString};
 use salvo::prelude::*;
@@ -57,7 +57,10 @@ pub async fn add_account(
     } = call_context;
     let mut rng = crate::handlers::account::make_rng();
     let station = depot.station()?;
-    let parameters: AddRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let parameters: AddRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     // Validate the handle before any repository lookup: the existence query
     // normalizes the localpart through the SDK PRECIS profile, so an invalid
@@ -91,7 +94,8 @@ pub async fn add_account(
     // Admin creation persists only the service account. Principal identity
     // onboarding remains a separate client-signed flow.
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -255,20 +259,14 @@ pub async fn evaluate_batch_invite_gate(
 /// helper — no consent gate, no JSON parsing, no audit-log assumptions
 /// about the call-site.
 ///
-/// `admin_user_id` is the Ulid of the admin who *initiated* the action
-/// (the audit log slot for "who" — for the resolve-review path this
-/// is the operator approving the queue row, *not* the original
-/// requesting admin whose request needed review). When `None`, no admin op is
-/// recorded (matches the pre-round-21 behaviour for unauthenticated
-/// internal call-sites).
-///
 /// The caller is responsible for `repo.save()` after this returns.
 pub async fn mint_registration_tokens(
     repo: &mut BoxRepository,
     clock: &BoxClock,
     rng: &mut coauth_data::BoxRng,
     parameters: &MintRegistrationTokensParams,
-    admin_user_id: Option<ulid::Ulid>,
+    admin_user: Option<&coauth_data::User>,
+    audit: &crate::handlers::admin::audit_helper::RequestAudit,
 ) -> Result<Vec<SingleOutcome<UserRegistrationToken>>, AppError> {
     parameters.validate()?;
 
@@ -285,21 +283,18 @@ pub async fn mint_registration_tokens(
             .add(rng, clock, token_string, parameters.usage_limit, expires_at)
             .await?;
 
-        if let Some(admin_id) = admin_user_id {
-            repo.audit()
-                .add_admin_operation(
-                    rng,
-                    clock,
-                    NewAdminOperationLog::new(
-                        admin_id,
-                        AdminOperation::RegistrationTokenCreated,
-                        "registration_token",
-                        serde_json::json!({}),
-                    )
-                    .with_resource_id(registration_token.id),
-                )
-                .await?;
-        }
+        crate::handlers::admin::audit_helper::record_admin_operation_signed(
+            audit,
+            repo,
+            rng,
+            clock,
+            admin_user,
+            AdminOperation::RegistrationTokenCreated,
+            "registration_token",
+            Some(registration_token.id),
+            serde_json::json!({}),
+        )
+        .await?;
 
         let model = crate::handlers::admin::model::to_user_registration_token(
             registration_token,
@@ -324,7 +319,10 @@ pub async fn batch_invite(
         ..
     } = call_context;
     let mut rng = crate::handlers::account::make_rng();
-    let parameters: BatchInviteRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let parameters: BatchInviteRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let mint_params = MintRegistrationTokensParams {
         count: parameters.count,
@@ -413,7 +411,8 @@ pub async fn batch_invite(
         &clock,
         &mut rng,
         &mint_params,
-        admin_user.as_ref().map(|u| u.id),
+        admin_user.as_ref(),
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
     )
     .await?;
 

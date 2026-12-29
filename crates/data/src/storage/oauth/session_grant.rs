@@ -439,6 +439,15 @@ repository_impl! {
             clock: &dyn Clock,
             audience_id: &DidCoreId,
         ) -> Result<usize, Self::Error>;
+        /// Revoke all live credentials issued under this local account.
+        async fn revoke_local_account(&mut self, clock: &dyn Clock, account: Ulid) -> Result<usize,Self::Error>;
+
+        /// Inventory groups devices by their local owner, even after cleanup.
+        async fn device_inventory(&mut self, account: Option<Ulid>, now: Timestamp) -> Result<Vec<DeviceInventoryRow>,Self::Error>;
+
+        /// Record the administrative revocation independently of token TTL.
+        async fn revoke_device(&mut self, account: Option<Ulid>, device: &str, now: Timestamp) -> Result<usize,Self::Error>;
+
 
         /// Delete session grants whose `expires_at` is strictly before `until`.
         ///
@@ -461,4 +470,17 @@ repository_impl! {
             limit: usize,
         ) -> Result<(usize, Option<Timestamp>), Self::Error>;
     }
+}
+
+/// Device registration and revocation state visible to the account inventory.
+#[derive(Debug, Clone)]
+pub struct DeviceInventoryRow {
+    /// Registered device identifier.
+    pub device_id: String,
+    /// Account owning the device.
+    pub account_id: String,
+    /// Time of device registration.
+    pub registered_at: Timestamp,
+    /// Time of revocation, if revoked.
+    pub revoked_at: Option<Timestamp>,
 }

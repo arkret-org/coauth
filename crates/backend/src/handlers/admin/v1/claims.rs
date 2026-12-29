@@ -6,13 +6,12 @@ use coauth_data::account_claims::{
     AccountClaimFilter, AccountClaimRecord as StoredClaimRecord, AccountClaimStatus,
     AccountClaimsError, IssueAccountClaim,
 };
-use coauth_data::audit::AdminOperation;
 use salvo::prelude::*;
 use serde::{Deserialize, Serialize};
 use ulid::Ulid;
 
 use crate::handlers::admin::CreatedJson;
-use crate::handlers::admin::audit_helper::record_admin_operation;
+use crate::handlers::admin::audit_helper::{GovernanceOperation, record_admin_operation_signed};
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
@@ -186,7 +185,10 @@ pub async fn issue_claim(req: &mut Request, depot: &Depot) -> CreatedJsonResult<
         ..
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
-    let body: IssueClaimRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: IssueClaimRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let now = clock.now();
     let claim_kind = require_non_empty(body.claim_kind, "claim_kind")?;
@@ -220,12 +222,13 @@ pub async fn issue_claim(req: &mut Request, depot: &Depot) -> CreatedJsonResult<
         .await
         .map_err(map_claim_service_error)?;
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
         admin_user.as_ref(),
-        AdminOperation::Other("account_claim.issue".to_owned()),
+        GovernanceOperation::AccountClaimIssued.into(),
         "account_claim",
         Some(record.id),
         serde_json::json!({
@@ -288,7 +291,10 @@ pub async fn revoke_claim(req: &mut Request, depot: &Depot) -> JsonResult<ClaimR
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
     let id = extract_ulid_param(req)?;
-    let body: RevokeClaimRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: RevokeClaimRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     let reason = require_non_empty(body.reason, "reason")?;
     let claim_service = depot.account_claims_service()?;
     let now = clock.now();
@@ -299,12 +305,13 @@ pub async fn revoke_claim(req: &mut Request, depot: &Depot) -> JsonResult<ClaimR
         .map_err(map_claim_service_error)?
         .ok_or_else(|| AppError::not_found(format!("Claim ID {id} not found")))?;
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
         admin_user.as_ref(),
-        AdminOperation::Other("account_claim.revoke".to_owned()),
+        GovernanceOperation::AccountClaimRevoked.into(),
         "account_claim",
         Some(record.id),
         serde_json::json!({

@@ -1,22 +1,16 @@
 //! PostgreSQL persistence for risk action proposals.
-use std::sync::Arc;
 
 use arkret_canonical::Timestamp;
 use async_trait::async_trait;
 use coauth_data::risk_action_proposals::*;
 use diesel::QueryableByName;
 use diesel::sql_types::{Int4, Jsonb, Nullable, Text, Timestamptz, Uuid as DieselUuid};
-use diesel_async::pooled_connection::deadpool::{Object as PooledConnection, Pool as DieselPool};
-use diesel_async::{AsyncPgConnection, SimpleAsyncConnection as _};
 use horme::{OptionalExtension as _, RunQueryDsl as _};
 use serde_json::Value;
 use ulid::Ulid;
 use uuid::Uuid;
 
-/// PostgreSQL-backed implementation.
-struct PgRiskActionProposalsService {
-    pool: DieselPool<AsyncPgConnection>,
-}
+pub(crate) struct PgRiskActionProposalsRepository<'a>(pub(crate) &'a mut crate::pool::PgConnection);
 
 #[derive(Debug, QueryableByName)]
 struct ProposalRow {
@@ -73,72 +67,14 @@ impl ProposalRow {
     }
 }
 
-impl PgRiskActionProposalsService {
-    fn new(pool: DieselPool<AsyncPgConnection>) -> Self {
-        Self { pool }
-    }
-}
-
-/// Single-connection PostgreSQL transaction guard for `approve` and `cancel`.
-///
-/// Uncommitted connections are evicted from the deadpool via `Object::take` on
-/// drop so an early error or cancellation never leaks an open transaction back
-/// into the pool.
-struct ProposalTx(Option<PooledConnection<AsyncPgConnection>>);
-
-impl horme::GetConnection for ProposalTx {
-    type Connection = AsyncPgConnection;
-    type Lease<'a> = &'a mut AsyncPgConnection;
-
-    async fn get_mut_conn(&mut self) -> horme::Result<Self::Lease<'_>> {
-        Ok(self.0.as_mut().expect("active proposal transaction"))
-    }
-}
-
-impl Drop for ProposalTx {
-    fn drop(&mut self) {
-        if let Some(conn) = self.0.take() {
-            drop(PooledConnection::take(conn));
-        }
-    }
-}
-
-impl ProposalTx {
-    async fn begin(pool: &DieselPool<AsyncPgConnection>) -> Result<Self, RiskActionProposalsError> {
-        let conn = crate::pool::get_connection(pool)
-            .await
-            .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
-        let mut tx = Self(Some(conn));
-        tx.0.as_mut()
-            .expect("new proposal transaction")
-            .batch_execute("BEGIN")
-            .await
-            .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
-        Ok(tx)
-    }
-
-    async fn commit(mut self) -> Result<(), RiskActionProposalsError> {
-        self.0
-            .as_mut()
-            .expect("active proposal transaction")
-            .batch_execute("COMMIT")
-            .await
-            .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
-        // Only a confirmed COMMIT may return the connection to the pool.
-        drop(self.0.take());
-        Ok(())
-    }
-}
-
 #[async_trait]
-impl RiskActionProposalsService for PgRiskActionProposalsService {
+impl RiskActionProposalsRepository for PgRiskActionProposalsRepository<'_> {
     async fn create(
-        &self,
+        &mut self,
         input: CreateProposal,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
         let id = Uuid::now_v7();
         let required = i32::try_from(input.required_approvals.max(1)).unwrap_or(1);
-        let mut conn = crate::pool::queries(&self.pool);
         let row = diesel::sql_query(
             r"
             INSERT INTO risk_action_proposals (
@@ -161,7 +97,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .bind::<Nullable<Text>, _>(input.ticket)
         .bind::<Int4, _>(required)
         .bind::<Timestamptz, _>(input.now)
-        .get_result::<ProposalRow>(&mut conn)
+        .get_result::<ProposalRow>(self.0)
         .await
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
 
@@ -169,10 +105,9 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
     }
 
     async fn get(
-        &self,
+        &mut self,
         id: Ulid,
     ) -> Result<Option<RiskActionProposalRecord>, RiskActionProposalsError> {
-        let mut conn = crate::pool::queries(&self.pool);
         let row = diesel::sql_query(
             r"
             SELECT id, account_id, action, proposer_id, reason, ticket,
@@ -183,7 +118,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
             ",
         )
         .bind::<DieselUuid, _>(Uuid::from(id))
-        .get_results::<ProposalRow>(&mut conn)
+        .get_results::<ProposalRow>(self.0)
         .await
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         row.into_iter()
@@ -193,10 +128,9 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
     }
 
     async fn list_for_account(
-        &self,
+        &mut self,
         account_id: Ulid,
     ) -> Result<Vec<RiskActionProposalRecord>, RiskActionProposalsError> {
-        let mut conn = crate::pool::queries(&self.pool);
         let rows = diesel::sql_query(
             r"
             SELECT id, account_id, action, proposer_id, reason, ticket,
@@ -204,23 +138,22 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
                    created_at, updated_at, approved_at, executed_at, cancelled_at
             FROM risk_action_proposals
             WHERE account_id = $1
-            ORDER BY created_at DESC, id DESC
+            ORDER BY updated_at DESC, id DESC
             LIMIT 200
             ",
         )
         .bind::<DieselUuid, _>(Uuid::from(account_id))
-        .get_results::<ProposalRow>(&mut conn)
+        .get_results::<ProposalRow>(self.0)
         .await
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         rows.into_iter().map(ProposalRow::try_into_record).collect()
     }
 
     async fn approve(
-        &self,
+        &mut self,
         id: Ulid,
         proof: ApprovalProof,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
-        let mut tx = ProposalTx::begin(&self.pool).await?;
         let existing = diesel::sql_query(
             r"
             SELECT
@@ -233,7 +166,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
             ",
         )
         .bind::<DieselUuid, _>(Uuid::from(id))
-        .get_result::<ProposalRow>(&mut tx)
+        .get_result::<ProposalRow>(self.0)
         .await
         .optional()
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?
@@ -244,6 +177,9 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
             return Err(RiskActionProposalsError::NotDraft);
         }
 
+        if existing.proposer_id == proof.admin_id {
+            return Err(RiskActionProposalsError::SelfApproval);
+        }
         if existing
             .approval_proofs
             .iter()
@@ -288,20 +224,17 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         .bind::<Text, _>(new_state.as_str())
         .bind::<Nullable<Timestamptz>, _>(approved_at)
         .bind::<Timestamptz, _>(proof.recorded_at)
-        .get_result::<ProposalRow>(&mut tx)
+        .get_result::<ProposalRow>(self.0)
         .await
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
-        tx.commit().await?;
         row.try_into_record()
     }
 
     async fn mark_executed(
-        &self,
+        &mut self,
         id: Ulid,
         executed_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
-        let mut conn = crate::pool::queries(&self.pool);
-
         // Atomic compare-and-set: only the `approved` row transitions to
         // `executed`, and PostgreSQL serialises concurrent UPDATEs on the same
         // row. Exactly one of N concurrent callers carrying the same approved
@@ -323,7 +256,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         )
         .bind::<DieselUuid, _>(Uuid::from(id))
         .bind::<Timestamptz, _>(executed_at)
-        .get_result::<ProposalRow>(&mut conn)
+        .get_result::<ProposalRow>(self.0)
         .await
         .optional()
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
@@ -356,11 +289,10 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
     }
 
     async fn cancel(
-        &self,
+        &mut self,
         id: Ulid,
         cancelled_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError> {
-        let mut tx = ProposalTx::begin(&self.pool).await?;
         let existing = diesel::sql_query(
             r"
             SELECT
@@ -373,7 +305,7 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
             ",
         )
         .bind::<DieselUuid, _>(Uuid::from(id))
-        .get_result::<ProposalRow>(&mut tx)
+        .get_result::<ProposalRow>(self.0)
         .await
         .optional()
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?
@@ -405,96 +337,9 @@ impl RiskActionProposalsService for PgRiskActionProposalsService {
         )
         .bind::<DieselUuid, _>(Uuid::from(id))
         .bind::<Timestamptz, _>(cancelled_at)
-        .get_result::<ProposalRow>(&mut tx)
+        .get_result::<ProposalRow>(self.0)
         .await
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
-        tx.commit().await?;
         row.try_into_record()
-    }
-}
-
-/// Builds a Pg-backed proposals service.
-#[must_use]
-pub fn risk_action_proposals_service(
-    pool: DieselPool<AsyncPgConnection>,
-) -> RiskActionProposalsServiceHandle {
-    Arc::new(PgRiskActionProposalsService::new(pool))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn cancelled_commit_evicts_connection_and_success_reuses_it() {
-        let Some(pool) = crate::test_utils::setup_test_pool().await else {
-            return;
-        };
-        let tx = ProposalTx::begin(&pool).await.unwrap();
-        tx.commit().await.unwrap();
-        assert_eq!(pool.status().available, 1);
-
-        let mut tx = ProposalTx::begin(&pool).await.unwrap();
-        tx.0.as_mut()
-            .unwrap()
-            .batch_execute(
-                "CREATE TEMP TABLE deferred_probe (id integer);
-             CREATE FUNCTION pg_temp.wait_at_commit() RETURNS trigger LANGUAGE plpgsql AS
-             $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$;
-             CREATE CONSTRAINT TRIGGER delayed_commit AFTER INSERT ON deferred_probe
-             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION pg_temp.wait_at_commit();
-             INSERT INTO deferred_probe VALUES (1);",
-            )
-            .await
-            .unwrap();
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(50), tx.commit())
-                .await
-                .is_err()
-        );
-        assert_eq!(pool.status().size, 0);
-        ProposalTx::begin(&pool)
-            .await
-            .unwrap()
-            .commit()
-            .await
-            .unwrap();
-        assert_eq!(pool.status().available, 1);
-    }
-
-    #[test]
-    fn high_risk_actions_are_classified_correctly() {
-        assert!(is_high_risk_action("disable"));
-        assert!(is_high_risk_action("erase"));
-        assert!(is_high_risk_action("reset_recovery"));
-        assert!(!is_high_risk_action("lock"));
-        // Folded in from the removed immediate `users/{id}/risk-action`
-        // endpoint: low-risk tier, single approval.
-        assert!(!is_high_risk_action("force_password_reset"));
-        assert!(!is_high_risk_action("terminate_sessions"));
-        assert!(!is_high_risk_action("unknown"));
-    }
-
-    #[test]
-    fn required_approvals_uses_threshold_for_high_risk() {
-        assert_eq!(required_approvals_for("disable", 2), 2);
-        assert_eq!(required_approvals_for("erase", 3), 3);
-        assert_eq!(required_approvals_for("lock", 5), 1);
-        // Threshold of 0 is clamped to 1
-        assert_eq!(required_approvals_for("disable", 0), 1);
-    }
-
-    #[test]
-    fn proposal_state_round_trips() {
-        for s in [
-            ProposalState::Draft,
-            ProposalState::Approved,
-            ProposalState::Executed,
-            ProposalState::Cancelled,
-            ProposalState::Rejected,
-        ] {
-            assert_eq!(ProposalState::parse(s.as_str()), Some(s));
-        }
-        assert_eq!(ProposalState::parse("garbage"), None);
     }
 }

@@ -55,7 +55,8 @@ pub async fn finish_session(
         .finish(&clock, browser_session)
         .await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

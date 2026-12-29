@@ -11,7 +11,7 @@ use rustls::ServerConfig;
 use salvo::prelude::*;
 use salvo::serve_static::StaticDir;
 
-use crate::app_state::{AppState, inject_app_state};
+use crate::app_state::{AppState, RequestServices};
 use crate::listener::unix_or_tcp::UnixOrTcpListener;
 
 mod middleware;
@@ -128,8 +128,8 @@ pub fn build_router(
     // even when a prefix introduces another router level.
     router = router
         .hoop(prefix)
-        .hoop(InjectAppState(state.clone()))
-        .hoop(StationTrustGate(state))
+        .hoop(InjectAppState(std::sync::Arc::new(state.clone())))
+        .hoop(StationTrustGate(state.clone()))
         .hoop(salvo::http::request::SecureMaxSize::new(max_body_bytes));
 
     if let Some(duration) = request_timeout {
@@ -138,7 +138,7 @@ pub fn build_router(
 
     router
         .hoop(arkret_request_id_middleware)
-        .hoop(inject_app_state)
+        .hoop(RequestServices::new(state))
         .hoop(security_headers_middleware)
         .hoop(log_response_middleware)
         .hoop(tracing_middleware)

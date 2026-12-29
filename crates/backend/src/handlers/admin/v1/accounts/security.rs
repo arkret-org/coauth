@@ -20,21 +20,7 @@ use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
-use crate::services::station_trust::owning_station_did_for;
 use crate::{AppError, AppResult};
-
-fn audit_signing_context(
-    depot: &Depot,
-) -> Result<(coauth_keyring::Keyring, arkret_identifiers::Did, bool), AppError> {
-    let keyring = depot.keyring()?;
-    let arkret_config = depot.arkret_config()?;
-    let service_did = owning_station_did_for(&arkret_config);
-    Ok((
-        keyring,
-        service_did,
-        arkret_config.audit_signature_fail_closed,
-    ))
-}
 
 /// # JSON payload for the `POST /_coauth/admin/accounts/:id/set-password` endpoint
 #[derive(Deserialize)]
@@ -71,7 +57,10 @@ pub async fn set_password(req: &mut Request, depot: &Depot) -> AppResult<StatusC
     let id = extract_ulid_param(req)?;
     let mut rng = crate::handlers::account::make_rng();
     let password_manager = depot.password_manager()?;
-    let parameters: SetPasswordRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let parameters: SetPasswordRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
     let password = Zeroizing::new(parameters.password);
     let skip_password_check = parameters.skip_password_check.unwrap_or(false);
 
@@ -93,6 +82,7 @@ pub async fn set_password(req: &mut Request, depot: &Depot) -> AppResult<StatusC
     if !skip_password_check
         && !password_manager
             .is_password_complex_enough(&password)
+            .await
             .unwrap_or(false)
     {
         return Err(AppError::bad_request("Password is too weak"));
@@ -115,14 +105,11 @@ pub async fn set_password(req: &mut Request, depot: &Depot) -> AppResult<StatusC
         .add(&mut rng, &clock, &user, version, hashed_password)
         .await?;
 
-    let (keyring, service_id, audit_fail_closed) = audit_signing_context(depot)?;
     record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
-        &keyring,
-        &service_id,
-        audit_fail_closed,
         admin_user.as_ref(),
         AdminOperation::UserPasswordSet,
         "account",

@@ -149,6 +149,7 @@ fn register_all_handlers(w: &mut QueueWorker) {
     w.register_handler::<queue::CleanupFinishedOAuthSessionsJob>();
     w.register_handler::<queue::CleanupFinishedUserSessionsJob>();
     w.register_handler::<queue::CleanupExpiredSessionGrantsJob>();
+    w.register_handler::<queue::PruneAuthenticationStateJob>();
 
     // Grant & device-code cleanup
     w.register_handler::<queue::CleanupOAuthAuthorizationGrantsJob>();
@@ -196,108 +197,115 @@ fn register_all_handlers(w: &mut QueueWorker) {
 
 // ── Recurring schedules ─────────────────────────────────────────────────
 
-/// Set up every cron-driven recurring job.
+/// Set up every UTC recurring job.
 ///
 /// Schedules are deliberately spread across the hour in ~5-minute increments
 /// to keep database load even.
-fn attach_recurring_schedules(w: &mut QueueWorker) -> Result<(), QueueRunnerError> {
+fn attach_recurring_schedules(w: &mut QueueWorker) {
     use coauth_data::queue;
+    use new_queue::Schedule;
 
     // -- High-frequency: notification delivery (every minute) -------------
     w.add_schedule(
         "process-notification-deliveries",
-        "15 * * * * *".parse()?,
+        Schedule::EveryMinuteAt15,
         queue::ProcessNotificationDeliveriesJob::default(),
     );
 
     // -- Hourly token cleanup (minutes 0, 5) ------------------------------
     w.add_schedule(
         "cleanup-revoked-oauth-access-tokens",
-        "0 0 * * * *".parse()?,
+        Schedule::HourlyAt(0),
         queue::CleanupRevokedOAuthAccessTokensJob,
     );
     w.add_schedule(
         "cleanup-revoked-oauth-refresh-tokens",
-        "0 5 * * * *".parse()?,
+        Schedule::HourlyAt(5),
         queue::CleanupRevokedOAuthRefreshTokensJob,
     );
     w.add_schedule(
         "cleanup-consumed-oauth-refresh-tokens",
-        "0 5 * * * *".parse()?,
+        Schedule::HourlyAt(5),
         queue::CleanupConsumedOAuthRefreshTokensJob,
     );
 
     // -- Hourly session cleanup (minutes 15-25) ---------------------------
     w.add_schedule(
         "cleanup-finished-oauth-sessions",
-        "0 15 * * * *".parse()?,
+        Schedule::HourlyAt(15),
         queue::CleanupFinishedOAuthSessionsJob,
     );
     w.add_schedule(
         "cleanup-finished-user-sessions",
-        "0 20 * * * *".parse()?,
+        Schedule::HourlyAt(20),
         queue::CleanupFinishedUserSessionsJob,
     );
     w.add_schedule(
         "cleanup-inactive-oauth-session-ips",
-        "0 25 * * * *".parse()?,
+        Schedule::HourlyAt(25),
         queue::CleanupInactiveOAuthSessionIpsJob,
     );
     w.add_schedule(
         "cleanup-inactive-user-session-ips",
-        "0 25 * * * *".parse()?,
+        Schedule::HourlyAt(25),
         queue::CleanupInactiveUserSessionIpsJob,
     );
     w.add_schedule(
         "cleanup-expired-session-grants",
         // Hourly at minute 27, just ahead of the auth-grant slot.
-        "0 27 * * * *".parse()?,
+        Schedule::HourlyAt(27),
         queue::CleanupExpiredSessionGrantsJob,
+    );
+
+    w.add_schedule(
+        "prune-authentication-state",
+        Schedule::EveryFiveMinutes,
+        queue::PruneAuthenticationStateJob,
     );
 
     // -- Hourly grant cleanup (minutes 30-35) -----------------------------
     w.add_schedule(
         "cleanup-oauth-authorization-grants",
-        "0 30 * * * *".parse()?,
+        Schedule::HourlyAt(30),
         queue::CleanupOAuthAuthorizationGrantsJob,
     );
     w.add_schedule(
         "cleanup-oauth-device-code-grants",
-        "0 35 * * * *".parse()?,
+        Schedule::HourlyAt(35),
         queue::CleanupOAuthDeviceCodeGrantsJob,
     );
 
     // -- Hourly upstream OAuth cleanup (minute 40) ------------------------
     w.add_schedule(
         "cleanup-upstream-oauth-sessions",
-        "0 40 * * * *".parse()?,
+        Schedule::HourlyAt(40),
         queue::CleanupUpstreamOAuthSessionsJob,
     );
     w.add_schedule(
         "cleanup-upstream-oauth-links",
-        "0 40 * * * *".parse()?,
+        Schedule::HourlyAt(40),
         queue::CleanupUpstreamOAuthLinksJob,
     );
 
     // -- Hourly user-related cleanup (minutes 45-55) ----------------------
     w.add_schedule(
         "cleanup-user-registrations",
-        "0 45 * * * *".parse()?,
+        Schedule::HourlyAt(45),
         queue::CleanupUserRegistrationsJob,
     );
     w.add_schedule(
         "cleanup-user-recovery-sessions",
-        "0 50 * * * *".parse()?,
+        Schedule::HourlyAt(50),
         queue::CleanupUserRecoverySessionsJob,
     );
     w.add_schedule(
         "cleanup-user-email-authentications",
-        "0 50 * * * *".parse()?,
+        Schedule::HourlyAt(50),
         queue::CleanupUserEmailAuthenticationsJob,
     );
     w.add_schedule(
         "cleanup-queue-jobs",
-        "0 55 * * * *".parse()?,
+        Schedule::HourlyAt(55),
         queue::CleanupQueueJobsJob,
     );
 
@@ -305,23 +313,21 @@ fn attach_recurring_schedules(w: &mut QueueWorker) -> Result<(), QueueRunnerErro
     w.add_schedule(
         "cleanup-expired-oauth-access-tokens",
         // Every 4 hours at minute 5
-        "0 5 */4 * * *".parse()?,
+        Schedule::FourHourlyAt05,
         queue::CleanupExpiredOAuthAccessTokensJob,
     );
     w.add_schedule(
         "expire-inactive-sessions",
         // Every 15 minutes at second 30
-        "30 */15 * * * *".parse()?,
+        Schedule::QuarterHourlyAt30,
         queue::ExpireInactiveSessionsJob,
     );
     w.add_schedule(
         "prune-stale-policy-data",
         // Once a day at 02:00
-        "0 0 2 * * *".parse()?,
+        Schedule::DailyAt02,
         queue::PruneStalePolicyDataJob,
     );
-
-    Ok(())
 }
 
 // ── Public entry points ─────────────────────────────────────────────────
@@ -392,7 +398,7 @@ async fn build_worker(
     let mut worker = QueueWorker::new(shared, cancellation_token).await?;
 
     register_all_handlers(&mut worker);
-    attach_recurring_schedules(&mut worker)?;
+    attach_recurring_schedules(&mut worker);
 
     Ok(worker)
 }

@@ -25,7 +25,6 @@
 //! still served by [`crate::handlers::oauth::registration`].
 
 use arkret_canonical::Timestamp;
-use coauth_data::audit::AdminOperation;
 use coauth_data::oauth::{LOOPBACK_HOSTS, OAuthClientRepository};
 use coauth_iana::oauth::OAuthClientAuthenticationMethod;
 use coauth_oauth_types::requests::GrantType;
@@ -35,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::handlers::admin::CreatedJson;
-use crate::handlers::admin::audit_helper::record_admin_operation;
+use crate::handlers::admin::audit_helper::{GovernanceOperation, record_admin_operation_signed};
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
@@ -235,8 +234,10 @@ pub async fn register(
     req: &mut Request,
     depot: &Depot,
 ) -> CreatedJsonResult<AdminClientRegistrationOutcome> {
-    let body: AdminClientRegistrationRequestBody =
-        req.parse_json().await.map_err(AppError::internal)?;
+    let body: AdminClientRegistrationRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let authentication_method = parse_auth_method(body.token_endpoint_auth_method.as_deref())?;
 
@@ -303,12 +304,13 @@ pub async fn register(
         )
         .await?;
 
-    record_admin_operation(
+    record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
         admin_user.as_ref(),
-        AdminOperation::Other("oauth_client.register".to_owned()),
+        GovernanceOperation::ClientRegistered.into(),
         "oauth_client",
         Some(client.id),
         serde_json::json!({

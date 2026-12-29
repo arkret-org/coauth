@@ -272,9 +272,6 @@ pub trait DepotExt {
     fn risk_action_state_service(
         &self,
     ) -> Result<crate::services::risk_action_state::RiskActionStateServiceHandle, RouteError>;
-    fn risk_action_proposals_service(
-        &self,
-    ) -> Result<coauth_data::risk_action_proposals::RiskActionProposalsServiceHandle, RouteError>;
     fn account_claims_service(
         &self,
     ) -> Result<coauth_data::account_claims::AccountClaimsServiceHandle, RouteError>;
@@ -402,13 +399,6 @@ impl DepotExt for Depot {
         &self,
     ) -> Result<crate::services::risk_action_state::RiskActionStateServiceHandle, RouteError> {
         depot_get(self, "risk_action_state_service")
-    }
-
-    fn risk_action_proposals_service(
-        &self,
-    ) -> Result<coauth_data::risk_action_proposals::RiskActionProposalsServiceHandle, RouteError>
-    {
-        depot_get(self, "risk_action_proposals_service")
     }
 
     fn account_claims_service(

@@ -41,12 +41,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
 
     #[tracing::instrument(name = "db.dpop_replay.consume_jti", skip_all, err)]
     async fn consume_jti(&mut self, parameters: NewDpopJtiReplay) -> Result<bool, Self::Error> {
-        diesel::delete(
-            dpop_jti_replay::table.filter(dpop_jti_replay::expires_at.le(parameters.seen_at)),
-        )
-        .execute(self.conn)
-        .await?;
-
         let row = InsertableDpopJtiReplay {
             jti_digest: parameters.jti_digest,
             seen_at: parameters.seen_at,
@@ -54,13 +48,29 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             created_at: parameters.seen_at,
         };
 
+        use diesel::query_dsl::methods::FilterDsl as _;
         let inserted = diesel::insert_into(dpop_jti_replay::table)
             .values(&row)
             .on_conflict(dpop_jti_replay::jti_digest)
-            .do_nothing()
+            .do_update()
+            .set((
+                dpop_jti_replay::seen_at.eq(row.seen_at),
+                dpop_jti_replay::expires_at.eq(row.expires_at),
+                dpop_jti_replay::created_at.eq(row.created_at),
+            ))
+            .filter(dpop_jti_replay::expires_at.le(row.seen_at))
             .execute(self.conn)
             .await?;
 
         Ok(inserted == 1)
+    }
+
+    async fn prune_expired(&mut self, now: Timestamp) -> Result<usize, Self::Error> {
+        Ok(diesel::delete(diesel::QueryDsl::filter(
+            dpop_jti_replay::table,
+            dpop_jti_replay::expires_at.le(now),
+        ))
+        .execute(self.conn)
+        .await?)
     }
 }

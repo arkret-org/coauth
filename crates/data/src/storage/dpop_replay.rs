@@ -21,6 +21,9 @@ repository_impl! {
         /// Backend error type.
         type Error;
 
+        /// Remove expired replay records and return the number removed.
+        async fn prune_expired(&mut self, now: Timestamp) -> Result<usize, Self::Error>;
+
         /// Atomically consume a DPoP `jti`. Returns `true` when the insert won
         /// the single-use race and `false` when the digest already exists inside
         /// the replay window.

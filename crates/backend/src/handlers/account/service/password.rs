@@ -92,6 +92,7 @@ pub async fn change_password(
 
     if !password_manager
         .is_password_complex_enough(&new_password)
+        .await
         .map_err(|e| ChangePasswordError::Password(e.into()))?
     {
         return Err(ChangePasswordError::PasswordTooWeak);

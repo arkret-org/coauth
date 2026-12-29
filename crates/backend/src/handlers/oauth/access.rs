@@ -388,7 +388,7 @@ pub async fn submit_device_consent(
 ) -> Result<DeviceConsentStatus, OAuthAccessError> {
     let grant = repo
         .oauth_device_code_grant()
-        .lookup(grant_id)
+        .lookup_for_update(grant_id)
         .await?
         .ok_or(OAuthAccessError::NotFound)?;
 

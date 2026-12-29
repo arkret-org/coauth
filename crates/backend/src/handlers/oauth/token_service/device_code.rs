@@ -48,7 +48,7 @@ pub async fn exchange_device_code(
 
     let grant = if let Some(grant) = repo
         .oauth_device_code_grant()
-        .find_by_device_code(&grant.device_code)
+        .find_by_device_code_for_update(&grant.device_code)
         .await?
     {
         grant

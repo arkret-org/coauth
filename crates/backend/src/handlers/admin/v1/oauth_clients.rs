@@ -203,7 +203,10 @@ pub async fn replace_localized_metadata(
         )));
     }
 
-    let body: LocalizedMetadataPayload = req.parse_json().await.map_err(AppError::internal)?;
+    let body: LocalizedMetadataPayload = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let metadata = body.into_domain().map_err(|err| {
         AppError::bad_request(format!(
@@ -218,7 +221,8 @@ pub async fn replace_localized_metadata(
         .replace_localized_metadata(client_id, &metadata)
         .await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

@@ -61,7 +61,10 @@ pub async fn add_link(
         ..
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
-    let body: AddRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: AddRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     // Resolve the target user
     let owner = repo
@@ -103,7 +106,8 @@ pub async fn add_link(
             .await?;
         entry.user_id = Some(owner.id);
 
-        crate::handlers::admin::audit_helper::record_admin_operation(
+        crate::handlers::admin::audit_helper::record_admin_operation_signed(
+            &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
             &mut repo,
             &mut rng,
             &*clock,
@@ -145,7 +149,8 @@ pub async fn add_link(
         .await?;
     entry.user_id = Some(owner.id);
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -195,7 +200,8 @@ pub async fn delete_link(req: &mut Request, depot: &Depot) -> AppResult<StatusCo
 
     repo.upstream_oauth_link().remove(&clock, entry).await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -403,6 +409,7 @@ pub async fn update_link(
         .map_err(|error| AppError::bad_request(error.to_string()))?;
 
     let link = crate::services::user_admin::patch_upstream_oauth_link(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

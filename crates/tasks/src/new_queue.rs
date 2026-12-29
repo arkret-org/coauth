@@ -1,9 +1,9 @@
 use arkret_canonical::Timestamp;
 use coauth_data::queue::{InsertableJob, Worker};
-use jiff_cron::Schedule;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
+pub(crate) use self::leader::Schedule;
 use crate::{QueueHealth, State};
 
 mod job_types;
@@ -100,7 +100,7 @@ impl QueueWorker {
         self
     }
 
-    /// Add a cron schedule that the leader will evaluate each tick.
+    /// Add a recurring UTC schedule that the leader will evaluate each tick.
     pub(crate) fn add_schedule<T: InsertableJob>(
         &mut self,
         schedule_name: &'static str,

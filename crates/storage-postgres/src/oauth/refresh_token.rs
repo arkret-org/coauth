@@ -164,6 +164,41 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     }
 
     #[tracing::instrument(
+        name = "db.oauth_refresh_token.find_by_token_for_update",
+        skip_all,
+        err
+    )]
+    async fn find_by_token_for_update(
+        &mut self,
+        refresh_token: &str,
+    ) -> Result<Option<RefreshToken>, Self::Error> {
+        // Serialize the entire family before locking a member. A replay
+        // must see even a successor committed while it waited.
+        use crate::schema::oauth_sessions;
+        let session = oauth_refresh_tokens::table
+            .filter(oauth_refresh_tokens::refresh_token.eq(refresh_token))
+            .select(oauth_refresh_tokens::oauth_session_id);
+        oauth_sessions::table
+            .filter(oauth_sessions::id.eq_any(session))
+            .for_update()
+            .select(oauth_sessions::id)
+            .first::<Uuid>(self.conn)
+            .await
+            .optional()?;
+        let res = oauth_refresh_tokens::table
+            .filter(oauth_refresh_tokens::refresh_token.eq(refresh_token))
+            .for_update()
+            .select(OAuthRefreshTokenRow::as_select())
+            .first::<OAuthRefreshTokenRow>(self.conn)
+            .await
+            .optional()?;
+
+        let Some(res) = res else { return Ok(None) };
+
+        Ok(Some(res.try_into()?))
+    }
+
+    #[tracing::instrument(
         name = "db.oauth_refresh_token.add",
         skip_all,
         fields(

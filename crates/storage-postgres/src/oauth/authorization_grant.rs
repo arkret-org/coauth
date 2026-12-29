@@ -439,11 +439,16 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         grant: AuthorizationGrant,
     ) -> Result<AuthorizationGrant, Self::Error> {
         let exchanged_at = clock.now();
-        let rows_affected =
-            diesel::update(oauth_authorization_grants::table.find(Uuid::from(grant.id)))
-                .set(oauth_authorization_grants::exchanged_at.eq(Some(exchanged_at)))
-                .execute(self.conn)
-                .await?;
+        let rows_affected = diesel::update(
+            oauth_authorization_grants::table
+                .find(Uuid::from(grant.id))
+                .filter(oauth_authorization_grants::fulfilled_at.is_not_null())
+                .filter(oauth_authorization_grants::cancelled_at.is_null())
+                .filter(oauth_authorization_grants::exchanged_at.is_null()),
+        )
+        .set(oauth_authorization_grants::exchanged_at.eq(Some(exchanged_at)))
+        .execute(self.conn)
+        .await?;
 
         DatabaseError::ensure_affected_rows_usize(rows_affected, 1)?;
 

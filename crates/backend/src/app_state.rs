@@ -8,7 +8,6 @@ use coauth_principal::{ConnectorAdmin, ConnectorRegistry};
 use coauth_storage_postgres::PgRepositoryFactory;
 use coauth_storage_postgres::account_claims::account_claims_service;
 use coauth_storage_postgres::admin_invite_review::admin_invite_review_service;
-use coauth_storage_postgres::risk_action_proposals::risk_action_proposals_service;
 use coauth_templates::Templates;
 use diesel_async::AsyncPgConnection;
 use diesel_async::pooled_connection::deadpool::Pool as DieselPool;
@@ -33,7 +32,7 @@ use crate::telemetry::METER;
 /// Unlike [`MetadataCache`], the JWKS cache is not a field on [`AppState`]
 /// (which is constructed in the `coauth-cli` crate); it lives as a single
 /// lazily-initialised value here and a cheap clone (the inner map is behind an
-/// `Arc`) is injected into the depot by [`inject_app_state`]. All clones share
+/// `Arc`) is injected into the depot by [`RequestServices`]. All clones share
 /// the same underlying map, so the cache is genuinely shared across requests.
 static JWKS_CACHE: std::sync::LazyLock<JwksCache> = std::sync::LazyLock::new(JwksCache::new);
 
@@ -149,124 +148,111 @@ impl AppState {
     }
 }
 
-/// Salvo middleware that extracts [`AppState`] from the depot and fans it out
-/// into individual typed depot entries (one per component). This allows
-/// handler functions to pull only the specific dependency they need.
-#[handler]
-pub async fn inject_app_state(
-    req: &mut Request,
-    depot: &mut Depot,
-    res: &mut Response,
-    ctrl: &mut FlowCtrl,
-) {
-    // The AppState should already be in depot from the router setup
-    let state: AppState = if let Some(state) = depot.get::<AppState>("app_state").ok().cloned() {
-        state
-    } else {
-        res.status_code(StatusCode::INTERNAL_SERVER_ERROR);
-        res.render(Text::Plain("AppState not found in depot"));
-        ctrl.skip_rest();
-        return;
-    };
+/// Services with router lifetime. Only cheap handles enter the request depot.
+pub(crate) struct RequestServices {
+    state: AppState,
+    dpop: DpopVerifier,
+    risk: crate::services::risk_action_state::RiskActionStateServiceHandle,
+    claims: coauth_data::account_claims::AccountClaimsServiceHandle,
+    invites: coauth_data::admin_invite_review::AdminInviteReviewServiceHandle,
+    upstream: crate::services::upstream_oidc::UpstreamOidcServiceHandle,
+    resolver: crate::services::did_resolver::DidResolverServiceHandle,
+    webauthn: Option<crate::services::webauthn::WebauthnServiceHandle>,
+}
 
-    // Inject all components into depot with their type names as keys
-    depot.insert("pg_pool", state.repository_factory.pool().clone());
-    depot.insert(
-        "box_repository_factory",
-        state.repository_factory.clone().boxed(),
-    );
-    depot.insert("templates", state.templates.clone());
-    depot.insert("translator", state.templates.translator());
-    depot.insert("arkret_config", state.arkret_config.clone());
-    depot.insert("keyring", state.keyring.clone());
-    depot.insert("encrypter", state.encrypter.clone());
-    depot.insert("url_builder", state.url_builder.clone());
-    depot.insert("http_client", state.http_client.clone());
-    depot.insert("password_manager", state.password_manager.clone());
-    depot.insert("cookie_manager", state.cookie_manager.clone());
-    depot.insert("metadata_cache", state.metadata_cache.clone());
-    depot.insert("jwks_cache", JWKS_CACHE.clone());
-    depot.insert("site_config", state.site_config.clone());
-    depot.insert("limiter", state.limiter.clone());
-    depot.insert(
-        "dpop_verifier",
-        DpopVerifier::with_store(Arc::new(RepositoryJtiStore::new(
-            state.repository_factory.clone(),
-        ))),
-    );
-    depot.insert("policy_factory", state.policy_factory.clone());
-    depot.insert("station_admin", Arc::clone(&state.station_admin));
-    depot.insert("connector_registry", state.connector_registry.clone());
-    depot.insert("app_version", AppVersion(crate::version()));
-    depot.insert("activity_tracker", state.activity_tracker.clone());
-    depot.insert("trusted_proxies", state.trusted_proxies.clone());
-    depot.insert("frontend_script_src", state.frontend_script_src.clone());
-    depot.insert("development_mode", state.development_mode);
-    depot.insert(
-        "risk_action_state_service",
-        default_risk_action_state_service(),
-    );
-    depot.insert(
-        "risk_action_proposals_service",
-        risk_action_proposals_service(state.repository_factory.pool().clone()),
-    );
-    depot.insert(
-        "account_claims_service",
-        account_claims_service(state.repository_factory.pool().clone()),
-    );
-    depot.insert(
-        "admin_invite_review_service",
-        admin_invite_review_service(state.repository_factory.pool().clone()),
-    );
-    depot.insert("upstream_oidc_service", default_upstream_oidc_service());
-    depot.insert(
-        "did_resolver_service",
-        default_did_resolver_service_with_development_mode(
-            &state.arkret_config,
-            state.development_mode,
-        ),
-    );
-    // Purpose-aware accepted DID bindings (DID-P2-A). The handle is an `Arc`
-    // clone of a process-wide store, so a binding accepted by one request is
-    // reused by the next instead of being re-resolved.
-    depot.insert(
-        crate::services::did_binding::DEPOT_KEY,
-        crate::services::did_binding::shared_verified_did_binding_store(),
-    );
-    // Build the WebAuthn service from the current URL builder. We only
-    // insert the service if construction succeeds; a misconfigured RP
-    // origin should not bring the rest of the request pipeline down.
-    {
-        let rp_id = state.url_builder.public_hostname().to_owned();
-        let rp_origin = state.url_builder.http_base();
-        let rp_name = "Arkret";
-        match webauthn_service(
-            &rp_id,
-            &rp_origin,
-            rp_name,
-            state.repository_factory.pool().clone(),
-        ) {
-            Ok(svc) => {
-                depot.insert("webauthn_service", svc);
-            }
-            Err(err) => {
-                tracing::warn!(
-                    %err,
-                    "WebAuthn service unavailable (rp_id={rp_id}, rp_origin={rp_origin})",
-                );
-            }
+impl RequestServices {
+    pub(crate) fn new(state: AppState) -> Self {
+        let pool = state.repository_factory.pool();
+        let webauthn = webauthn_service(
+            state.url_builder.public_hostname(),
+            &state.url_builder.http_base(),
+            "Arkret",
+            pool.clone(),
+        )
+        .map_err(|err| tracing::warn!(%err,"WebAuthn service unavailable"))
+        .ok();
+        Self {
+            dpop: DpopVerifier::with_store(Arc::new(RepositoryJtiStore::new(
+                state.repository_factory.clone(),
+            ))),
+            risk: default_risk_action_state_service(),
+            claims: account_claims_service(pool.clone()),
+            invites: admin_invite_review_service(pool.clone()),
+            upstream: default_upstream_oidc_service(),
+            resolver: default_did_resolver_service_with_development_mode(
+                &state.arkret_config,
+                state.development_mode,
+            ),
+            webauthn,
+            state,
         }
     }
-    if let Some(email_webhook_service) = state.email_webhook_service.clone() {
-        depot.insert("email_webhook_service", email_webhook_service);
-    }
+}
 
-    ctrl.call_next(req, depot, res).await;
+#[salvo::async_trait]
+impl Handler for RequestServices {
+    async fn handle(
+        &self,
+        req: &mut Request,
+        depot: &mut Depot,
+        res: &mut Response,
+        ctrl: &mut FlowCtrl,
+    ) {
+        let state = &self.state;
+        // Inject all components into depot with their type names as keys
+        depot.insert("pg_pool", state.repository_factory.pool().clone());
+        depot.insert(
+            "box_repository_factory",
+            state.repository_factory.clone().boxed(),
+        );
+        depot.insert("templates", state.templates.clone());
+        depot.insert("translator", state.templates.translator());
+        depot.insert("arkret_config", state.arkret_config.clone());
+        depot.insert("keyring", state.keyring.clone());
+        depot.insert("encrypter", state.encrypter.clone());
+        depot.insert("url_builder", state.url_builder.clone());
+        depot.insert("http_client", state.http_client.clone());
+        depot.insert("password_manager", state.password_manager.clone());
+        depot.insert("cookie_manager", state.cookie_manager.clone());
+        depot.insert("metadata_cache", state.metadata_cache.clone());
+        depot.insert("jwks_cache", JWKS_CACHE.clone());
+        depot.insert("site_config", state.site_config.clone());
+        depot.insert("limiter", state.limiter.clone());
+        depot.insert("dpop_verifier", self.dpop.clone());
+        depot.insert("policy_factory", state.policy_factory.clone());
+        depot.insert("station_admin", Arc::clone(&state.station_admin));
+        depot.insert("connector_registry", state.connector_registry.clone());
+        depot.insert("app_version", AppVersion(crate::version()));
+        depot.insert("activity_tracker", state.activity_tracker.clone());
+        depot.insert("trusted_proxies", state.trusted_proxies.clone());
+        depot.insert("frontend_script_src", state.frontend_script_src.clone());
+        depot.insert("development_mode", state.development_mode);
+        depot.insert("risk_action_state_service", self.risk.clone());
+        depot.insert("account_claims_service", self.claims.clone());
+        depot.insert("admin_invite_review_service", self.invites.clone());
+        depot.insert("upstream_oidc_service", self.upstream.clone());
+        depot.insert("did_resolver_service", self.resolver.clone());
+        // Purpose-aware accepted DID bindings (DID-P2-A). The handle is an `Arc`
+        // clone of a process-wide store, so a binding accepted by one request is
+        // reused by the next instead of being re-resolved.
+        depot.insert(
+            crate::services::did_binding::DEPOT_KEY,
+            crate::services::did_binding::shared_verified_did_binding_store(),
+        );
+        if let Some(service) = &self.webauthn {
+            depot.insert("webauthn_service", service.clone());
+        }
+        if let Some(email_webhook_service) = state.email_webhook_service.clone() {
+            depot.insert("email_webhook_service", email_webhook_service);
+        }
+
+        ctrl.call_next(req, depot, res).await;
+    }
 }
 
 /// Convenience accessors for pulling typed components out of a Salvo [`Depot`].
 /// Each getter returns `Option<&T>`, returning `None` if the component was not
-/// injected (e.g. if [`inject_app_state`] middleware did not run).
+/// injected (e.g. if [`RequestServices`] middleware did not run).
 pub trait DepotExt {
     fn get_pg_pool(&self) -> Option<&DieselPool<AsyncPgConnection>>;
     fn get_box_repository_factory(&self) -> Option<&BoxRepositoryFactory>;

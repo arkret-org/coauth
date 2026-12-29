@@ -146,6 +146,31 @@ pub async fn introspect_session_grant(
     depot: &Depot,
     res: &mut Response,
 ) -> Result<(), ArkretRouteError> {
+    static DURATION: std::sync::LazyLock<opentelemetry::metrics::Histogram<f64>> =
+        std::sync::LazyLock::new(|| {
+            crate::telemetry::METER
+                .f64_histogram("coauth.introspect.duration")
+                .with_unit("s")
+                .build()
+        });
+    let start = std::time::Instant::now();
+    let outcome = introspect(req, depot, res).await;
+    let status = match &outcome {
+        Ok(status) => format!("{status:?}"),
+        Err(_) => "error".to_owned(),
+    };
+    DURATION.record(
+        start.elapsed().as_secs_f64(),
+        &[opentelemetry::KeyValue::new("status", status)],
+    );
+    outcome.map(|_| ())
+}
+
+async fn introspect(
+    req: &mut Request,
+    depot: &Depot,
+    res: &mut Response,
+) -> Result<SessionGrantAdminIntrospectionStatus, ArkretRouteError> {
     use arkret_signatures::internal_introspection::{Fields, sign_response, verify_request};
 
     use crate::services::dpop::dpop_replay_record;
@@ -196,13 +221,14 @@ pub async fn introspect_session_grant(
         &key,
     )
     .map_err(|_| denied())?;
-    let mut replay = depot.repo().await?;
+    // A single conditional UPSERT is the durable replay fence.
+    let mut replay = depot.read_repo().await?;
     let replay_id = format!("internal.introspection.v1/{audience}/{nonce}");
     let accepted = replay
         .dpop_replay()
         .consume_jti(dpop_replay_record(&replay_id, now))
         .await?;
-    replay.save().await?;
+    drop(replay);
     if !accepted {
         return Err(denied());
     }
@@ -251,7 +277,7 @@ pub async fn introspect_session_grant(
         http::HeaderValue::from_static("no-store, no-transform"),
     );
     res.write_body(bytes).map_err(|_| unavailable())?;
-    Ok(())
+    Ok(result.status)
 }
 
 fn agent_fact<T>(
@@ -371,7 +397,11 @@ pub(super) async fn inspect_input(
             && binding.user_id.to_string() == grant.local_account_id.as_str()
     });
     let user = if let Some(binding) = principal_binding.as_ref().filter(|_| binding_matches) {
-        repo.user().lookup(binding.user_id).await?
+        match browser_session.as_ref() {
+            Some(session) if session.user.id == binding.user_id => Some(session.user.clone()),
+            Some(_) => None,
+            None => repo.user().lookup(binding.user_id).await?,
+        }
     } else {
         None
     };

@@ -41,6 +41,13 @@ repository_impl! {
         /// The error type returned by the repository.
         type Error;
 
+        /// Fetch accepted bindings for a page of accounts at one Station.
+        async fn list_for_users_and_audience(
+            &mut self,
+            users: &[ulid::Ulid],
+            audience_id: &str,
+        ) -> Result<Vec<PrincipalDidBinding>, Self::Error>;
+
         /// Fetch the binding for one account and Station audience_id.
         async fn get_for_user_and_audience(
             &mut self,

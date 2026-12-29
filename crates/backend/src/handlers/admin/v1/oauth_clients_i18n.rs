@@ -140,7 +140,10 @@ pub async fn upsert_i18n(req: &mut Request, depot: &Depot) -> JsonResult<I18nOut
         )));
     }
 
-    let body: UpsertRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: UpsertRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     if !is_valid_locale(&body.locale) {
         return Err(AppError::bad_request(format!(
@@ -159,7 +162,8 @@ pub async fn upsert_i18n(req: &mut Request, depot: &Depot) -> JsonResult<I18nOut
         )
         .await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,

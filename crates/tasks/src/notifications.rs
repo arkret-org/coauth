@@ -1058,6 +1058,10 @@ async fn process_single_delivery(
             repo.save().await.map_err(JobError::fail)?;
             return Ok(true);
         }
+        Err(error) if error.is::<coauth_data::RepositoryError>() => {
+            repo.cancel().await.map_err(JobError::retry)?;
+            return Err(JobError::retry(error));
+        }
         Err(_) => {
             complete_delivery_with_failure(
                 &mut repo,

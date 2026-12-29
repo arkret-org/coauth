@@ -21,9 +21,6 @@ pub enum QueueRunnerError {
     #[error(transparent)]
     Database(#[from] DatabaseError),
 
-    #[error("Invalid schedule expression")]
-    InvalidSchedule(#[from] jiff_cron::error::Error),
-
     #[error("Worker is not the leader")]
     NotLeader,
 }

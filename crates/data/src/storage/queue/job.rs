@@ -173,6 +173,10 @@ repository_impl! {
         /// Returns an error if the reservation is no longer owned by the worker.
         async fn release_for_continuation(&mut self, id: Ulid, worker_id: Ulid) -> Result<(), Self::Error>;
 
+        /// Lock the reservation in the settlement transaction. A missing
+        /// lease means a prior commit or worker recovery already settled it.
+        async fn lock_reservation(&mut self, id: Ulid, worker_id: Ulid, attempt: usize) -> Result<bool, Self::Error>;
+
         /// Mark a job as completed
         ///
         /// # Parameters

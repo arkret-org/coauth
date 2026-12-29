@@ -232,6 +232,31 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     }
 
     #[tracing::instrument(
+        name = "db.oauth_device_code_grant.lookup_for_update",
+        skip_all,
+        fields(
+            oauth_device_code.id = %id,
+        ),
+        err,
+    )]
+    async fn lookup_for_update(
+        &mut self,
+        id: Ulid,
+    ) -> Result<Option<DeviceCodeGrant>, Self::Error> {
+        let res = oauth_device_code_grant::table
+            .find(Uuid::from(id))
+            .for_update()
+            .select(OAuthDeviceGrantLookup::as_select())
+            .first::<OAuthDeviceGrantLookup>(self.conn)
+            .await
+            .optional()?;
+
+        let Some(res) = res else { return Ok(None) };
+
+        Ok(Some(res.try_into()?))
+    }
+
+    #[tracing::instrument(
         name = "db.oauth_device_code_grant.find_by_user_code",
         skip_all,
         fields(
@@ -256,19 +281,20 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     }
 
     #[tracing::instrument(
-        name = "db.oauth_device_code_grant.find_by_device_code",
+        name = "db.oauth_device_code_grant.find_by_device_code_for_update",
         skip_all,
         fields(
             oauth_device_code.device_code = %device_code,
         ),
         err,
     )]
-    async fn find_by_device_code(
+    async fn find_by_device_code_for_update(
         &mut self,
         device_code: &str,
     ) -> Result<Option<DeviceCodeGrant>, Self::Error> {
         let res = oauth_device_code_grant::table
             .filter(oauth_device_code_grant::device_code.eq(device_code))
+            .for_update()
             .select(OAuthDeviceGrantLookup::as_select())
             .first::<OAuthDeviceGrantLookup>(self.conn)
             .await
@@ -301,15 +327,19 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .fulfill(browser_session, fulfilled_at)
             .map_err(DatabaseError::to_invalid_operation)?;
 
-        let rows_affected =
-            diesel::update(oauth_device_code_grant::table.find(Uuid::from(device_code_grant.id)))
-                .set((
-                    oauth_device_code_grant::fulfilled_at.eq(Some(fulfilled_at)),
-                    oauth_device_code_grant::user_session_id
-                        .eq(Some(Uuid::from(browser_session.id))),
-                ))
-                .execute(self.conn)
-                .await?;
+        let rows_affected = diesel::update(
+            oauth_device_code_grant::table
+                .find(Uuid::from(device_code_grant.id))
+                .filter(oauth_device_code_grant::fulfilled_at.is_null())
+                .filter(oauth_device_code_grant::rejected_at.is_null())
+                .filter(oauth_device_code_grant::exchanged_at.is_null()),
+        )
+        .set((
+            oauth_device_code_grant::fulfilled_at.eq(Some(fulfilled_at)),
+            oauth_device_code_grant::user_session_id.eq(Some(Uuid::from(browser_session.id))),
+        ))
+        .execute(self.conn)
+        .await?;
 
         DatabaseError::ensure_affected_rows_usize(rows_affected, 1)?;
 
@@ -338,15 +368,19 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .reject(browser_session, fulfilled_at)
             .map_err(DatabaseError::to_invalid_operation)?;
 
-        let rows_affected =
-            diesel::update(oauth_device_code_grant::table.find(Uuid::from(device_code_grant.id)))
-                .set((
-                    oauth_device_code_grant::rejected_at.eq(Some(fulfilled_at)),
-                    oauth_device_code_grant::user_session_id
-                        .eq(Some(Uuid::from(browser_session.id))),
-                ))
-                .execute(self.conn)
-                .await?;
+        let rows_affected = diesel::update(
+            oauth_device_code_grant::table
+                .find(Uuid::from(device_code_grant.id))
+                .filter(oauth_device_code_grant::fulfilled_at.is_null())
+                .filter(oauth_device_code_grant::rejected_at.is_null())
+                .filter(oauth_device_code_grant::exchanged_at.is_null()),
+        )
+        .set((
+            oauth_device_code_grant::rejected_at.eq(Some(fulfilled_at)),
+            oauth_device_code_grant::user_session_id.eq(Some(Uuid::from(browser_session.id))),
+        ))
+        .execute(self.conn)
+        .await?;
 
         DatabaseError::ensure_affected_rows_usize(rows_affected, 1)?;
 
@@ -374,14 +408,19 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .exchange(session, exchanged_at)
             .map_err(DatabaseError::to_invalid_operation)?;
 
-        let rows_affected =
-            diesel::update(oauth_device_code_grant::table.find(Uuid::from(device_code_grant.id)))
-                .set((
-                    oauth_device_code_grant::exchanged_at.eq(Some(exchanged_at)),
-                    oauth_device_code_grant::oauth_session_id.eq(Some(Uuid::from(session.id))),
-                ))
-                .execute(self.conn)
-                .await?;
+        let rows_affected = diesel::update(
+            oauth_device_code_grant::table
+                .find(Uuid::from(device_code_grant.id))
+                .filter(oauth_device_code_grant::fulfilled_at.is_not_null())
+                .filter(oauth_device_code_grant::rejected_at.is_null())
+                .filter(oauth_device_code_grant::exchanged_at.is_null()),
+        )
+        .set((
+            oauth_device_code_grant::exchanged_at.eq(Some(exchanged_at)),
+            oauth_device_code_grant::oauth_session_id.eq(Some(Uuid::from(session.id))),
+        ))
+        .execute(self.conn)
+        .await?;
 
         DatabaseError::ensure_affected_rows_usize(rows_affected, 1)?;
 

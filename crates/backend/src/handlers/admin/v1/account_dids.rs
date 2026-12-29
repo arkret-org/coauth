@@ -9,22 +9,17 @@ use coauth_admin_types::{
     DidBindingVerificationStatus,
 };
 use coauth_config::ArkretConfig;
-use coauth_data::audit::{
-    AdminOperation, AdminOperationFilter, AdminOperationLog, NewAdminOperationLog,
-};
 use coauth_data::{BoxRepository, RepositoryAccess, User};
 use salvo::prelude::*;
 use serde::Deserialize;
 
+use crate::handlers::admin::audit_helper::GovernanceOperation;
 use crate::handlers::admin::call_context::extract_call_context;
 use crate::handlers::admin::parameters::extract_ulid_param;
 use crate::handlers::common::DepotExt;
 use crate::salvo_utils::endpoint;
 use crate::services::did_resolver::DidResolverService;
 use crate::{AppError, JsonResult};
-
-const DID_BINDING_ADDED_OPERATION: &str = "account_did_binding_added";
-const DID_BINDING_REVOKED_OPERATION: &str = "account_did_binding_revoked";
 
 #[derive(Default, Deserialize)]
 #[cfg_attr(
@@ -73,14 +68,8 @@ pub async fn list_account_dids(
         .lookup(id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("Account ID {id} not found")))?;
-    let events = did_binding_event_logs(&mut repo, id).await?;
     let data =
         binding_records_for_user(&mut repo, &user, &arkret_config, did_resolver.as_ref()).await?;
-    let data = apply_did_binding_events(
-        data,
-        &events,
-        &resolver_descriptor(&arkret_config, did_resolver.as_ref()),
-    );
     repo.cancel().await?;
 
     Ok(Json(AccountDidBindingsOutcome {
@@ -95,10 +84,17 @@ pub async fn remove_account_did(
     req: &mut Request,
     depot: &Depot,
 ) -> JsonResult<AccountDidBindingsOutcome> {
-    let body: RemoveAccountDidBindingRequestBody = req.parse_json().await.unwrap_or_default();
+    let body: RemoveAccountDidBindingRequestBody =
+        if req.payload().await.map_err(AppError::internal)?.is_empty() {
+            Default::default()
+        } else {
+            req.parse_json()
+                .await
+                .map_err(|_| AppError::bad_request("invalid DID removal body"))?
+        };
     let id = extract_ulid_param(req)?;
     let did = req
-        .param::<String>("did")
+        .param::<String>("did_id")
         .ok_or_else(|| AppError::bad_request("missing did"))?;
     enforce_did_binding_rate_limit(req, depot, id).await?;
     enforce_captcha(req, depot, body.captcha_token.as_deref()).await?;
@@ -116,11 +112,8 @@ pub async fn remove_account_did(
         .lookup(id)
         .await?
         .ok_or_else(|| AppError::not_found(format!("Account ID {id} not found")))?;
-    let events = did_binding_event_logs(&mut repo, id).await?;
-    let resolver = resolver_descriptor(&arkret_config, did_resolver.as_ref());
-    let data =
+    let mut data =
         binding_records_for_user(&mut repo, &user, &arkret_config, did_resolver.as_ref()).await?;
-    let mut data = apply_did_binding_events(data, &events, &resolver);
     let Some(binding) = data.iter_mut().find(|binding| binding.did == did) else {
         repo.cancel().await?;
         return Err(AppError::not_found("account DID binding not found"));
@@ -154,22 +147,64 @@ pub async fn remove_account_did(
             body.approval_nonce.as_deref(),
         )
         .await?;
+    let core = arkret_identifiers::project_did_to_core_id(
+        &Did::new(did.clone()).map_err(|_| AppError::bad_request("invalid DID"))?,
+    )
+    .map_err(|_| AppError::bad_request("invalid DID"))?;
+    let station = crate::services::station_trust::owning_station_id_for(&arkret_config);
+    repo.account_status_ledger()
+        .current_for_gate(station.as_str(), &id.to_string())
+        .await?;
+    let user = repo
+        .user()
+        .lookup_for_gate(id)
+        .await?
+        .ok_or_else(|| AppError::not_found("account not found"))?;
+    let current = repo
+        .principal_did()
+        .get_by_principal_id_and_audience_for_gate(core.as_str(), station.as_str())
+        .await?
+        .filter(|row| row.user_id == id && row.verified_did.as_str() == did)
+        .ok_or_else(|| AppError::conflict("DID binding changed"))?;
     let revoked_at = clock.now();
     let mut rng = crate::handlers::account::make_rng();
     repo.principal_did()
-        .remove_for_user_and_core(&user, &did)
+        .remove_for_user_and_core(&user, current.principal_id.as_str())
         .await?;
-    // Removing this local DID binding does not author an Arkret
-    // accountability event or change a Realm's accepted grant state.
-    repo.audit()
-        .add_admin_operation(
-            &mut rng,
-            &clock,
-            NewAdminOperationLog::new(
-                admin_user.id,
-                AdminOperation::Other(DID_BINDING_REVOKED_OPERATION.to_owned()),
-                "account",
-                serde_json::json!({
+    let revoke_sessions = body.revoke_related_sessions.unwrap_or(true);
+    let revoked_grants = repo
+        .oauth_session_grant()
+        .revoke_local_account(&*clock, id)
+        .await?;
+    if revoke_sessions {
+        repo.browser_session()
+            .finish_bulk(
+                &*clock,
+                coauth_data::user::BrowserSessionFilter::new()
+                    .for_user(&user)
+                    .active_only(),
+            )
+            .await?;
+        repo.oauth_session()
+            .finish_bulk(
+                &*clock,
+                coauth_data::oauth::OAuthSessionFilter::new()
+                    .for_user(&user)
+                    .active_only(),
+            )
+            .await?;
+    }
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
+        &mut repo,
+        &mut rng,
+        &*clock,
+        Some(admin_user),
+        GovernanceOperation::AccountDidRevoked.into(),
+        "account",
+        Some(id),
+        serde_json::json!({
+                    "revoked_grants": revoked_grants,
                     "transition_kind": "did_binding_revoked",
                     "did": did,
                     "kind": did_binding_kind_wire(binding.kind),
@@ -178,14 +213,12 @@ pub async fn remove_account_did(
                     "reason": body.reason,
                     "approval_proof_present": body.approval_proof.as_ref().is_some_and(|value| !value.trim().is_empty()),
                     "approval_verification_method": approval_verification_method,
-                    "revoke_related_sessions": body.revoke_related_sessions.unwrap_or(false),
+                    "revoke_related_sessions": revoke_sessions,
                     "revoked_by": admin_user.id,
                     "revoked_by_handle": admin_user.localpart,
-                }),
-            )
-            .with_resource_id(user.id),
-        )
-        .await?;
+        }),
+    )
+    .await?;
     repo.save().await?;
 
     binding.state = DidBindingState::Revoked;
@@ -320,129 +353,6 @@ async fn binding_records_for_user(
         )),
         revoked_at,
     }])
-}
-
-async fn did_binding_event_logs(
-    repo: &mut BoxRepository,
-    account_id: ulid::Ulid,
-) -> Result<Vec<AdminOperationLog>, AppError> {
-    let logs = repo
-        .audit()
-        .list_admin_operations(
-            AdminOperationFilter::new()
-                .for_resource_type("account")
-                .for_resource(account_id)
-                .with_limit(200),
-        )
-        .await?;
-    Ok(logs
-        .into_iter()
-        .filter(|log| is_did_binding_event_log(log, account_id))
-        .collect())
-}
-
-fn is_did_binding_event_log(log: &AdminOperationLog, account_id: ulid::Ulid) -> bool {
-    log.resource_type == "account"
-        && log.resource_id == Some(account_id)
-        && matches!(
-            &log.operation,
-            AdminOperation::Other(operation)
-                if operation == DID_BINDING_ADDED_OPERATION
-                    || operation == DID_BINDING_REVOKED_OPERATION
-        )
-        && did_binding_detail_string(&log.details, "did").is_some()
-}
-
-fn apply_did_binding_events(
-    mut bindings: Vec<AccountDidBinding>,
-    events: &[AdminOperationLog],
-    resolver: &DidBindingResolverDescriptor,
-) -> Vec<AccountDidBinding> {
-    let mut events = events.to_vec();
-    events.sort_by(|a, b| a.created_at.cmp(&b.created_at).then(a.id.cmp(&b.id)));
-
-    for event in events {
-        match &event.operation {
-            AdminOperation::Other(operation) if operation == DID_BINDING_ADDED_OPERATION => {
-                upsert_added_did_binding(&mut bindings, &event, resolver);
-            }
-            AdminOperation::Other(operation) if operation == DID_BINDING_REVOKED_OPERATION => {
-                apply_did_binding_revocation(&mut bindings, &event);
-            }
-            _ => {}
-        }
-    }
-
-    bindings
-}
-
-fn upsert_added_did_binding(
-    bindings: &mut Vec<AccountDidBinding>,
-    log: &AdminOperationLog,
-    resolver: &DidBindingResolverDescriptor,
-) {
-    let Some(did) = did_binding_detail_string(&log.details, "did") else {
-        return;
-    };
-    let kind = did_binding_detail_string(&log.details, "kind")
-        .and_then(|kind| DidBindingKind::from_wire(&kind))
-        .unwrap_or(DidBindingKind::Pairwise);
-    let primary = log
-        .details
-        .get("make_primary")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-        || kind == DidBindingKind::Primary;
-    if primary {
-        for binding in bindings.iter_mut() {
-            binding.primary = false;
-        }
-    }
-    let binding = AccountDidBinding {
-        id: did_binding_detail_string(&log.details, "binding_id")
-            .unwrap_or_else(|| format!("acctdid-{}", binding_slug(&did))),
-        account_id: log.resource_id.map_or_default(|id| id.to_string()),
-        did: did.clone(),
-        kind,
-        state: DidBindingState::Active,
-        primary,
-        active: true,
-        verification_status: DidBindingVerificationStatus::Verified,
-        resolver: resolver.clone(),
-        created_at: Some(log.created_at),
-        last_verified_at: Some(log.created_at),
-        last_resolver_receipt_id: did_binding_detail_string(
-            &log.details,
-            "last_resolver_receipt_id",
-        )
-        .or_else(|| Some(format!("audit-{}", log.id))),
-        revoked_at: None,
-    };
-    match bindings.iter_mut().find(|binding| binding.did == did) {
-        Some(existing) => *existing = binding,
-        None => bindings.push(binding),
-    }
-}
-
-fn apply_did_binding_revocation(bindings: &mut [AccountDidBinding], log: &AdminOperationLog) {
-    let Some(did) = did_binding_detail_string(&log.details, "did") else {
-        return;
-    };
-    if let Some(binding) = bindings.iter_mut().find(|binding| binding.did == did) {
-        binding.state = DidBindingState::Revoked;
-        binding.active = false;
-        binding.primary = false;
-        binding.verification_status = DidBindingVerificationStatus::Rejected;
-        binding.revoked_at = Some(log.created_at);
-    }
-}
-
-fn did_binding_detail_string(details: &serde_json::Value, field: &str) -> Option<String> {
-    details
-        .get(field)
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_owned)
-        .filter(|value| !value.trim().is_empty())
 }
 
 fn did_binding_kind_wire(kind: DidBindingKind) -> &'static str {

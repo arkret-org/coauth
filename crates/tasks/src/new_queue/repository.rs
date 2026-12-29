@@ -117,23 +117,22 @@ pub(super) async fn tick_worker(
             "Internal job queue is full, not fetching any new jobs"
         );
     } else {
-        let queues = tracker.queues();
-        let jobs = repo
-            .queue_job()
-            .reserve(clock, registration, &queues, max_jobs_to_fetch)
-            .await?;
-
-        if !jobs.is_empty() {
-            tracing::info!(
-                worker.id = %registration.id,
-                running_jobs,
-                reserved_jobs = jobs.len(),
-                max_jobs_to_fetch,
-                "Reserved jobs from the queue"
-            );
+        use super::tracker::Lane;
+        // Reserve and spawn each lane before the next fallible query.
+        let mut remaining = max_jobs_to_fetch;
+        for lane in [Lane::Publication, Lane::Local, Lane::Notification] {
+            let (queues, capacity) = tracker.available(lane);
+            let count = capacity.min(remaining);
+            if count == 0 || queues.is_empty() {
+                continue;
+            }
+            let jobs = repo
+                .queue_job()
+                .reserve(clock, registration, &queues, count)
+                .await?;
+            remaining -= jobs.len();
+            runtime::spawn_reserved_jobs(tracker, state, cancellation_token, registration.id, jobs);
         }
-
-        runtime::spawn_reserved_jobs(tracker, state, cancellation_token, registration.id, jobs);
     }
 
     Ok(leader)
@@ -153,6 +152,7 @@ async fn finish_ready_jobs(
     let mut repo = factory.create().await?;
     tracker.process_jobs(rng, clock, &mut repo).await?;
     repo.save().await?;
+    tracker.confirm_commit();
     Ok(())
 }
 

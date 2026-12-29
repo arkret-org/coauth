@@ -19,6 +19,53 @@ use crate::{METER, State};
 type JobResult = (std::time::Duration, Result<JobCompletion, JobError>);
 type JobFactory = Arc<dyn Fn(JobPayload) -> Box<dyn RunnableJob> + Send + Sync>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Settlement {
+    Retry,
+    Fail,
+    Abandon,
+}
+
+impl Settlement {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Retry => "retry",
+            Self::Fail => "fail",
+            Self::Abandon => "abandon",
+        }
+    }
+}
+
+struct PendingResult {
+    task: tokio::task::Id,
+    elapsed: std::time::Duration,
+    result: Result<JobCompletion, String>,
+    decision: Option<Settlement>,
+    crashed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Lane {
+    Publication,
+    Local,
+    Notification,
+}
+
+impl Lane {
+    fn for_queue(name: &str) -> Self {
+        use coauth_data::queue::{
+            AccountStatusPublicationJob, DispatchNotificationJob, ProcessNotificationDeliveriesJob,
+        };
+        match name {
+            AccountStatusPublicationJob::QUEUE_NAME => Self::Publication,
+            DispatchNotificationJob::QUEUE_NAME | ProcessNotificationDeliveriesJob::QUEUE_NAME => {
+                Self::Notification
+            }
+            _ => Self::Local,
+        }
+    }
+}
+
 /// Manages running job tasks and records their outcomes.
 pub(super) struct JobTracker {
     /// Maps queue names to the factory that can produce a boxed
@@ -32,6 +79,7 @@ pub(super) struct JobTracker {
     /// Holds the most recent `join_next_with_id` result that has not yet been
     /// processed.
     last_join_result: Option<Result<(tokio::task::Id, JobResult), tokio::task::JoinError>>,
+    pending: Vec<PendingResult>,
     /// Records how long each job takes to run.
     job_processing_time: Histogram<u64>,
     /// Gauge for the number of jobs currently executing.
@@ -57,6 +105,7 @@ impl JobTracker {
             running_jobs: JoinSet::new(),
             job_contexts: HashMap::new(),
             last_join_result: None,
+            pending: Vec::new(),
             job_processing_time,
             in_flight_jobs,
         }
@@ -73,9 +122,24 @@ impl JobTracker {
         self.factories.insert(T::QUEUE_NAME, Arc::new(factory));
     }
 
-    /// All queue names this tracker knows about.
-    pub(super) fn queues(&self) -> Vec<&'static str> {
-        self.factories.keys().copied().collect()
+    pub(super) fn available(&self, lane: Lane) -> (Vec<&'static str>, usize) {
+        let capacity: usize = match lane {
+            Lane::Publication => 3,
+            Lane::Local => 2,
+            Lane::Notification => 5,
+        };
+        let active = self
+            .job_contexts
+            .values()
+            .filter(|ctx| Lane::for_queue(&ctx.queue_name) == lane)
+            .count();
+        let queues = self
+            .factories
+            .keys()
+            .copied()
+            .filter(|name| Lane::for_queue(name) == lane)
+            .collect();
+        (queues, capacity.saturating_sub(active))
     }
 
     /// Spawn a job as a Tokio task and track it.
@@ -176,18 +240,18 @@ impl JobTracker {
 
     /// `true` when at least one task is executing.
     pub(super) fn has_jobs(&self) -> bool {
-        !self.running_jobs.is_empty()
+        !self.job_contexts.is_empty()
     }
 
     /// Total number of tracked jobs (running + pending result).
     pub(super) fn running_jobs(&self) -> usize {
-        self.running_jobs.len() + usize::from(self.last_join_result.is_some())
+        self.job_contexts.len()
     }
 
     /// Wait for any one running task to finish and stash its result for later
     /// processing.
     pub(super) async fn collect_next_job(&mut self) {
-        if self.last_join_result.is_some() {
+        if !self.pending.is_empty() || self.last_join_result.is_some() {
             return;
         }
 
@@ -196,6 +260,9 @@ impl JobTracker {
 
     /// Collect a completed task without holding a database connection.
     pub(super) fn has_ready_job(&mut self) -> bool {
+        if !self.pending.is_empty() {
+            return true;
+        }
         if self.last_join_result.is_none() {
             self.last_join_result = self.running_jobs.try_join_next_with_id();
         }
@@ -212,179 +279,108 @@ impl JobTracker {
         clock: &dyn Clock,
         repo: &mut dyn RepositoryAccess<Error = E>,
     ) -> Result<(), E> {
-        while self.has_ready_job() {
-            let result = self.last_join_result.take().expect("collected job result");
-            match result {
-                Ok((id, (elapsed, Ok(completion)))) => {
-                    let context = self
-                        .job_contexts
-                        .remove(&id)
-                        .expect("Job context not found");
-
-                    self.in_flight_jobs.add(
-                        -1,
-                        &[KeyValue::new("job.queue.name", context.queue_name.clone())],
-                    );
-
-                    let elapsed_ms = elapsed.as_millis().try_into().unwrap_or(u64::MAX);
-                    self.job_processing_time.record(
-                        elapsed_ms,
-                        &[
-                            KeyValue::new("job.queue.name", context.queue_name),
-                            KeyValue::new(
-                                "job.result",
-                                match completion {
-                                    JobCompletion::Completed => "success",
-                                    JobCompletion::ContinueImmediately => "continued",
-                                },
-                            ),
-                        ],
-                    );
-
-                    match completion {
-                        JobCompletion::Completed => {
-                            repo.queue_job()
-                                .mark_as_completed(clock, context.id)
-                                .await?
-                        }
-                        JobCompletion::ContinueImmediately => {
-                            repo.queue_job()
-                                .release_for_continuation(context.id, context.worker_id)
-                                .await?
-                        }
-                    }
+        // Drain before the first await. Never re-run a job on SQL failure.
+        while let Some(joined) = self
+            .last_join_result
+            .take()
+            .or_else(|| self.running_jobs.try_join_next_with_id())
+        {
+            let (task, elapsed, result, retry, crashed) = match joined {
+                Ok((task, (elapsed, Ok(done)))) => (task, elapsed, Ok(done), false, false),
+                Ok((task, (elapsed, Err(err)))) => (
+                    task,
+                    elapsed,
+                    Err(format!("{:?}", err.error)),
+                    err.decision == JobErrorDecision::Retry,
+                    false,
+                ),
+                Err(err) => (
+                    err.id(),
+                    self.job_contexts[&err.id()].start.elapsed(),
+                    Err(err.to_string()),
+                    true,
+                    true,
+                ),
+            };
+            let decision = result.is_err().then(|| {
+                if !retry {
+                    Settlement::Fail
+                } else if self.job_contexts[&task].attempt < MAX_ATTEMPTS {
+                    Settlement::Retry
+                } else {
+                    Settlement::Abandon
                 }
-
-                Ok((id, (elapsed, Err(e)))) => {
-                    let context = self
-                        .job_contexts
-                        .remove(&id)
-                        .expect("Job context not found");
-
-                    self.in_flight_jobs.add(
-                        -1,
-                        &[KeyValue::new("job.queue.name", context.queue_name.clone())],
-                    );
-
-                    let reason = format!("{:?}", e.error);
+            });
+            self.pending.push(PendingResult {
+                task,
+                elapsed,
+                result,
+                decision,
+                crashed,
+            });
+        }
+        for pending in &self.pending {
+            let context = &self.job_contexts[&pending.task];
+            if !repo
+                .queue_job()
+                .lock_reservation(context.id, context.worker_id, context.attempt)
+                .await?
+            {
+                continue;
+            }
+            match &pending.result {
+                Ok(JobCompletion::Completed) => {
                     repo.queue_job()
-                        .mark_as_failed(clock, context.id, &reason)
-                        .await?;
-
-                    let elapsed_ms = elapsed.as_millis().try_into().unwrap_or(u64::MAX);
-                    match e.decision {
-                        JobErrorDecision::Fail => {
-                            self.job_processing_time.record(
-                                elapsed_ms,
-                                &[
-                                    KeyValue::new("job.queue.name", context.queue_name),
-                                    KeyValue::new("job.result", "failed"),
-                                    KeyValue::new("job.decision", "fail"),
-                                ],
-                            );
-                        }
-
-                        JobErrorDecision::Retry if context.attempt < MAX_ATTEMPTS => {
-                            self.job_processing_time.record(
-                                elapsed_ms,
-                                &[
-                                    KeyValue::new("job.queue.name", context.queue_name),
-                                    KeyValue::new("job.result", "failed"),
-                                    KeyValue::new("job.decision", "retry"),
-                                ],
-                            );
-
-                            let delay = retry_delay(context.attempt);
-                            repo.queue_job()
-                                .retry(&mut *rng, clock, context.id, delay)
-                                .await?;
-                        }
-
-                        JobErrorDecision::Retry => {
-                            self.job_processing_time.record(
-                                elapsed_ms,
-                                &[
-                                    KeyValue::new("job.queue.name", context.queue_name),
-                                    KeyValue::new("job.result", "failed"),
-                                    KeyValue::new("job.decision", "abandon"),
-                                ],
-                            );
-                        }
-                    }
+                        .mark_as_completed(clock, context.id)
+                        .await?
                 }
-
-                Err(e) => {
-                    let id = e.id();
-                    let context = self
-                        .job_contexts
-                        .remove(&id)
-                        .expect("Job context not found");
-
-                    self.in_flight_jobs.add(
-                        -1,
-                        &[KeyValue::new("job.queue.name", context.queue_name.clone())],
-                    );
-
-                    let elapsed = context
-                        .start
-                        .elapsed()
-                        .as_millis()
-                        .try_into()
-                        .unwrap_or(u64::MAX);
-
-                    let reason = e.to_string();
+                Ok(JobCompletion::ContinueImmediately) => {
                     repo.queue_job()
-                        .mark_as_failed(clock, context.id, &reason)
+                        .release_for_continuation(context.id, context.worker_id)
+                        .await?
+                }
+                Err(reason) => {
+                    repo.queue_job()
+                        .mark_as_failed(clock, context.id, reason)
                         .await?;
-
-                    if context.attempt < MAX_ATTEMPTS {
-                        let delay = retry_delay(context.attempt);
-                        tracing::error!(
-                            error = &e as &dyn std::error::Error,
-                            job.id = %context.id,
-                            job.queue.name = %context.queue_name,
-                            job.attempt = %context.attempt,
-                            job.elapsed = format!("{elapsed}ms"),
-                            "Job crashed, will retry in {}s",
-                            delay.as_secs()
-                        );
-
-                        self.job_processing_time.record(
-                            elapsed,
-                            &[
-                                KeyValue::new("job.queue.name", context.queue_name),
-                                KeyValue::new("job.result", "crashed"),
-                                KeyValue::new("job.decision", "retry"),
-                            ],
-                        );
-
+                    if pending.decision == Some(Settlement::Retry) {
                         repo.queue_job()
-                            .retry(&mut *rng, clock, context.id, delay)
+                            .retry(&mut *rng, clock, context.id, retry_delay(context.attempt))
                             .await?;
-                    } else {
-                        tracing::error!(
-                            error = &e as &dyn std::error::Error,
-                            job.id = %context.id,
-                            job.queue.name = %context.queue_name,
-                            job.attempt = %context.attempt,
-                            job.elapsed = format!("{elapsed}ms"),
-                            "Job crashed too many times, abandoning"
-                        );
-
-                        self.job_processing_time.record(
-                            elapsed,
-                            &[
-                                KeyValue::new("job.queue.name", context.queue_name),
-                                KeyValue::new("job.result", "crashed"),
-                                KeyValue::new("job.decision", "abandon"),
-                            ],
-                        );
                     }
                 }
             }
         }
-
         Ok(())
+    }
+
+    /// The worker must confirm this batch before reserving again. Even a
+    /// continuation reusing the same row and attempt cannot race its own ACK.
+    pub(super) fn confirm_commit(&mut self) {
+        for pending in self.pending.drain(..) {
+            let context = self
+                .job_contexts
+                .remove(&pending.task)
+                .expect("tracked job");
+            let mut labels = vec![KeyValue::new("job.queue.name", context.queue_name)];
+            self.in_flight_jobs.add(-1, &labels);
+            labels.push(KeyValue::new(
+                "job.result",
+                match pending.result {
+                    Ok(JobCompletion::Completed) => "success",
+                    Ok(JobCompletion::ContinueImmediately) => "continued",
+                    Err(_) if pending.crashed => "crashed",
+                    Err(_) => "failed",
+                },
+            ));
+            if let Some(decision) = pending.decision {
+                labels.push(KeyValue::new("job.decision", decision.as_str()));
+            }
+            self.job_processing_time.record(
+                pending.elapsed.as_millis().try_into().unwrap_or(u64::MAX),
+                &labels,
+            );
+        }
     }
 }
 
@@ -399,6 +395,32 @@ mod pool_wait_tests {
     use tokio_util::sync::CancellationToken;
 
     use super::{JobCompletion, JobContext, JobTracker};
+
+    #[tokio::test]
+    async fn slow_deliveries_leave_capacity_for_publication_and_maintenance() {
+        use coauth_data::queue::{DispatchNotificationJob, InsertableJob};
+
+        use super::Lane;
+        let mut tracker = JobTracker::new();
+        for i in 0_u128..5 {
+            let handle = tracker.running_jobs.spawn(std::future::pending());
+            tracker.job_contexts.insert(
+                handle.id(),
+                JobContext {
+                    id: ulid::Ulid::from(i),
+                    worker_id: ulid::Ulid::nil(),
+                    metadata: Default::default(),
+                    queue_name: DispatchNotificationJob::QUEUE_NAME.to_owned(),
+                    attempt: 1,
+                    start: tokio::time::Instant::now(),
+                    cancellation_token: CancellationToken::new(),
+                },
+            );
+        }
+        assert_eq!(tracker.available(Lane::Notification).1, 0);
+        assert_eq!(tracker.available(Lane::Publication).1, 3);
+        assert_eq!(tracker.available(Lane::Local).1, 2);
+    }
 
     #[tokio::test]
     async fn publication_pages_reuse_the_reserved_row_and_attempt() {
@@ -489,6 +511,7 @@ mod pool_wait_tests {
                 .process_jobs(&mut rng, &clock, &mut repo)
                 .await
                 .unwrap();
+            tracker.confirm_commit();
         }
         let jobs = repo
             .queue_job()
@@ -497,6 +520,116 @@ mod pool_wait_tests {
             .unwrap();
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].payload, successor);
+    }
+
+    #[tokio::test]
+    async fn failed_batch_and_lost_commit_ack_keep_the_live_worker_consistent() {
+        use coauth_data::RepositoryFactory;
+        let Some(db) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let factory = coauth_storage_postgres::PgRepositoryFactory::new((*db).clone());
+        let clock = SystemClock::default();
+        let mut rng = rand_chacha::ChaChaRng::seed_from_u64(72);
+        let mut repo = factory.read().await.unwrap();
+        let worker = repo
+            .queue_worker()
+            .register(&mut rng, &clock)
+            .await
+            .unwrap();
+        let mut tracker = JobTracker::new();
+        for _ in 0..2 {
+            repo.queue_job()
+                .schedule(
+                    &mut rng,
+                    &clock,
+                    "retry-test",
+                    serde_json::json!({}),
+                    serde_json::json!({}),
+                )
+                .await
+                .unwrap();
+        }
+        let jobs = repo
+            .queue_job()
+            .reserve(&clock, &worker, &["retry-test"], 2)
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 2);
+        let mut handles = Vec::new();
+        for job in jobs {
+            let handle = tracker.running_jobs.spawn(async {
+                (
+                    Duration::ZERO,
+                    Err(super::JobError::retry(anyhow::anyhow!("retry"))),
+                )
+            });
+            tracker.job_contexts.insert(
+                handle.id(),
+                JobContext {
+                    id: job.id,
+                    worker_id: worker.id,
+                    metadata: job.metadata,
+                    queue_name: job.queue_name,
+                    attempt: job.attempt,
+                    start: tokio::time::Instant::now(),
+                    cancellation_token: CancellationToken::new(),
+                },
+            );
+            handles.push(handle);
+        }
+        while handles.iter().any(|handle| !handle.is_finished()) {
+            tokio::task::yield_now().await;
+        }
+        let mut tx = factory.create().await.unwrap();
+        tracker
+            .process_jobs(&mut rng, &clock, &mut tx)
+            .await
+            .unwrap();
+        tx.cancel().await.unwrap();
+        assert_eq!(tracker.running_jobs(), 2);
+        assert_eq!(tracker.pending.len(), 2);
+        let mut conn = coauth_storage_postgres::pool::get_connection(&db)
+            .await
+            .unwrap();
+        diesel::sql_query("CREATE UNIQUE INDEX fail_second_retry ON queue_jobs(queue_name) WHERE status='scheduled' AND queue_name='retry-test'")
+            .execute(&mut *conn).await.unwrap();
+        let mut tx = factory.create().await.unwrap();
+        assert!(
+            tracker
+                .process_jobs(&mut rng, &clock, &mut tx)
+                .await
+                .is_err()
+        );
+        tx.cancel().await.unwrap();
+        diesel::sql_query("DROP INDEX fail_second_retry")
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+        repo.queue_worker()
+            .heartbeat(&clock, &worker)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let mut tx = factory.create().await.unwrap();
+            tracker
+                .process_jobs(&mut rng, &clock, &mut tx)
+                .await
+                .unwrap();
+            tx.save().await.unwrap();
+        }
+        tracker.confirm_commit();
+        assert_eq!(tracker.running_jobs(), 0);
+        #[derive(diesel::QueryableByName)]
+        struct Counts {
+            #[diesel(sql_type=diesel::sql_types::BigInt)]
+            running: i64,
+            #[diesel(sql_type=diesel::sql_types::BigInt)]
+            scheduled: i64,
+        }
+        let counts=diesel::sql_query("SELECT count(*) FILTER (WHERE status='running') AS running, count(*) FILTER (WHERE status='scheduled') AS scheduled FROM queue_jobs WHERE queue_name='retry-test'")
+            .get_result::<Counts>(&mut *conn).await.unwrap();
+        assert_eq!((counts.running, counts.scheduled), (0, 2));
     }
 
     #[tokio::test]

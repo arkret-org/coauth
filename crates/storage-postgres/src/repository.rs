@@ -307,6 +307,10 @@ macro_rules! pg_repository_access {
         impl RepositoryAccess for PgRepository {
             type Error = DatabaseError;
 
+            fn risk_action_proposals(&mut self) -> Box<dyn coauth_data::risk_action_proposals::RiskActionProposalsRepository + '_> {Box::new(crate::risk_action_proposals::PgRiskActionProposalsRepository(self.connection()))}
+            fn user_erasure_request(&mut self) -> Box<dyn UserErasureRequestRepository<Error=Self::Error> + '_> {
+                Box::new(PgUserErasureRequestRepository::new(&mut self.conn, &self.protection))
+            }
             fn account_handoff<'c>(&'c mut self) -> Box<dyn AccountHandoffRepository<Error=Self::Error>+'c>{
                 Box::new(PgAccountHandoffRepository::new(&mut self.conn).with_protection(&self.protection))
             }
@@ -333,7 +337,6 @@ pg_repository_access! {
     organization_control: OrganizationControlRepository => PgOrganizationControlRepository,
     verified_did_binding: VerifiedDidBindingRepository => PgVerifiedDidBindingRepository,
     dpop_replay: DpopReplayRepository => PgDpopReplayRepository,
-    user_erasure_request: UserErasureRequestRepository => PgUserErasureRequestRepository,
     upstream_oauth_link: UpstreamOAuthLinkRepository => PgUpstreamOAuthLinkRepository,
     upstream_oauth_provider: UpstreamOAuthProviderRepository => PgUpstreamOAuthProviderRepository,
     upstream_oauth_session: UpstreamOAuthSessionRepository => PgUpstreamOAuthSessionRepository,

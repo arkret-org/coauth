@@ -24,8 +24,6 @@ coauth-oauth-types = { workspace = true }
 coauth-principal = { workspace = true }
 coauth-storage-postgres = { workspace = true }
 coauth-templates = { workspace = true }
-jiff-cron = { workspace = true }
-jiff02 = { workspace = true }
 opentelemetry = { workspace = true }
 opentelemetry-semantic-conventions = { workspace = true }
 rand_chacha = { workspace = true }

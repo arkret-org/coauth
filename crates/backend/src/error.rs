@@ -32,6 +32,7 @@ pub struct AppError {
     protocol_code: Option<&'static str>,
     source: Option<BoxError>,
     capture: bool,
+    bearer_challenge: bool,
 }
 
 impl AppError {
@@ -40,6 +41,7 @@ impl AppError {
             status,
             message: message.into(),
             protocol_code: None,
+            bearer_challenge: false,
             source: None,
             capture: false,
         }
@@ -55,6 +57,7 @@ impl AppError {
             status,
             message: message.into(),
             protocol_code: None,
+            bearer_challenge: false,
             source: Some(source),
             capture,
         }
@@ -196,6 +199,12 @@ impl Scribe for AppError {
         };
 
         res.status_code(self.status);
+        if self.bearer_challenge {
+            res.headers_mut().insert(
+                http::header::WWW_AUTHENTICATE,
+                http::HeaderValue::from_static("Bearer"),
+            );
+        }
         if let Some(event_id) = sentry_event_id {
             event_id.write_to_response(res);
         }
@@ -270,16 +279,17 @@ impl From<CallContextRejection> for AppError {
     fn from(error: CallContextRejection) -> Self {
         match error {
             CallContextRejection::MissingAuthorizationHeader
-            | CallContextRejection::InvalidAuthorizationHeader => {
-                Self::bad_request(error.to_string())
-            }
-            CallContextRejection::InvalidAccessTokenType(_)
+            | CallContextRejection::InvalidAuthorizationHeader
+            | CallContextRejection::InvalidAccessTokenType(_)
             | CallContextRejection::UnknownAccessToken
             | CallContextRejection::TokenExpired
             | CallContextRejection::SessionRevoked
             | CallContextRejection::UserLocked
             | CallContextRejection::InvalidAdminOrg
-            | CallContextRejection::MissingScope => Self::unauthorized(error.to_string()),
+            | CallContextRejection::MissingScope => Self {
+                bearer_challenge: true,
+                ..Self::unauthorized(error.to_string())
+            },
             CallContextRejection::RepositorySetup(source) => Self::with_source(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Couldn't load the database repository",

@@ -581,22 +581,21 @@ pub async fn security_headers_middleware(
     res: &mut Response,
     ctrl: &mut FlowCtrl,
 ) {
-    let (hsts_header, csp_html_header) =
-        depot
-            .get::<AppState>("app_state")
-            .ok()
-            .map_or((None, None), |state| {
-                (
-                    state
-                        .hsts_header
-                        .as_deref()
-                        .and_then(|value| HeaderValue::from_str(value).ok()),
-                    state
-                        .csp_html_header
-                        .as_deref()
-                        .and_then(|value| HeaderValue::from_str(value).ok()),
-                )
-            });
+    let (hsts_header, csp_html_header) = depot
+        .get::<std::sync::Arc<AppState>>("app_state")
+        .ok()
+        .map_or((None, None), |state| {
+            (
+                state
+                    .hsts_header
+                    .as_deref()
+                    .and_then(|value| HeaderValue::from_str(value).ok()),
+                state
+                    .csp_html_header
+                    .as_deref()
+                    .and_then(|value| HeaderValue::from_str(value).ok()),
+            )
+        });
 
     ctrl.call_next(req, depot, res).await;
 
@@ -634,7 +633,7 @@ pub async fn security_headers_middleware(
 
 /// A Salvo handler that injects [`AppState`] into the depot for every request.
 #[derive(Clone)]
-pub(super) struct InjectAppState(pub(super) AppState);
+pub(super) struct InjectAppState(pub(super) std::sync::Arc<AppState>);
 
 #[salvo::async_trait]
 impl Handler for InjectAppState {

@@ -8,15 +8,11 @@
 //! distinct admin identities to approve before the proposal transitions to
 //! `approved`.
 
-use std::sync::Arc;
-
 use arkret_canonical::Timestamp;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use ulid::Ulid;
-
-pub type RiskActionProposalsServiceHandle = Arc<dyn RiskActionProposalsService>;
 
 /// Lifecycle states for a proposal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +101,9 @@ pub enum RiskActionProposalsError {
     #[error("proposal is not in draft state")]
     NotDraft,
 
+    #[error("proposer cannot approve their own proposal")]
+    SelfApproval,
+
     #[error("admin {0} has already approved this proposal")]
     DuplicateApproval(String),
 
@@ -119,19 +118,19 @@ pub enum RiskActionProposalsError {
 }
 
 #[async_trait]
-pub trait RiskActionProposalsService: Send + Sync {
+pub trait RiskActionProposalsRepository: Send {
     async fn create(
-        &self,
+        &mut self,
         input: CreateProposal,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
 
     async fn get(
-        &self,
+        &mut self,
         id: Ulid,
     ) -> Result<Option<RiskActionProposalRecord>, RiskActionProposalsError>;
 
     async fn list_for_account(
-        &self,
+        &mut self,
         account_id: Ulid,
     ) -> Result<Vec<RiskActionProposalRecord>, RiskActionProposalsError>;
 
@@ -139,7 +138,7 @@ pub trait RiskActionProposalsService: Send + Sync {
     /// `required_approvals`, transitions the proposal from `draft` →
     /// `approved` and stamps `approved_at`.
     async fn approve(
-        &self,
+        &mut self,
         id: Ulid,
         proof: ApprovalProof,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
@@ -148,13 +147,13 @@ pub trait RiskActionProposalsService: Send + Sync {
     /// [`RiskActionProposalsError::NotApproved`] if the proposal has not
     /// reached `approved` yet.
     async fn mark_executed(
-        &self,
+        &mut self,
         id: Ulid,
         executed_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;
 
     async fn cancel(
-        &self,
+        &mut self,
         id: Ulid,
         cancelled_at: Timestamp,
     ) -> Result<RiskActionProposalRecord, RiskActionProposalsError>;

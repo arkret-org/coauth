@@ -51,7 +51,10 @@ pub async fn add_token(
         ..
     } = ctx;
     let mut rng = crate::handlers::account::make_rng();
-    let body: AddRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: AddRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     // Fall back to a randomly generated token string
     let token_str = body
@@ -80,7 +83,8 @@ pub async fn add_token(
         )
         .await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -269,7 +273,8 @@ pub async fn revoke_token(
 
     let revoked = repo.user_registration_token().revoke(&clock, entry).await?;
 
-    crate::handlers::admin::audit_helper::record_admin_operation(
+    crate::handlers::admin::audit_helper::record_admin_operation_signed(
+        &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
         &mut repo,
         &mut rng,
         &*clock,
@@ -371,7 +376,10 @@ pub async fn update_token(
         mut repo, clock, ..
     } = ctx;
     let target_id = extract_ulid_param(req)?;
-    let body: UpdateRequestBody = req.parse_json().await.map_err(AppError::internal)?;
+    let body: UpdateRequestBody = req
+        .parse_json()
+        .await
+        .map_err(|_| AppError::bad_request("invalid JSON request body"))?;
 
     let mut entry = repo
         .user_registration_token()

@@ -1906,9 +1906,7 @@ dependencies = [
  "diesel",
  "diesel-async",
  "horme",
- "jiff 0.2.46",
  "jiff 1.1.1",
- "jiff-cron",
  "opentelemetry 0.32.0",
  "opentelemetry-semantic-conventions 0.32.1",
  "rand_chacha 0.3.1",
@@ -4322,17 +4320,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "jiff-cron"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fa4804a5e6441082f7b8f2e840c639e489902aba5533c1e95c2fb7f0ab23d96c"
-dependencies = [
- "jiff 0.2.46",
- "phf",
- "winnow 1.0.1",
-]
-
-[[package]]
 name = "jiff-diesel"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5858,32 +5845,8 @@ version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
 dependencies = [
- "phf_macros",
  "phf_shared 0.13.1",
  "serde",
-]
-
-[[package]]
-name = "phf_generator"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737"
-dependencies = [
- "fastrand",
- "phf_shared 0.13.1",
-]
-
-[[package]]
-name = "phf_macros"
-version = "0.13.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef"
-dependencies = [
- "phf_generator",
- "phf_shared 0.13.1",
- "proc-macro2",
- "quote",
- "syn 2.0.117",
 ]
 
 [[package]]

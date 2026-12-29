@@ -140,6 +140,31 @@ impl InnerPasswordManager {
     }
 }
 
+// The blocking task owns its permit even if the caller disconnects.
+// Bound memory use across all managers, including unknown-user verification.
+static PASSWORD_WORK: std::sync::LazyLock<tokio::sync::Semaphore> =
+    std::sync::LazyLock::new(|| {
+        tokio::sync::Semaphore::new(
+            std::thread::available_parallelism()
+                .map_or(1, usize::from)
+                .min(8),
+        )
+    });
+
+async fn password_work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let permit = PASSWORD_WORK
+        .acquire()
+        .await
+        .expect("password semaphore is never closed");
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+}
+
 impl PasswordManager {
     /// Creates a password manager with one active hasher and complexity score.
     #[must_use]
@@ -190,13 +215,15 @@ impl PasswordManager {
     /// # Errors
     ///
     /// Returns an error if the password manager is disabled
-    pub fn is_password_complex_enough(
+    pub async fn is_password_complex_enough(
         &self,
         password: &str,
     ) -> Result<bool, PasswordManagerDisabledError> {
         let inner = self.get_inner()?;
-        let score = zxcvbn(password, &[]);
-        Ok(u8::from(score.score()) >= inner.minimum_complexity)
+        let password = Zeroizing::new(password.to_owned());
+        password_work(move || u8::from(zxcvbn(&password, &[]).score()) >= inner.minimum_complexity)
+            .await
+            .map_err(|_| PasswordManagerDisabledError)
     }
 
     /// Run a dummy hash with the supplied password to produce timing
@@ -229,7 +256,7 @@ impl PasswordManager {
         let rng = rand_chacha::ChaChaRng::from_rng(rng)?;
         let span = tracing::Span::current();
 
-        tokio::task::spawn_blocking(move || {
+        password_work(move || {
             span.in_scope(move || {
                 inner
                     .current_hasher
@@ -262,7 +289,7 @@ impl PasswordManager {
         let rng = rand_chacha::ChaChaRng::from_rng(rng)?;
         let span = tracing::Span::current();
 
-        let hashed = tokio::task::spawn_blocking(move || {
+        let hashed = password_work(move || {
             span.in_scope(move || inner.current_hasher.hash_blocking(rng, password))
         })
         .await??;
@@ -289,7 +316,7 @@ impl PasswordManager {
         let inner = self.get_inner()?;
         let span = tracing::Span::current();
 
-        let outcome = tokio::task::spawn_blocking(move || {
+        let outcome = password_work(move || {
             span.in_scope(move || {
                 anyhow::ensure!(scheme == 1, "Password hash must use the current v1 scheme");
                 match inner.verify_blocking(&hashed_password, password.as_bytes())? {
@@ -318,7 +345,7 @@ impl PasswordManager {
         let rng = rand_chacha::ChaChaRng::from_rng(rng)?;
         let span = tracing::Span::current();
 
-        tokio::task::spawn_blocking(move || {
+        password_work(move || {
             span.in_scope(move || {
                 anyhow::ensure!(scheme == 1, "Password hash must use the current v1 scheme");
                 match inner.verify_blocking(&hashed_password, password.as_bytes())? {

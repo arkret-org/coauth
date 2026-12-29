@@ -25,7 +25,6 @@ use coauth_principal::ConnectorAdmin;
 use coauth_storage_postgres::PgRepositoryFactory;
 use coauth_storage_postgres::account_claims::account_claims_service;
 use coauth_storage_postgres::admin_invite_review::admin_invite_review_service;
-use coauth_storage_postgres::risk_action_proposals::risk_action_proposals_service;
 use coauth_tasks::QueueWorker;
 use coauth_templates::{SiteConfigExt, Templates};
 use cookie_store::{CookieStore, RawCookie};
@@ -354,10 +353,6 @@ impl Handler for InjectTestState {
         depot.insert(
             "risk_action_state_service",
             default_risk_action_state_service(),
-        );
-        depot.insert(
-            "risk_action_proposals_service",
-            risk_action_proposals_service(state.repository_factory.pool().clone()),
         );
         depot.insert(
             "account_claims_service",
@@ -863,6 +858,67 @@ impl TestState {
         repo.save().await.unwrap();
 
         (access_token, session.id)
+    }
+
+    pub async fn seed_device_grant(
+        &self,
+        repo: &mut BoxRepository,
+        browser_session: &coauth_data::BrowserSession,
+        device_id: &str,
+    ) -> coauth_data::SessionGrant {
+        let mut rng = self.rng();
+        let grant_config = coauth_config::ArkretConfig {
+            deployment_profile: coauth_config::DeploymentProfileConfig::PersonalNode,
+            principal_method: coauth_config::PrincipalMethodConfig::DidWebvh,
+            runtime_owning_station_identity: coauth_config::RuntimeOwningStationIdentity::fixture(
+                "did:web:auth.example",
+            ),
+            // Session-grant audiences are Station core DIDs.
+            admin_audience: Some("ak:did_core:web:principal.example.com".to_owned()),
+            ..coauth_config::ArkretConfig::default()
+        };
+        let session_private = coauth_keyring::PrivateKey::generate_ed25519(&mut rng);
+        let session_public = coauth_jose::jwk::PublicJsonWebKey::new(
+            coauth_jose::jwk::JsonWebKeyPublicParameters::from(&session_private),
+        );
+        let principal_id = "ak:did_core:web:alice.example";
+        let station_id =
+            crate::services::station_trust::required_audience_for(&self.url_builder, &grant_config);
+        let account_id = arkret_wire::AccountId::new(
+            arkret_identifiers::DidCoreId::new(principal_id).unwrap(),
+            arkret_identifiers::DidCoreId::new(station_id).unwrap(),
+        );
+        // The revoke cascade selects grants active at the wall clock, so the
+        // seeded grant has to be minted against the same clock; one minted at
+        // the mock epoch is already years expired.
+        let grant_clock = coauth_data::SystemClock::default();
+        let mut material = crate::services::session_grant::issue_session_grant(
+            &mut rng,
+            &grant_clock,
+            &self.url_builder,
+            &grant_config,
+            crate::services::session_grant::TestGrantIssuance {
+                browser_session,
+                session_public_key: session_public,
+                subject_id: principal_id,
+                account_id: &account_id,
+                device_id: arkret_identifiers::DeviceId::new(device_id.to_owned()).unwrap(),
+                scopes: vec![
+                    "ak.self.committed_event.stream.subscribe.v1".to_owned(),
+                    format!("urn:arkret:client:device:{device_id}"),
+                ],
+            },
+        )
+        .unwrap();
+        crate::services::session_grant::persist_session_grant(
+            repo,
+            &mut rng,
+            &grant_clock,
+            browser_session,
+            &mut material,
+        )
+        .await
+        .unwrap()
     }
 
     pub async fn repository(&self) -> Result<BoxRepository, RepositoryError> {

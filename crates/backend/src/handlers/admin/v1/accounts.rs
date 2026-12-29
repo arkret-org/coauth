@@ -82,21 +82,27 @@ impl AccountRecord {
         let arkret_config = depot.arkret_config()?;
         let did_resolver = depot.did_resolver_service()?;
         let mut repo = depot.repo().await?;
-        let status = admin_account_status(user.status);
-        let primary_principal_id =
-            primary_did_for_user(&mut repo, &user, &arkret_config, did_resolver.as_ref())
-                .await?
-                .map(|did| {
-                    project_did_to_core_id(&did).map_err(|error| {
-                        AppError::internal(std::io::Error::other(format!(
-                            "stored primary DID cannot project to a principal id: {error}"
-                        )))
-                    })
-                })
-                .transpose()?;
-        let principal_ids = primary_principal_id.iter().cloned().collect();
+        let did =
+            primary_did_for_user(&mut repo, &user, &arkret_config, did_resolver.as_ref()).await?;
         repo.cancel().await?;
+        Self::from_binding(user, did)
+    }
 
+    fn from_binding(
+        user: coauth_data::User,
+        did: Option<arkret_identifiers::Did>,
+    ) -> Result<Self, AppError> {
+        let status = admin_account_status(user.status);
+        let primary_principal_id = did
+            .map(|did| {
+                project_did_to_core_id(&did).map_err(|error| {
+                    AppError::internal(std::io::Error::other(format!(
+                        "stored primary DID cannot project to a principal id: {error}"
+                    )))
+                })
+            })
+            .transpose()?;
+        let principal_ids = primary_principal_id.iter().cloned().collect();
         Ok(Self {
             id: user.id,
             attributes: AdminAccountAttributes {
@@ -228,12 +234,12 @@ pub async fn list_accounts(
         IncludeCount::True => {
             let page = repo.user().list(filter, pagination).await?;
             let count = repo.user().count(filter).await?;
-            let page = map_page_async(page, depot).await?;
+            let page = map_page_async(page, depot, &mut repo).await?;
             paginated_response_for_page(page, pagination, Some(count), &base)
         }
         IncludeCount::False => {
             let page = repo.user().list(filter, pagination).await?;
-            let page = map_page_async(page, depot).await?;
+            let page = map_page_async(page, depot, &mut repo).await?;
             paginated_response_for_page(page, pagination, None, &base)
         }
         IncludeCount::Only => {
@@ -443,15 +449,13 @@ async fn patch_account(
     let station = depot.station()?;
     let keyring = depot.keyring()?;
     let service_id = crate::services::station_trust::owning_station_id_for(&arkret_config);
-    let service_did = crate::services::station_trust::owning_station_did_for(&arkret_config);
     let issuer_context =
         crate::services::account_status_publication::AccountStatusIssuerContext::from_depot(depot)?;
     let audit_signing = AdminAuditSigning {
         issuer_context: &issuer_context,
         keyring: &keyring,
         service_id: &service_id,
-        service_did: &service_did,
-        fail_closed: arkret_config.audit_signature_fail_closed,
+        audit: &crate::handlers::admin::audit_helper::RequestAudit::new(req, depot)?,
     };
     let mut rng = crate::handlers::account::make_rng();
 
@@ -463,14 +467,7 @@ async fn patch_account(
     // `ApprovalProof` row inside the proposal's `approval_proofs` JSONB
     // column.
     //
-    // REL-03: the proposal MUST be consumed (`mark_executed`) *before* the
-    // mutation runs, not after. `mark_executed` transitions the proposal
-    // `approved -> executed`; a second concurrent request observes the
-    // proposal already `executed` and is rejected with
-    // `AlreadyExecuted`, so the high-risk mutation cannot be double-applied
-    // off a single approved proposal. (Previously the consume happened
-    // after the mutation, leaving a TOCTOU window where two requests both
-    // mutated before either marked the proposal executed.)
+    // Claim execution in the same transaction as the mutation and audit.
     let approved_proposal = if coauth_data::risk_action_proposals::is_high_risk_action(action_label)
     {
         let proposal_id_raw = req
@@ -485,16 +482,11 @@ async fn patch_account(
             })?;
         let proposal_ulid = Ulid::from_string(proposal_id_raw.trim())
             .map_err(|err| AppError::bad_request(format!("invalid proposal_id: {err}")))?;
-        let proposals = depot.risk_action_proposals_service()?;
-        let existing = proposals
+        let existing = repo
+            .risk_action_proposals()
             .get(proposal_ulid)
             .await
-            .map_err(|err| {
-                AppError::new(
-                    salvo::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("risk_action lookup: {err}"),
-                )
-            })?
+            .map_err(risk_action::map_risk_action_proposals_error)?
             .ok_or_else(|| AppError::not_found("risk_action proposal not found"))?;
         if existing.account_id != id {
             return Err(AppError::bad_request(
@@ -520,21 +512,12 @@ async fn patch_account(
         None
     };
 
-    // REL-03: consume the approved proposal *before* applying the
-    // mutation. This claims execution rights (`approved -> executed`); a
-    // concurrent request racing on the same proposal sees `AlreadyExecuted`
-    // and is rejected, so the mutation runs at most once per proposal.
     if let Some(proposal_ulid) = approved_proposal {
-        let proposals = depot.risk_action_proposals_service()?;
-        let _ = proposals
+        let _ = repo
+            .risk_action_proposals()
             .mark_executed(proposal_ulid, clock.now())
             .await
-            .map_err(|err| {
-                AppError::new(
-                    salvo::http::StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("risk_action mark_executed: {err}"),
-                )
-            })?;
+            .map_err(risk_action::map_risk_action_proposals_error)?;
     }
 
     let account = crate::services::user_admin::patch_user(
@@ -564,16 +547,27 @@ async fn patch_account(
 async fn map_page_async(
     page: coauth_data::Page<coauth_data::User>,
     depot: &Depot,
+    repo: &mut coauth_data::BoxRepository,
 ) -> Result<coauth_data::Page<AccountRecord>, AppError> {
     let coauth_data::Page {
         has_next_page,
         has_previous_page,
         edges,
     } = page;
+    let ids: Vec<_> = edges.iter().map(|edge| edge.node.id).collect();
+    let station = crate::services::station_trust::owning_station_id_for(&depot.arkret_config()?);
+    let mut bindings: std::collections::HashMap<_, _> = repo
+        .principal_did()
+        .list_for_users_and_audience(&ids, station.as_str())
+        .await?
+        .into_iter()
+        .map(|binding| (binding.user_id, binding.verified_did))
+        .collect();
     let mut mapped_edges = Vec::with_capacity(edges.len());
     for edge in edges {
         let cursor = edge.cursor;
-        let node = AccountRecord::from_user(edge.node, depot).await?;
+        let did = bindings.remove(&edge.node.id);
+        let node = AccountRecord::from_binding(edge.node, did)?;
         mapped_edges.push(coauth_data::pagination::Edge { cursor, node });
     }
     Ok(coauth_data::Page {

@@ -73,6 +73,9 @@ repository_impl! {
         /// Returns [`Self::Error`] if the underlying repository fails
         async fn lookup(&mut self, id: Ulid) -> Result<Option<DeviceCodeGrant>, Self::Error>;
 
+        /// Lock the current row before deciding a state transition.
+        async fn lookup_for_update(&mut self, id: Ulid) -> Result<Option<DeviceCodeGrant>, Self::Error>;
+
         /// Lookup a device code grant by its device code
         ///
         /// Returns the device code grant if found, [`None`] otherwise
@@ -84,7 +87,7 @@ repository_impl! {
         /// # Errors
         ///
         /// Returns [`Self::Error`] if the underlying repository fails
-        async fn find_by_device_code(
+        async fn find_by_device_code_for_update(
             &mut self,
             device_code: &str,
         ) -> Result<Option<DeviceCodeGrant>, Self::Error>;

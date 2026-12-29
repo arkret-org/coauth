@@ -1599,7 +1599,7 @@ async fn test_device_code_grant_repository() {
     // Check that we can find the grant by device code
     let lookup = repo
         .oauth_device_code_grant()
-        .find_by_device_code(device_code)
+        .find_by_device_code_for_update(device_code)
         .await
         .unwrap();
     assert_eq!(lookup.as_ref(), Some(&grant));
@@ -1658,7 +1658,19 @@ async fn test_device_code_grant_repository() {
         .await
         .unwrap();
 
-    // We can mark it as exchanged
+    // A concurrent transaction must observe the committed exchange, not
+    // the previously fulfilled grant. A stale caller cannot overwrite it.
+    repo.save().await.unwrap();
+    let factory = PgRepositoryFactory::new(pool.clone());
+    let mut repo = factory.create().await.unwrap();
+    let mut contender = factory.create().await.unwrap();
+    let stale = grant.clone();
+    let grant = repo
+        .oauth_device_code_grant()
+        .find_by_device_code_for_update(device_code)
+        .await
+        .unwrap()
+        .unwrap();
     let grant = repo
         .oauth_device_code_grant()
         .exchange(&clock, grant, &session)
@@ -1668,7 +1680,25 @@ async fn test_device_code_grant_repository() {
     assert!(!grant.is_fulfilled());
     assert!(grant.is_exchanged());
 
-    // We can't mark it as exchanged again
+    {
+        let mut store = contender.oauth_device_code_grant();
+        let waiting = store.find_by_device_code_for_update(device_code);
+        tokio::pin!(waiting);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), &mut waiting)
+                .await
+                .is_err()
+        );
+        repo.save().await.unwrap();
+        assert!(waiting.await.unwrap().unwrap().is_exchanged());
+    }
+    let mut repo = contender;
+    assert!(
+        repo.oauth_device_code_grant()
+            .exchange(&clock, stale, &session)
+            .await
+            .is_err()
+    );
     let res = repo
         .oauth_device_code_grant()
         .exchange(&clock, grant, &session)

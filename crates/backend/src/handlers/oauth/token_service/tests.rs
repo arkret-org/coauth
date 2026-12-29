@@ -277,7 +277,11 @@ async fn make_refresh_fixture(seed: u64, handle: &str) -> Option<RefreshFixture>
             None,
             None,
             None,
-            vec![GrantType::AuthorizationCode, GrantType::RefreshToken],
+            vec![
+                GrantType::AuthorizationCode,
+                GrantType::RefreshToken,
+                GrantType::DeviceCode,
+            ],
             Some(format!("{handle} client")),
             None,
             None,
@@ -285,7 +289,7 @@ async fn make_refresh_fixture(seed: u64, handle: &str) -> Option<RefreshFixture>
             None,
             None,
             None,
-            None,
+            Some(JsonWebSignatureAlg::Ed25519),
             None,
             None,
             None,
@@ -483,6 +487,105 @@ async fn assert_session_grant_revoked(fixture: &RefreshFixture) {
         .expect("session grant should exist");
     assert!(grant.revoked_at.is_some());
     repo.cancel().await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_device_exchange_issues_only_one_token() {
+    let Some(f) = make_refresh_fixture(880, "device-concurrent").await else {
+        return;
+    };
+    let mut rng = ChaChaRng::seed_from_u64(881);
+    let mut repo = f.factory.create().await.unwrap();
+    let user = repo
+        .user()
+        .add(&mut rng, &f.clock, "device-owner".to_owned())
+        .await
+        .unwrap();
+    let session = repo
+        .browser_session()
+        .add(&mut rng, &f.clock, &user, None)
+        .await
+        .unwrap();
+    let grant = coauth_oauth_types::requests::DeviceCodeGrant {
+        device_code: "device-code".into(),
+    };
+    let pending = repo
+        .oauth_device_code_grant()
+        .add(
+            &mut rng,
+            &f.clock,
+            coauth_data::oauth::OAuthDeviceCodeGrantParams {
+                client: &f.client,
+                scope: Scope::from_iter([OPENID]),
+                device_code: grant.device_code.clone(),
+                user_code: "usercode".into(),
+                expires_in: jiff::SignedDuration::from_secs(300),
+                ip_address: None,
+                user_agent: None,
+            },
+        )
+        .await
+        .unwrap();
+    repo.oauth_device_code_grant()
+        .fulfill(&f.clock, pending, &session)
+        .await
+        .unwrap();
+    repo.save().await.unwrap();
+    let keyring = ed25519_keyring();
+    let url = UrlBuilder::new("https://auth.local.host/".parse().unwrap(), None, None);
+    let redeem = async |seed| {
+        let mut rng = ChaChaRng::seed_from_u64(seed);
+        let repo = f.factory.create().await.unwrap();
+        let (reply, repo) = exchange_device_code(
+            &mut rng,
+            &f.clock,
+            &f.activity_tracker,
+            &grant,
+            &f.client,
+            &keyring,
+            &url,
+            &ArkretConfig::default(),
+            &f.site_config,
+            repo,
+            None,
+        )
+        .await?;
+        repo.save().await.unwrap();
+        Ok::<_, DeviceCodeExchangeError>(reply)
+    };
+    let results = tokio::join!(redeem(882), redeem(883));
+    assert!(matches!(
+        results,
+        (Ok(_), Err(DeviceCodeExchangeError::DeviceCodeExchanged))
+            | (Err(DeviceCodeExchangeError::DeviceCodeExchanged), Ok(_))
+    ));
+    f.shutdown();
+}
+
+#[tokio::test]
+async fn concurrent_refresh_revokes_the_winning_successor() {
+    let Some(fixture) = make_refresh_fixture(701, "refresh-race-user").await else {
+        return;
+    };
+    let token = fixture.initial_refresh_token.refresh_token.clone();
+    let (first, second) = tokio::join!(
+        redeem_refresh_token(&fixture, token.clone(), 702),
+        redeem_refresh_token(&fixture, token, 703)
+    );
+    let reply = match (first, second) {
+        (Ok(reply), Err(RefreshTokenExchangeError::RefreshTokenInvalid(id)))
+        | (Err(RefreshTokenExchangeError::RefreshTokenInvalid(id)), Ok(reply))
+            if id == fixture.initial_refresh_token.id =>
+        {
+            reply
+        }
+        _ => panic!("exactly one rotation must succeed and the other must detect reuse"),
+    };
+    let successor = find_refresh_token(&fixture, reply.refresh_token.as_deref().unwrap()).await;
+    assert_refresh_tokens_revoked(&fixture, &[fixture.initial_refresh_token.id, successor.id])
+        .await;
+    assert_session_grant_revoked(&fixture).await;
+    fixture.shutdown();
 }
 
 #[tokio::test]

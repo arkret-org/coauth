@@ -321,6 +321,27 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         Ok(jobs)
     }
 
+    async fn lock_reservation(
+        &mut self,
+        id: Ulid,
+        worker_id: Ulid,
+        attempt: usize,
+    ) -> Result<bool, Self::Error> {
+        let Ok(attempt) = i32::try_from(attempt) else {
+            return Ok(false);
+        };
+        let rows = queue_jobs::table
+            .find(Uuid::from(id))
+            .filter(queue_jobs::status.eq("running"))
+            .filter(queue_jobs::started_by.eq(Some(Uuid::from(worker_id))))
+            .filter(queue_jobs::attempt.eq(attempt))
+            .for_update()
+            .select(queue_jobs::id)
+            .get_results::<Uuid>(self.conn)
+            .await?;
+        Ok(!rows.is_empty())
+    }
+
     async fn release_for_continuation(
         &mut self,
         id: Ulid,

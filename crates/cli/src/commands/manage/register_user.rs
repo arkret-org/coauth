@@ -363,7 +363,11 @@ pub(super) async fn handle_register_user(
             return Ok(ExitCode::from(1));
         }
 
-        if !ignore_password_complexity && !password_manager.is_password_complex_enough(password)? {
+        if !ignore_password_complexity
+            && !password_manager
+                .is_password_complex_enough(password)
+                .await?
+        {
             tracing::error!("That password is too weak.");
             return Ok(ExitCode::from(1));
         }
@@ -495,7 +499,9 @@ pub(super) async fn handle_register_user(
                     continue;
                 }
                 if !ignore_password_complexity
-                    && !password_manager.is_password_complex_enough(&password)?
+                    && !password_manager
+                        .is_password_complex_enough(&password)
+                        .await?
                 {
                     warn!("That password is too weak.");
                     continue;

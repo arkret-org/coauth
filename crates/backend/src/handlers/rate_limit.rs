@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Rate limiting using Salvo's built-in `SlidingGuard` + `MokaStore`.
+//! Sliding-window rate limiting with sharded state.
 //!
 //! Each operation has one or more keyed rate limiters. The [`Limiter`] struct
 //! wraps them all and exposes `check_*` methods that mirror the old
@@ -24,9 +24,36 @@ use ulid::Ulid;
 /// may track at once. The per-key keys (source IP / email / phone / session
 /// ULID) are attacker-controllable, so without a cap an adversary rotating
 /// keys could grow the guard map without bound (a DoS on the anti-abuse
-/// component itself). When the cap is reached we evict the least-recently-seen
-/// entries before inserting a new key.
+/// component itself). New keys are denied while a shard is full.
 const MAX_KEYED_GUARDS: usize = 100_000;
+static REJECTED: std::sync::LazyLock<opentelemetry::metrics::Counter<u64>> =
+    std::sync::LazyLock::new(|| {
+        crate::telemetry::METER
+            .u64_counter("coauth.ratelimit.rejected")
+            .build()
+    });
+static EVICTED: std::sync::LazyLock<opentelemetry::metrics::Counter<u64>> =
+    std::sync::LazyLock::new(|| {
+        crate::telemetry::METER
+            .u64_counter("coauth.ratelimit.evictions")
+            .build()
+    });
+static LOCKOUTS: std::sync::LazyLock<opentelemetry::metrics::Counter<u64>> =
+    std::sync::LazyLock::new(|| {
+        crate::telemetry::METER
+            .u64_counter("coauth.auth.lockouts")
+            .build()
+    });
+
+const SHARDS: usize = 32;
+const SHARD_CAPACITY: usize = MAX_KEYED_GUARDS / SHARDS;
+
+fn shard(key: &impl Hash) -> usize {
+    use std::hash::BuildHasher;
+    static HASH: std::sync::LazyLock<std::collections::hash_map::RandomState> =
+        std::sync::LazyLock::new(Default::default);
+    (HASH.hash_one(key) % SHARDS as u64) as usize
+}
 
 // ---------------------------------------------------------------------------
 // Error types (unchanged public API)
@@ -164,7 +191,7 @@ impl RequesterFingerprint {
 /// the map mutex across the verify call gives us the atomic
 /// read-modify-write semantics rate limiting requires.
 struct KeyedLimiter<K: Clone + Eq + Hash + Send + Sync + 'static> {
-    state: Mutex<KeyedLimiterState<K>>,
+    state: Box<[Mutex<KeyedLimiterState<K>>]>,
     quota: CelledQuota,
     /// The quota period as a `std::time::Duration`, precomputed for lazy
     /// eviction. A guard whose window has fully elapsed (no activity for at
@@ -199,10 +226,14 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> KeyedLimiter<K> {
         let cells = limit.min(10);
         let quota = CelledQuota::new(limit, cells, period.try_into().ok()?);
         Some(Self {
-            state: Mutex::new(KeyedLimiterState {
-                guards: HashMap::new(),
-                next_sweep: Instant::now() + period,
-            }),
+            state: (0..SHARDS)
+                .map(|_| {
+                    Mutex::new(KeyedLimiterState {
+                        guards: HashMap::new(),
+                        next_sweep: Instant::now() + period,
+                    })
+                })
+                .collect(),
             quota,
             period,
         })
@@ -213,24 +244,24 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> KeyedLimiter<K> {
     /// Before verifying, expired guards (untouched for at least one full quota
     /// period) are evicted so the map does not grow without bound under
     /// attacker-controlled keys. If the map is at capacity and the key is new,
-    /// the least-recently-seen entries are dropped to make room.
+    /// fail closed until expired entries can be swept.
     async fn check(&self, key: &K) -> bool {
-        let mut state = self.state.lock().await;
+        let mut state = self.state[shard(key)].lock().await;
         let now = Instant::now();
 
         if now >= state.next_sweep {
+            let before = state.guards.len();
             state
                 .guards
                 .retain(|_, entry| now.duration_since(entry.last_seen) < self.period);
+            EVICTED.add((before - state.guards.len()) as u64, &[]);
             state.next_sweep = now + self.period;
         }
         let map = &mut state.guards;
 
-        // Capacity cap: if we are about to insert a brand-new key but the map
-        // is full, drop the oldest entries first. Existing keys never trigger
-        // this branch (they update in place).
-        if map.len() >= MAX_KEYED_GUARDS && !map.contains_key(key) {
-            Self::evict_oldest(map);
+        if map.len() >= SHARD_CAPACITY && !map.contains_key(key) {
+            REJECTED.add(1, &[opentelemetry::KeyValue::new("reason", "capacity")]);
+            return false;
         }
 
         let entry = map.entry(key.clone()).or_insert_with(|| GuardEntry {
@@ -238,19 +269,11 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> KeyedLimiter<K> {
             last_seen: now,
         });
         entry.last_seen = now;
-        entry.guard.verify(&self.quota).await
-    }
-
-    /// Drop roughly the oldest 10% of entries by `last_seen` to make room when
-    /// the capacity cap is hit. Removing a 10% slab amortises the O(n) scan
-    /// cost across many insertions rather than scanning on every call.
-    fn evict_oldest(map: &mut HashMap<K, GuardEntry>) {
-        let target = map.len() / 10 + 1;
-        let mut seen: Vec<Instant> = map.values().map(|e| e.last_seen).collect();
-        // Find the `target`-th oldest timestamp as the eviction cutoff.
-        seen.sort_unstable();
-        let cutoff = seen[target.min(seen.len() - 1)];
-        map.retain(|_, entry| entry.last_seen > cutoff);
+        let allowed = entry.guard.verify(&self.quota).await;
+        if !allowed {
+            REJECTED.add(1, &[opentelemetry::KeyValue::new("reason", "quota")]);
+        }
+        allowed
     }
 }
 
@@ -273,7 +296,7 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> KeyedLimiter<K> {
 /// The same `MAX_KEYED_GUARDS` cap and lazy sweep as `KeyedLimiter` apply
 /// anyway, because an unbounded in-memory map is a DoS on the control itself.
 struct FailedLoginTracker {
-    state: Mutex<HashMap<Ulid, FailedLoginState>>,
+    state: Box<[Mutex<HashMap<Ulid, FailedLoginState>>]>,
     threshold: u32,
     lockout: Duration,
     failure_window: Duration,
@@ -289,7 +312,7 @@ struct FailedLoginState {
 impl FailedLoginTracker {
     fn new(config: &coauth_config::LoginLockoutConfig) -> Self {
         Self {
-            state: Mutex::new(HashMap::new()),
+            state: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
             threshold: config.consecutive_failures,
             lockout: Duration::from_secs(config.lockout_seconds),
             failure_window: Duration::from_secs(config.failure_window_seconds),
@@ -306,8 +329,17 @@ impl FailedLoginTracker {
             return Ok(());
         }
         let now = Instant::now();
-        let mut state = self.state.lock().await;
-        self.sweep(&mut state, now);
+        let mut state = self.state[shard(&account)].lock().await;
+        if state.len() >= SHARD_CAPACITY && !state.contains_key(&account) {
+            self.sweep(&mut state, now);
+            if state.len() >= SHARD_CAPACITY {
+                return Err(LoginLockedOutError {
+                    account,
+                    failures: 0,
+                    retry_after: self.failure_window,
+                });
+            }
+        }
         let Some(entry) = state.get(&account) else {
             return Ok(());
         };
@@ -327,10 +359,12 @@ impl FailedLoginTracker {
             return;
         }
         let now = Instant::now();
-        let mut state = self.state.lock().await;
-        self.sweep(&mut state, now);
-        if state.len() >= MAX_KEYED_GUARDS && !state.contains_key(&account) {
-            Self::evict_oldest(&mut state);
+        let mut state = self.state[shard(&account)].lock().await;
+        if state.len() >= SHARD_CAPACITY && !state.contains_key(&account) {
+            self.sweep(&mut state, now);
+            if state.len() >= SHARD_CAPACITY {
+                return;
+            }
         }
         let entry = state.entry(account).or_insert(FailedLoginState {
             consecutive_failures: 0,
@@ -346,6 +380,9 @@ impl FailedLoginTracker {
         entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
         entry.last_failure = now;
         if entry.consecutive_failures >= self.threshold {
+            if entry.locked_until.is_none_or(|until| until <= now) {
+                LOCKOUTS.add(1, &[]);
+            }
             entry.locked_until = Some(now + self.lockout);
         }
     }
@@ -359,7 +396,7 @@ impl FailedLoginTracker {
         if !self.enabled() {
             return;
         }
-        self.state.lock().await.remove(&account);
+        self.state[shard(&account)].lock().await.remove(&account);
     }
 
     /// Drop entries that are neither locked nor inside the failure window.
@@ -369,14 +406,6 @@ impl FailedLoginTracker {
             entry.locked_until.is_some_and(|until| until > now)
                 || now.duration_since(entry.last_failure) < self.failure_window
         });
-    }
-
-    fn evict_oldest(state: &mut HashMap<Ulid, FailedLoginState>) {
-        let target = state.len() / 10 + 1;
-        let mut seen: Vec<Instant> = state.values().map(|entry| entry.last_failure).collect();
-        seen.sort_unstable();
-        let cutoff = seen[target.min(seen.len() - 1)];
-        state.retain(|_, entry| entry.last_failure > cutoff);
     }
 }
 

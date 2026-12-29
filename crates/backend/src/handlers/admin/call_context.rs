@@ -88,11 +88,8 @@ impl Scribe for CallContextRejection {
 
         let (status, response) = match &self {
             CallContextRejection::InvalidAuthorizationHeader
-            | CallContextRejection::MissingAuthorizationHeader => {
-                (StatusCode::BAD_REQUEST, ErrorOutcome::from_error(&self))
-            }
-
-            CallContextRejection::UnknownAccessToken
+            | CallContextRejection::MissingAuthorizationHeader
+            | CallContextRejection::UnknownAccessToken
             | CallContextRejection::TokenExpired
             | CallContextRejection::SessionRevoked
             | CallContextRejection::UserLocked
@@ -120,6 +117,12 @@ impl Scribe for CallContextRejection {
         };
 
         res.status_code(status);
+        if status == StatusCode::UNAUTHORIZED {
+            res.headers_mut().insert(
+                http::header::WWW_AUTHENTICATE,
+                http::HeaderValue::from_static("Bearer"),
+            );
+        }
         if let Some(event_id) = sentry_event_id
             && let Ok(value) = http::HeaderValue::from_str(&event_id.to_string())
         {
@@ -252,8 +255,11 @@ pub async fn extract_call_context(
                         return Err(CallContextRejection::UserLocked);
                     }
                 }
-                PersonalSessionOwner::OAuthClient(_) => {
-                    // nop: Client owners are always valid
+                PersonalSessionOwner::OAuthClient(client_id) => {
+                    repo.oauth_client()
+                        .lookup(client_id)
+                        .await?
+                        .ok_or(CallContextRejection::SessionRevoked)?;
                 }
             }
 

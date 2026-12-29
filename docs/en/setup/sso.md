@@ -3,6 +3,11 @@
 The authentication service supports using an upstream OpenID Connect provider to authenticate its users.
 Multiple providers can be configured, and can be used in conjunction with the local password database authentication.
 
+For enterprise logins, choose standard OIDC or the dedicated WeCom, Feishu or DingTalk adapter.
+GitHub, QQ Connect and WeChat Open Platform are optional login providers.
+Configure credentials and callbacks only for the providers you intend to use.
+Upstream login does not extend the set of accepted DID methods or authorize a provider to issue principal bindings for this Station.
+
 Any OIDC compliant provider should work with the service as long as it supports the authorization code flow.
 
 **Note that the service does not support other SSO protocols such as SAML**, and there is no plan to support them in the future.
