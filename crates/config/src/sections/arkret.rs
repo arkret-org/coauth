@@ -351,6 +351,12 @@ pub struct ArkretConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub erasure_propagation_window_ms: Option<std::num::NonZeroU64>,
 
+    /// Maximum combined peers and receipts in a holder status response.
+    /// Defaults to 4096. The protocol byte ceiling always applies independently.
+    #[schemars(with = "Option<usize>", range(min = 1, max = 4096))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub erasure_status_page_items: Option<std::num::NonZeroUsize>,
+
     /// Runtime-only PQ-hybrid TLS deployment probe outcome
     /// (`ARKRET_PQ_TLS_DEPLOYMENT_PROBE` or live startup probe).
     #[serde(skip)]
@@ -384,12 +390,26 @@ impl Default for ArkretConfig {
             allow_restricted_recovery_candidates: false,
             erasure_request_max_auth_age: None,
             erasure_propagation_window_ms: None,
+            erasure_status_page_items: None,
             pq_hybrid_tls_probe: PqHybridTlsProbeState::default(),
         }
     }
 }
 
 impl ArkretConfig {
+    const MAX_ERASURE_STATUS_PAGE_ITEMS: usize = 4096;
+
+    /// Combined entry limit for a single account erasure evidence page.
+    #[must_use]
+    pub fn erasure_status_page_limit(&self) -> usize {
+        self.erasure_status_page_items
+            .map_or(
+                Self::MAX_ERASURE_STATUS_PAGE_ITEMS,
+                std::num::NonZeroUsize::get,
+            )
+            .min(Self::MAX_ERASURE_STATUS_PAGE_ITEMS)
+    }
+
     /// Resolve every Station shared-secret file exactly once during process
     /// startup, then reject empty or duplicate resolved credentials.
     ///
@@ -428,6 +448,7 @@ impl ArkretConfig {
             && !self.audit_signature_fail_closed
             && self.erasure_request_max_auth_age.is_none()
             && self.erasure_propagation_window_ms.is_none()
+            && self.erasure_status_page_items.is_none()
     }
 
     /// Set of host names this deployment trusts as outbound
@@ -556,6 +577,16 @@ impl ConfigurationSection for ArkretConfig {
         if self.session_grant_ttl < min_ttl || self.session_grant_ttl > max_ttl {
             return Err(std::io::Error::other(
                 "arkret.session_grant_ttl must be between 60 and 86400 seconds",
+            )
+            .into());
+        }
+
+        if self
+            .erasure_status_page_items
+            .is_some_and(|items| items.get() > Self::MAX_ERASURE_STATUS_PAGE_ITEMS)
+        {
+            return Err(std::io::Error::other(
+                "arkret.erasure_status_page_items must be between 1 and 4096",
             )
             .into());
         }
@@ -766,6 +797,27 @@ impl StationConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn erasure_status_page_items_are_bounded_and_optional() {
+        let config = |items: usize| {
+            serde_json::from_value::<ArkretConfig>(serde_json::json!({
+                "erasure_status_page_items": items
+            }))
+        };
+        let figment = figment::Figment::new();
+        assert_eq!(ArkretConfig::default().erasure_status_page_limit(), 4096);
+        assert!(config(0).is_err());
+        for items in [1, 2, 4096] {
+            let valid = config(items).unwrap();
+            assert!(!valid.is_default());
+            assert!(valid.validate(&figment).is_ok());
+            assert_eq!(valid.erasure_status_page_limit(), items);
+        }
+        let oversized = config(4097).unwrap();
+        assert!(oversized.validate(&figment).is_err());
+        assert_eq!(oversized.erasure_status_page_limit(), 4096);
+    }
 
     #[test]
     fn trust_domain_accepts_well_formed_scope() {

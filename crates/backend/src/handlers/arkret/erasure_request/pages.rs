@@ -13,8 +13,6 @@ use super::*;
 mod propagation;
 
 const DOMAIN: &[u8] = b"coauth.erasure.evidence.cursor.v1";
-// Server-side entry ceiling is independent of the protocol byte budget.
-const MAX_ITEMS: usize = 4096;
 
 #[derive(Debug)]
 pub(super) struct Continuation {
@@ -138,7 +136,7 @@ pub(super) fn page(
     seal: Option<AccountErasureHomeSeal>,
     receipts: Vec<ErasureReceipt>,
     now: Timestamp,
-    window: Option<std::num::NonZeroU64>,
+    config: &ArkretConfig,
 ) -> Result<(AccountErasureStatusResponseBody, Option<ErasurePageHandle>), ArkretRouteError> {
     let mut evidence = AccountErasureEvidence::from_winners(
         stored.application.clone(),
@@ -147,7 +145,9 @@ pub(super) fn page(
         receipts,
         &stored.issuer_id,
     )?;
-    if let Some(progress) = propagation::evaluate(&evidence, now, window) {
+    if let Some(progress) =
+        propagation::evaluate(&evidence, now, config.erasure_propagation_window_ms)
+    {
         tracing::info!(
             propagation_state = progress.state(),
             pending_manifests = progress.manifests.len(),
@@ -202,7 +202,8 @@ pub(super) fn page(
     let mut size = header_size.len();
     let mut end = start;
     let mut continued_end = start;
-    while end < total && end - start < MAX_ITEMS {
+    let max_items = config.erasure_status_page_limit();
+    while end < total && end - start < max_items {
         size += if end < peers.len() {
             canonical_json_bytes(&peers[end])?.len() + usize::from(end != start)
         } else {
@@ -294,7 +295,7 @@ mod tests {
             None,
             vec![],
             at(1),
-            None,
+            &ArkretConfig::default(),
         )
         .unwrap();
         assert!(!first.has_more && first.next_cursor.is_none() && next.is_none());
@@ -317,7 +318,7 @@ mod tests {
                 None,
                 vec![],
                 at(300_002),
-                None,
+                &ArkretConfig::default(),
             )
             .unwrap_err(),
             StatusCode::CONFLICT,
@@ -418,7 +419,8 @@ mod tests {
     #[test]
     fn page_chain_keeps_frozen_manifest_across_recovery_and_invalidates_old_digest() {
         let stored = stored();
-        let seal = home_seal(&stored, MAX_ITEMS + 1);
+        let limit = ArkretConfig::default().erasure_status_page_limit();
+        let seal = home_seal(&stored, limit + 1);
         let read = |owner, cursor, now| {
             page(
                 owner,
@@ -427,12 +429,12 @@ mod tests {
                 Some(seal.clone()),
                 vec![],
                 now,
-                None,
+                &ArkretConfig::default(),
             )
             .unwrap()
         };
         let (first, handle) = read(&stored, None, at(2));
-        assert_eq!(first.peers.len(), MAX_ITEMS);
+        assert_eq!(first.peers.len(), limit);
         let token = first.next_cursor.as_ref().unwrap();
         let bytes = canonical_json_bytes(&stored).unwrap();
         let recovered = StoredApplication::load(&bytes, &stored.holder_jkt, at(300_003)).unwrap();
@@ -464,7 +466,7 @@ mod tests {
                 None,
                 vec![],
                 at(300_004),
-                None,
+                &ArkretConfig::default(),
             )
             .unwrap_err(),
             StatusCode::CONFLICT,
@@ -521,6 +523,41 @@ mod tests {
     }
 
     #[test]
+    fn configured_page_limit_counts_peers_and_receipts_together() {
+        let stored = stored();
+        let seal = home_seal(&stored, 1);
+        let local = local_receipt(&stored, &seal);
+        let read = |cursor, items| {
+            page(
+                &stored,
+                cursor,
+                ErasureState::ErasurePending,
+                Some(seal.clone()),
+                vec![local.clone()],
+                at(3),
+                &ArkretConfig {
+                    erasure_status_page_items: std::num::NonZeroUsize::new(items),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let (full, none) = read(None, 2);
+        assert!(none.is_none() && !full.has_more);
+        let (first, handle) = read(None, 1);
+        assert_eq!(first.peers, seal.peers);
+        assert!(first.has_more && first.receipts.is_empty());
+        let cursor = decode(first.next_cursor.as_ref().unwrap().as_str(), at(3)).unwrap();
+        let (tail, none) = read(Some(resolve(&stored, &cursor, handle).unwrap()), 1);
+        assert!(none.is_none() && !tail.has_more && tail.peers.is_empty());
+        assert_eq!(tail.receipts, [local]);
+        assert_eq!(
+            AccountErasureStatusResponseBody::assemble(vec![first, tail]).unwrap(),
+            AccountErasureStatusResponseBody::assemble(vec![full]).unwrap()
+        );
+    }
+
+    #[test]
     fn byte_limit_splits_before_the_empty_peer_proof_and_survives_ticket_renewal() {
         use ed25519_dalek::{Signer, SigningKey};
 
@@ -569,7 +606,7 @@ mod tests {
                 Some(seal.clone()),
                 rows,
                 now,
-                None,
+                &ArkretConfig::default(),
             )
             .unwrap()
         };
@@ -687,7 +724,10 @@ mod tests {
                 Some(seal.clone()),
                 verified_receipt_winners(rows, home, home).unwrap(),
                 at(16),
-                window,
+                &ArkretConfig {
+                    erasure_propagation_window_ms: window,
+                    ..Default::default()
+                },
             )
             .unwrap()
             .0

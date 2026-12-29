@@ -869,7 +869,7 @@ pub async fn read_account_erasure(
         affected_peer_snapshot,
         receipts,
         now,
-        config.erasure_propagation_window_ms,
+        &config,
     )?;
     if let Some(page) = next {
         let mut repo = depot.repo().await?;

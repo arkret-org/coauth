@@ -69,6 +69,7 @@
         "public_base_url": "http://[::]:7080/",
         "issuer": "http://[::]:7080/",
         "max_body_bytes": 1048576,
+        "activity_flush_interval_ms": 60000,
         "request_timeout_seconds": 30,
         "shutdown_grace_seconds": 30,
         "csp_html": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'; object-src 'none'"
@@ -718,6 +719,13 @@
           "format": "uint64",
           "minimum": 0,
           "default": 1048576
+        },
+        "activity_flush_interval_ms": {
+          "description": "Interval for persisting batched session activity. Zero is invalid.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1,
+          "default": 60000
         },
         "request_timeout_seconds": {
           "description": "Per-request handling deadline, in seconds. Long-running upstream calls\nhave their own timeouts; this guards against accidentally unbounded\nhandlers. Defaults to 30 seconds. Set to 0 to disable.",
@@ -1398,6 +1406,16 @@
           ],
           "format": "uint64",
           "minimum": 1
+        },
+        "erasure_status_page_items": {
+          "description": "Maximum combined peers and receipts in a holder status response.\nDefaults to 4096. The protocol byte ceiling always applies independently.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 1,
+          "maximum": 4096
         }
       },
       "additionalProperties": false
