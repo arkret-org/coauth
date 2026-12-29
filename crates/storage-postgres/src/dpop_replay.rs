@@ -65,12 +65,56 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         Ok(inserted == 1)
     }
 
-    async fn prune_expired(&mut self, now: Timestamp) -> Result<usize, Self::Error> {
-        Ok(diesel::delete(diesel::QueryDsl::filter(
-            dpop_jti_replay::table,
-            dpop_jti_replay::expires_at.le(now),
-        ))
+    async fn prune_expired(&mut self, now: Timestamp, limit: u32) -> Result<usize, Self::Error> {
+        // ctid is used only within this statement, while the selected rows
+        // are locked. Busy rows can be revisited by a later sweep.
+        Ok(diesel::sql_query(
+            "DELETE FROM dpop_jti_replay WHERE ctid IN (
+                SELECT ctid FROM dpop_jti_replay
+                WHERE expires_at <= $1 ORDER BY expires_at
+                LIMIT $2 FOR UPDATE SKIP LOCKED
+            )",
+        )
+        .bind::<diesel::sql_types::Timestamptz, _>(now)
+        .bind::<diesel::sql_types::BigInt, _>(i64::from(limit))
         .execute(self.conn)
         .await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use coauth_data::{RepositoryAccess as _, RepositoryFactory as _};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn batches_skip_locked_rows_and_preserve_live_proofs() {
+        let Some(pool) = crate::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let factory = crate::PgRepositoryFactory::new(pool.clone());
+        let now = Timestamp::now();
+        let proof = |id: i64| NewDpopJtiReplay {
+            jti_digest: format!("batch-{id}"),
+            seen_at: now - jiff::SignedDuration::from_secs(10),
+            expires_at: now + jiff::SignedDuration::from_secs(id),
+        };
+        let mut seed = factory.create().await.unwrap();
+        for id in -2..=1 {
+            assert!(seed.dpop_replay().consume_jti(proof(id)).await.unwrap());
+        }
+        seed.save().await.unwrap();
+        let mut locked = factory.create().await.unwrap();
+        assert_eq!(locked.dpop_replay().prune_expired(now, 1).await.unwrap(), 1);
+        let mut batch = factory.create().await.unwrap();
+        assert_eq!(batch.dpop_replay().prune_expired(now, 5).await.unwrap(), 2);
+        batch.save().await.unwrap();
+        locked.cancel().await.unwrap();
+        let mut check = factory.create().await.unwrap();
+        assert_eq!(check.dpop_replay().prune_expired(now, 1).await.unwrap(), 1);
+        assert_eq!(check.dpop_replay().prune_expired(now, 1).await.unwrap(), 0);
+        assert!(!check.dpop_replay().consume_jti(proof(1)).await.unwrap());
+        check.cancel().await.unwrap();
     }
 }

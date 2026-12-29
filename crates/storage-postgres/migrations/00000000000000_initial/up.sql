@@ -1743,7 +1743,8 @@ CREATE UNIQUE INDEX oauth_session_grant_operations_reserved_credential_idx ON pu
 CREATE INDEX oauth_session_grant_operations_retention_idx ON public.oauth_session_grant_operations USING btree (retained_until) WHERE (state <> 'evicted'::text);
 
 CREATE INDEX oauth_session_grants_owner_device_idx ON public.oauth_session_grants (local_account_id,device_id);
-CREATE INDEX oauth_session_grants_device_id_idx ON public.oauth_session_grants USING btree (device_id) WHERE (device_id IS NOT NULL);
+CREATE INDEX oauth_session_grants_device_id_idx ON public.oauth_session_grants (device_id, local_account_id) WHERE device_id IS NOT NULL;
+CREATE INDEX device_revocations_device_owner_idx ON public.device_revocations (device_id, local_account_id);
 
 -- Opaque credentials have canonical 43-byte ASCII form. Issuer-scoped digest
 -- lookup always rechecks the exact credential; the operation ledger owns the

@@ -45,8 +45,8 @@ repository_impl! {
             parameters: NewAgentSessionProofReplay,
         ) -> Result<bool, Self::Error>;
 
-        /// Delete replay rows past their prune horizon. Returns the number of rows
+        /// Delete a bounded batch past the prune horizon. Returns the number of rows
         /// removed.
-        async fn prune_expired_replay(&mut self, clock: &dyn Clock) -> Result<usize, Self::Error>;
+        async fn prune_expired_replay(&mut self, now: Timestamp, limit: u32) -> Result<usize, Self::Error>;
     }
 }

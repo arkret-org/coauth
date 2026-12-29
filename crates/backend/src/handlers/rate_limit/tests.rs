@@ -342,6 +342,7 @@ async fn saturation_does_not_discard_live_guards_or_penalties() {
                 last_failure: now,
                 locked_until: Some(now + Duration::from_secs(60)),
             },
+            tracker.failure_window,
         );
     }
     let other = (SHARD_CAPACITY + 1..)
@@ -352,4 +353,49 @@ async fn saturation_does_not_discard_live_guards_or_penalties() {
     assert!(tracker.check(other).await.is_err());
     tracker.record_failure(other).await;
     assert!(tracker.check(victim).await.is_err());
+}
+
+#[test]
+fn expiry_index_is_bounded_and_preserves_extended_lockouts() {
+    let start = Instant::now();
+    let window = Duration::from_secs(10);
+    let mut shard = FailureShard::default();
+    let penalty = FailedLoginState {
+        consecutive_failures: 1,
+        last_failure: start,
+        locked_until: None,
+    };
+    for n in 0..=MAX_EXPIRATIONS_PER_CHECK + 1 {
+        shard.insert(Ulid::from(n as u128), penalty, window);
+    }
+    let victim = Ulid::nil();
+    let until = start + window + window;
+    for _ in 0..100 {
+        shard.insert(
+            victim,
+            FailedLoginState {
+                locked_until: Some(until),
+                ..penalty
+            },
+            window,
+        );
+    }
+    assert_eq!(shard.expirations.len(), shard.accounts.len());
+    shard.prune(start + window);
+    assert_eq!(shard.accounts.len(), 2);
+    shard.prune(start + window);
+    assert_eq!(shard.accounts.len(), 1);
+    assert!(shard.accounts.contains_key(&victim));
+    shard.prune(until);
+    assert!(shard.expirations.is_empty() && shard.accounts.is_empty());
+}
+
+#[tokio::test]
+async fn success_also_removes_the_expiry_key() {
+    let tracker = FailedLoginTracker::new(&coauth_config::LoginLockoutConfig::default());
+    let id = Ulid::nil();
+    tracker.record_failure(id).await;
+    tracker.record_success(id).await;
+    let shard = tracker.state[shard(&id)].lock().await;
+    assert!(shard.expirations.is_empty() && shard.accounts.is_empty());
 }

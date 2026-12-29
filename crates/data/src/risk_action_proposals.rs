@@ -129,10 +129,11 @@ pub trait RiskActionProposalsRepository: Send {
         id: Ulid,
     ) -> Result<Option<RiskActionProposalRecord>, RiskActionProposalsError>;
 
-    async fn list_for_account(
+    /// Latest transition, ordered by update time and then proposal ID.
+    async fn latest_for_account(
         &mut self,
         account_id: Ulid,
-    ) -> Result<Vec<RiskActionProposalRecord>, RiskActionProposalsError>;
+    ) -> Result<Option<RiskActionProposalRecord>, RiskActionProposalsError>;
 
     /// Append an approval. When the resulting count reaches
     /// `required_approvals`, transitions the proposal from `draft` →

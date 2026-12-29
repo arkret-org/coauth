@@ -88,6 +88,7 @@ mod tests {
 
         assert!(first, "first challenge consumption must win");
         assert!(!second, "replayed challenge must fail closed");
+        let horizon = replay.prune_after;
         let mut another_authorization = replay;
         another_authorization
             .authorization_ref
@@ -100,6 +101,16 @@ mod tests {
             "a different authorization has an independent proof identity"
         );
 
+        let mut proofs = repo.agent_session_proof_replay();
+        assert_eq!(proofs.prune_expired_replay(horizon, 1).await.unwrap(), 0);
+        let later = horizon + jiff::SignedDuration::from_secs(1);
+        for remaining in [1, 1, 0] {
+            assert_eq!(
+                proofs.prune_expired_replay(later, 1).await.unwrap(),
+                remaining
+            );
+        }
+        drop(proofs);
         repo.cancel().await.unwrap();
     }
 }
@@ -170,14 +181,23 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         skip_all,
         err
     )]
-    async fn prune_expired_replay(&mut self, clock: &dyn Clock) -> Result<usize, Self::Error> {
-        let now = clock.now();
-        let count = diesel::delete(
-            agent_session_proof_replay::table
-                .filter(agent_session_proof_replay::prune_after.lt(now)),
+    async fn prune_expired_replay(
+        &mut self,
+        now: Timestamp,
+        limit: u32,
+    ) -> Result<usize, Self::Error> {
+        // ctid is used only within this statement, while the selected rows
+        // are locked. Busy rows can be revisited by a later sweep.
+        Ok(diesel::sql_query(
+            "DELETE FROM agent_session_proof_replay WHERE ctid IN (
+                SELECT ctid FROM agent_session_proof_replay
+                WHERE prune_after < $1 ORDER BY prune_after
+                LIMIT $2 FOR UPDATE SKIP LOCKED
+            )",
         )
+        .bind::<diesel::sql_types::Timestamptz, _>(now)
+        .bind::<diesel::sql_types::BigInt, _>(i64::from(limit))
         .execute(self.conn)
-        .await?;
-        Ok(count)
+        .await?)
     }
 }

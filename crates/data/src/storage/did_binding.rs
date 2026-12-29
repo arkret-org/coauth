@@ -129,8 +129,7 @@ repository_impl! {
             now: Timestamp,
         ) -> Result<Option<VerifiedDidBindingRow>, Self::Error>;
 
-        /// Insert or replace one acceptance, and opportunistically drop rows that
-        /// are already hard-expired at `now`.
+        /// Insert or replace one acceptance. Reads always enforce hard expiry.
         ///
         /// # Errors
         ///
@@ -168,12 +167,12 @@ repository_impl! {
             selector: &VerifiedDidBindingInvalidation,
         ) -> Result<usize, Self::Error>;
 
-        /// Remove every hard-expired row; returns the number removed.
+        /// Remove at most one batch of hard-expired rows; returns the number removed.
         ///
         /// # Errors
         ///
         /// Returns [`Self::Error`] if the underlying repository fails.
-        async fn prune_expired(&mut self, now: Timestamp) -> Result<usize, Self::Error>;
+        async fn prune_expired(&mut self, now: Timestamp, limit: u32) -> Result<usize, Self::Error>;
     }
 }
 

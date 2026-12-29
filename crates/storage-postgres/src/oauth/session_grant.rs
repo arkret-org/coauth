@@ -1839,6 +1839,8 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         &mut self,
         account: Option<Ulid>,
         now: Timestamp,
+        after: Option<(&str, &str)>,
+        limit: u16,
     ) -> Result<Vec<coauth_data::oauth::DeviceInventoryRow>, Self::Error> {
         use diesel::sql_types::{Nullable, Text, Timestamptz};
         #[derive(diesel::QueryableByName)]
@@ -1852,21 +1854,34 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             #[diesel(sql_type=Nullable<Timestamptz>)]
             revoked_at: Option<Timestamp>,
         }
-        let rows = diesel::sql_query("
-            WITH live AS (
+        // Each input needs only its first N keys: every later key already
+        // has N distinct predecessors in the union. Keep the final limit too.
+        let (device, owner) = after.unwrap_or(("", ""));
+        let rows = diesel::sql_query(
+            "WITH live AS (
                 SELECT local_account_id,device_id,MIN(created_at) AS registered_at
                 FROM oauth_session_grants
                 WHERE device_id IS NOT NULL AND lifecycle_state='active' AND expires_at > $2
                 AND ($1 IS NULL OR local_account_id=$1)
-                GROUP BY local_account_id,device_id
+                AND (device_id,local_account_id) > ($3,$4)
+                GROUP BY device_id,local_account_id
+                ORDER BY device_id,local_account_id LIMIT $5
             ), revoked AS (
-                SELECT * FROM device_revocations WHERE $1 IS NULL OR local_account_id=$1
+                SELECT local_account_id,device_id,registered_at,revoked_at
+                FROM device_revocations
+                WHERE ($1 IS NULL OR local_account_id=$1)
+                AND (device_id,local_account_id) > ($3,$4)
+                ORDER BY device_id,local_account_id LIMIT $5
             )
             SELECT local_account_id,device_id,LEAST(l.registered_at,r.registered_at) AS registered_at,
                 CASE WHEN l.registered_at IS NULL THEN r.revoked_at END AS revoked_at
             FROM live l FULL JOIN revoked r USING(local_account_id,device_id)
-            ORDER BY device_id,local_account_id")
-            .bind::<Nullable<Text>,_>(account.map(|id|id.to_string())).bind::<Timestamptz,_>(now)
+            ORDER BY device_id,local_account_id LIMIT $5")
+            .bind::<Nullable<Text>,_>(account.map(|id|id.to_string()))
+            .bind::<Timestamptz,_>(now)
+            .bind::<Text,_>(device)
+            .bind::<Text,_>(owner)
+            .bind::<diesel::sql_types::BigInt,_>(i64::from(limit))
             .get_results::<Row>(self.conn).await?;
         Ok(rows
             .into_iter()

@@ -443,7 +443,10 @@ repository_impl! {
         async fn revoke_local_account(&mut self, clock: &dyn Clock, account: Ulid) -> Result<usize,Self::Error>;
 
         /// Inventory groups devices by their local owner, even after cleanup.
-        async fn device_inventory(&mut self, account: Option<Ulid>, now: Timestamp) -> Result<Vec<DeviceInventoryRow>,Self::Error>;
+        async fn device_inventory(
+            &mut self, account: Option<Ulid>, now: Timestamp,
+            after: Option<(&str,&str)>, limit:u16,
+        ) -> Result<Vec<DeviceInventoryRow>,Self::Error>;
 
         /// Record the administrative revocation independently of token TTL.
         async fn revoke_device(&mut self, account: Option<Ulid>, device: &str, now: Timestamp) -> Result<usize,Self::Error>;

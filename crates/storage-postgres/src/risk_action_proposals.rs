@@ -127,10 +127,10 @@ impl RiskActionProposalsRepository for PgRiskActionProposalsRepository<'_> {
             .transpose()
     }
 
-    async fn list_for_account(
+    async fn latest_for_account(
         &mut self,
         account_id: Ulid,
-    ) -> Result<Vec<RiskActionProposalRecord>, RiskActionProposalsError> {
+    ) -> Result<Option<RiskActionProposalRecord>, RiskActionProposalsError> {
         let rows = diesel::sql_query(
             r"
             SELECT id, account_id, action, proposer_id, reason, ticket,
@@ -139,14 +139,17 @@ impl RiskActionProposalsRepository for PgRiskActionProposalsRepository<'_> {
             FROM risk_action_proposals
             WHERE account_id = $1
             ORDER BY updated_at DESC, id DESC
-            LIMIT 200
+            LIMIT 1
             ",
         )
         .bind::<DieselUuid, _>(Uuid::from(account_id))
         .get_results::<ProposalRow>(self.0)
         .await
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
-        rows.into_iter().map(ProposalRow::try_into_record).collect()
+        rows.into_iter()
+            .next()
+            .map(ProposalRow::try_into_record)
+            .transpose()
     }
 
     async fn approve(
@@ -341,5 +344,78 @@ impl RiskActionProposalsRepository for PgRiskActionProposalsRepository<'_> {
         .await
         .map_err(|e| RiskActionProposalsError::Storage(e.into()))?;
         row.try_into_record()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use coauth_data::{RepositoryAccess as _, RepositoryFactory as _};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn latest_is_scoped_and_breaks_update_ties_by_id() {
+        let Some(pool) = crate::test_utils::setup_test_pool().await else {
+            return;
+        };
+        let mut repo = crate::PgRepositoryFactory::new(pool.clone())
+            .create()
+            .await
+            .unwrap();
+        use rand_core::SeedableRng as _;
+        let clock = coauth_data::SystemClock::default();
+        let mut rng = rand_chacha::ChaChaRng::seed_from_u64(211);
+        let account = repo
+            .user()
+            .add(&mut rng, &clock, "risk-first".into())
+            .await
+            .unwrap()
+            .id;
+        let other = repo
+            .user()
+            .add(&mut rng, &clock, "risk-second".into())
+            .await
+            .unwrap()
+            .id;
+        let mut proposals = repo.risk_action_proposals();
+        assert!(
+            proposals
+                .latest_for_account(account)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let now = Timestamp::now();
+        let proposal = |account_id, now| CreateProposal {
+            account_id,
+            action: "lock".into(),
+            reason: "review".into(),
+            ticket: None,
+            proposer_id: arkret_identifiers::DidCoreId::new("ak:did_core:web:alice.example")
+                .unwrap(),
+            required_approvals: 1,
+            now,
+        };
+        let a = proposals.create(proposal(account, now)).await.unwrap();
+        let b = proposals.create(proposal(account, now)).await.unwrap();
+        proposals
+            .create(proposal(account, now - jiff::SignedDuration::from_secs(1)))
+            .await
+            .unwrap();
+        proposals
+            .create(proposal(other, now + jiff::SignedDuration::from_secs(1)))
+            .await
+            .unwrap();
+        assert_eq!(
+            proposals
+                .latest_for_account(account)
+                .await
+                .unwrap()
+                .unwrap()
+                .id,
+            a.id.max(b.id)
+        );
+        drop(proposals);
+        repo.cancel().await.unwrap();
     }
 }

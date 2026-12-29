@@ -52,6 +52,16 @@ pub(super) enum Lane {
 }
 
 impl Lane {
+    const ALL: [Self; 3] = [Self::Publication, Self::Local, Self::Notification];
+
+    // Non-preemptible jobs must never borrow another lane's last slots.
+    fn minimum(self) -> usize {
+        match self {
+            Self::Publication => 2,
+            Self::Local | Self::Notification => 1,
+        }
+    }
+
     fn for_queue(name: &str) -> Self {
         use coauth_data::queue::{
             AccountStatusPublicationJob, DispatchNotificationJob, ProcessNotificationDeliveriesJob,
@@ -80,6 +90,7 @@ pub(super) struct JobTracker {
     /// processed.
     last_join_result: Option<Result<(tokio::task::Id, JobResult), tokio::task::JoinError>>,
     pending: Vec<PendingResult>,
+    first_lane: usize,
     /// Records how long each job takes to run.
     job_processing_time: Histogram<u64>,
     /// Gauge for the number of jobs currently executing.
@@ -106,6 +117,7 @@ impl JobTracker {
             job_contexts: HashMap::new(),
             last_join_result: None,
             pending: Vec::new(),
+            first_lane: 0,
             job_processing_time,
             in_flight_jobs,
         }
@@ -122,24 +134,40 @@ impl JobTracker {
         self.factories.insert(T::QUEUE_NAME, Arc::new(factory));
     }
 
-    pub(super) fn available(&self, lane: Lane) -> (Vec<&'static str>, usize) {
-        let capacity: usize = match lane {
-            Lane::Publication => 3,
-            Lane::Local => 2,
-            Lane::Notification => 5,
-        };
+    pub(super) fn next_lanes(&self) -> [Lane; 3] {
+        let mut lanes = Lane::ALL;
+        lanes.rotate_left(self.first_lane);
+        lanes
+    }
+
+    // Idle polls and empty queues must not consume a turn.
+    pub(super) fn shared_granted(&mut self, lane: Lane) {
+        self.first_lane = (lane as usize + 1) % Lane::ALL.len();
+    }
+
+    pub(super) fn queues(&self, lane: Lane) -> Vec<&'static str> {
+        self.factories
+            .keys()
+            .copied()
+            .filter(|name| Lane::for_queue(name) == lane)
+            .collect()
+    }
+
+    pub(super) fn reserved_capacity(&self, lane: Lane) -> usize {
         let active = self
             .job_contexts
             .values()
             .filter(|ctx| Lane::for_queue(&ctx.queue_name) == lane)
             .count();
-        let queues = self
-            .factories
-            .keys()
-            .copied()
-            .filter(|name| Lane::for_queue(name) == lane)
-            .collect();
-        (queues, capacity.saturating_sub(active))
+        lane.minimum().saturating_sub(active)
+    }
+
+    pub(super) fn shared_capacity(&self) -> usize {
+        let protected: usize = Lane::ALL
+            .into_iter()
+            .map(|lane| self.reserved_capacity(lane))
+            .sum();
+        super::shared::MAX_CONCURRENT_JOBS.saturating_sub(self.running_jobs() + protected)
     }
 
     /// Spawn a job as a Tokio task and track it.
@@ -402,7 +430,8 @@ mod pool_wait_tests {
 
         use super::Lane;
         let mut tracker = JobTracker::new();
-        for i in 0_u128..5 {
+        assert_eq!(tracker.shared_capacity(), 6);
+        for i in 0_u128..7 {
             let handle = tracker.running_jobs.spawn(std::future::pending());
             tracker.job_contexts.insert(
                 handle.id(),
@@ -417,9 +446,45 @@ mod pool_wait_tests {
                 },
             );
         }
-        assert_eq!(tracker.available(Lane::Notification).1, 0);
-        assert_eq!(tracker.available(Lane::Publication).1, 3);
-        assert_eq!(tracker.available(Lane::Local).1, 2);
+        assert_eq!(tracker.shared_capacity(), 0);
+        assert_eq!(tracker.reserved_capacity(Lane::Notification), 0);
+        assert_eq!(tracker.reserved_capacity(Lane::Publication), 2);
+        assert_eq!(tracker.reserved_capacity(Lane::Local), 1);
+        // A released borrowed slot immediately returns to the common pool.
+        let key = *tracker.job_contexts.keys().next().unwrap();
+        tracker.job_contexts.remove(&key);
+        assert_eq!(tracker.shared_capacity(), 1);
+    }
+
+    #[test]
+    fn every_lane_has_first_pick_once_per_cycle() {
+        use super::Lane;
+        let mut tracker = JobTracker::new();
+        for expected in Lane::ALL.into_iter().cycle().take(6) {
+            let lanes = tracker.next_lanes();
+            assert!(lanes[0] == expected);
+            for lane in Lane::ALL {
+                assert!(lanes.contains(&lane));
+            }
+            tracker.shared_granted(expected);
+        }
+    }
+
+    #[test]
+    fn idle_polls_and_an_empty_lane_do_not_skew_shared_turns() {
+        use super::Lane;
+        let mut tracker = JobTracker::new();
+        for expected in [Lane::Publication, Lane::Notification]
+            .into_iter()
+            .cycle()
+            .take(8)
+        {
+            let order = tracker.next_lanes();
+            assert!(tracker.next_lanes() == order);
+            let winner = order.into_iter().find(|lane| *lane != Lane::Local).unwrap();
+            assert!(winner == expected);
+            tracker.shared_granted(winner);
+        }
     }
 
     #[tokio::test]

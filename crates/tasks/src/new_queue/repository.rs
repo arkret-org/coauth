@@ -117,21 +117,46 @@ pub(super) async fn tick_worker(
             "Internal job queue is full, not fetching any new jobs"
         );
     } else {
-        use super::tracker::Lane;
-        // Reserve and spawn each lane before the next fallible query.
+        // Offer guaranteed slots first. Only lanes that filled their request
+        // (or already hold their minimum) can use the rotating second pass.
         let mut remaining = max_jobs_to_fetch;
-        for lane in [Lane::Publication, Lane::Local, Lane::Notification] {
-            let (queues, capacity) = tracker.available(lane);
-            let count = capacity.min(remaining);
-            if count == 0 || queues.is_empty() {
-                continue;
+        let mut lanes = tracker
+            .next_lanes()
+            .map(|lane| (lane, tracker.queues(lane)));
+        for shared in [false, true] {
+            for (lane, queues) in &mut lanes {
+                if remaining == 0 {
+                    break;
+                }
+                let budget = if shared {
+                    tracker.shared_capacity()
+                } else {
+                    tracker.reserved_capacity(*lane)
+                };
+                let count = budget.min(remaining);
+                if count == 0 || queues.is_empty() {
+                    continue;
+                }
+                let jobs = repo
+                    .queue_job()
+                    .reserve(clock, registration, queues, count)
+                    .await?;
+                if jobs.len() < count {
+                    queues.clear();
+                }
+                if shared && !jobs.is_empty() {
+                    tracker.shared_granted(*lane);
+                }
+                remaining -= jobs.len();
+                // Hand each reservation to the tracker before another fallible query.
+                runtime::spawn_reserved_jobs(
+                    tracker,
+                    state,
+                    cancellation_token,
+                    registration.id,
+                    jobs,
+                );
             }
-            let jobs = repo
-                .queue_job()
-                .reserve(clock, registration, &queues, count)
-                .await?;
-            remaining -= jobs.len();
-            runtime::spawn_reserved_jobs(tracker, state, cancellation_token, registration.id, jobs);
         }
     }
 

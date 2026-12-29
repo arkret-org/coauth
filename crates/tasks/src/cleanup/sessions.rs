@@ -79,30 +79,48 @@ impl crate::new_queue::RunnableJob for coauth_data::queue::PruneAuthenticationSt
         _: crate::new_queue::JobContext,
     ) -> Result<crate::new_queue::JobCompletion, crate::new_queue::JobError> {
         use crate::new_queue::{JobCompletion, JobError};
-        let mut repo = state.repository().await.map_err(JobError::retry)?;
+        const BATCH: u32 = 500;
+        let started = std::time::Instant::now();
         let now = state.clock().now();
+        // Give each table one short transaction per turn. Already committed
+        // batches remain safe if the following table needs a retry.
+        let mut repo = state.repository().await.map_err(JobError::retry)?;
         let replay = repo
             .dpop_replay()
-            .prune_expired(now)
-            .await
-            .map_err(JobError::retry)?;
-        let proofs = repo
-            .agent_session_proof_replay()
-            .prune_expired_replay(state.clock())
-            .await
-            .map_err(JobError::retry)?;
-        let bindings = repo
-            .verified_did_binding()
-            .prune_expired(now)
+            .prune_expired(now, BATCH)
             .await
             .map_err(JobError::retry)?;
         repo.save().await.map_err(JobError::retry)?;
+
+        let mut repo = state.repository().await.map_err(JobError::retry)?;
+        let proofs = repo
+            .agent_session_proof_replay()
+            .prune_expired_replay(now, BATCH)
+            .await
+            .map_err(JobError::retry)?;
+        repo.save().await.map_err(JobError::retry)?;
+
+        let mut repo = state.repository().await.map_err(JobError::retry)?;
+        let bindings = repo
+            .verified_did_binding()
+            .prune_expired(now, BATCH)
+            .await
+            .map_err(JobError::retry)?;
+        repo.save().await.map_err(JobError::retry)?;
+
+        let full = [replay, proofs, bindings].contains(&(BATCH as usize));
         tracing::debug!(
             replay,
             proofs,
             bindings,
+            full,
+            elapsed_ms = started.elapsed().as_millis(),
             "pruned expired authentication state"
         );
-        Ok(JobCompletion::Completed)
+        Ok(if full {
+            JobCompletion::ContinueImmediately
+        } else {
+            JobCompletion::Completed
+        })
     }
 }

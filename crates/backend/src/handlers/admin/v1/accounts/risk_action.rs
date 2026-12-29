@@ -1032,11 +1032,9 @@ pub async fn get_current(
 
     let latest = repo
         .risk_action_proposals()
-        .list_for_account(id)
+        .latest_for_account(id)
         .await
-        .map_err(map_risk_action_proposals_error)?
-        .into_iter()
-        .next();
+        .map_err(map_risk_action_proposals_error)?;
     let current = if let Some(record) = latest {
         // Only enrich attribution from the exact committed revision. Missing
         // audit history never changes the proposal's lifecycle or permissions.

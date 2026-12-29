@@ -8,7 +8,7 @@
 //! wraps them all and exposes `check_*` methods that mirror the old
 //! governor-based API.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::Hash;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -296,7 +296,7 @@ impl<K: Clone + Eq + Hash + Send + Sync + 'static> KeyedLimiter<K> {
 /// The same `MAX_KEYED_GUARDS` cap and lazy sweep as `KeyedLimiter` apply
 /// anyway, because an unbounded in-memory map is a DoS on the control itself.
 struct FailedLoginTracker {
-    state: Box<[Mutex<HashMap<Ulid, FailedLoginState>>]>,
+    state: Box<[Mutex<FailureShard>]>,
     threshold: u32,
     lockout: Duration,
     failure_window: Duration,
@@ -309,10 +309,61 @@ struct FailedLoginState {
     locked_until: Option<Instant>,
 }
 
+// Each live account has at most one expiry key. Updating a penalty
+// replaces that key so repeated attempts cannot grow the index.
+#[derive(Default)]
+struct FailureShard {
+    accounts: HashMap<Ulid, FailedLoginState>,
+    expirations: BTreeSet<(Instant, Ulid)>,
+}
+
+const MAX_EXPIRATIONS_PER_CHECK: usize = 16;
+
+impl FailureShard {
+    fn deadline(entry: FailedLoginState, window: Duration) -> Option<Instant> {
+        let end = entry.last_failure.checked_add(window)?;
+        Some(entry.locked_until.map_or(end, |until| until.max(end)))
+    }
+
+    fn remove(&mut self, account: Ulid, window: Duration) -> Option<FailedLoginState> {
+        let old = self.accounts.remove(&account)?;
+        if let Some(deadline) = Self::deadline(old, window) {
+            self.expirations.remove(&(deadline, account));
+        }
+        Some(old)
+    }
+
+    fn insert(&mut self, account: Ulid, entry: FailedLoginState, window: Duration) {
+        if let Some(old) = self.accounts.insert(account, entry) {
+            if let Some(deadline) = Self::deadline(old, window) {
+                self.expirations.remove(&(deadline, account));
+            }
+        }
+        if let Some(deadline) = Self::deadline(entry, window) {
+            self.expirations.insert((deadline, account));
+        }
+    }
+
+    fn prune(&mut self, now: Instant) {
+        for _ in 0..MAX_EXPIRATIONS_PER_CHECK {
+            let Some(&(expires, account)) = self.expirations.first() else {
+                break;
+            };
+            if expires > now {
+                break;
+            }
+            self.expirations.pop_first();
+            self.accounts.remove(&account);
+        }
+    }
+}
+
 impl FailedLoginTracker {
     fn new(config: &coauth_config::LoginLockoutConfig) -> Self {
         Self {
-            state: (0..SHARDS).map(|_| Mutex::new(HashMap::new())).collect(),
+            state: (0..SHARDS)
+                .map(|_| Mutex::new(FailureShard::default()))
+                .collect(),
             threshold: config.consecutive_failures,
             lockout: Duration::from_secs(config.lockout_seconds),
             failure_window: Duration::from_secs(config.failure_window_seconds),
@@ -328,19 +379,22 @@ impl FailedLoginTracker {
         if !self.enabled() {
             return Ok(());
         }
-        let now = Instant::now();
         let mut state = self.state[shard(&account)].lock().await;
-        if state.len() >= SHARD_CAPACITY && !state.contains_key(&account) {
-            self.sweep(&mut state, now);
-            if state.len() >= SHARD_CAPACITY {
+        let now = Instant::now();
+        state.prune(now);
+        let Some(entry) = state.accounts.get(&account) else {
+            if state.accounts.len() >= SHARD_CAPACITY {
                 return Err(LoginLockedOutError {
                     account,
                     failures: 0,
-                    retry_after: self.failure_window,
+                    retry_after: state
+                        .expirations
+                        .first()
+                        .map_or(self.failure_window, |(at, _)| {
+                            at.saturating_duration_since(now)
+                        }),
                 });
             }
-        }
-        let Some(entry) = state.get(&account) else {
             return Ok(());
         };
         match entry.locked_until {
@@ -358,19 +412,21 @@ impl FailedLoginTracker {
         if !self.enabled() {
             return;
         }
-        let now = Instant::now();
         let mut state = self.state[shard(&account)].lock().await;
-        if state.len() >= SHARD_CAPACITY && !state.contains_key(&account) {
-            self.sweep(&mut state, now);
-            if state.len() >= SHARD_CAPACITY {
-                return;
-            }
+        let now = Instant::now();
+        state.prune(now);
+        if state.accounts.len() >= SHARD_CAPACITY && !state.accounts.contains_key(&account) {
+            return;
         }
-        let entry = state.entry(account).or_insert(FailedLoginState {
-            consecutive_failures: 0,
-            last_failure: now,
-            locked_until: None,
-        });
+        let mut entry = state
+            .accounts
+            .get(&account)
+            .copied()
+            .unwrap_or(FailedLoginState {
+                consecutive_failures: 0,
+                last_failure: now,
+                locked_until: None,
+            });
         // A failure older than the window is not part of this run: forgetting
         // it is what stops occasional typos spread over days from summing into
         // a lockout.
@@ -385,6 +441,7 @@ impl FailedLoginTracker {
             }
             entry.locked_until = Some(now + self.lockout);
         }
+        state.insert(account, entry, self.failure_window);
     }
 
     /// Clear the run after a correct password.
@@ -396,16 +453,10 @@ impl FailedLoginTracker {
         if !self.enabled() {
             return;
         }
-        self.state[shard(&account)].lock().await.remove(&account);
-    }
-
-    /// Drop entries that are neither locked nor inside the failure window.
-    /// Such an entry is indistinguishable from an absent one.
-    fn sweep(&self, state: &mut HashMap<Ulid, FailedLoginState>, now: Instant) {
-        state.retain(|_, entry| {
-            entry.locked_until.is_some_and(|until| until > now)
-                || now.duration_since(entry.last_failure) < self.failure_window
-        });
+        self.state[shard(&account)]
+            .lock()
+            .await
+            .remove(account, self.failure_window);
     }
 }
 

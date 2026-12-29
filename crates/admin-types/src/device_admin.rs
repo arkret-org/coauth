@@ -69,6 +69,9 @@ impl DeviceRecord {
 pub struct DeviceListResBody {
     /// Devices visible to the current admin query.
     pub data: Vec<DeviceRecord>,
+    /// Opaque continuation token for the same account scope and page size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -9,15 +9,10 @@
 //! on `expires_at`, so an expired row can never be handed back even if it is
 //! still physically present.
 //!
-//! Physical removal is lazy: every [`upsert`] first deletes rows that are
-//! already hard-expired, exactly like `PgDpopReplayRepository::consume_jti`
-//! prunes its replay window. That keeps the table bounded without a background
-//! job, and [`prune_expired`] is available for an operator or a scheduled task
-//! that wants to force the sweep. The two mechanisms are redundant on purpose:
-//! correctness never depends on the sweep having run.
+//! Scheduled cleanup removes expired rows in bounded batches. Writes touch
+//! only the requested binding. Correctness never depends on a sweep.
 //!
 //! [`get`]: VerifiedDidBindingRepository::get
-//! [`upsert`]: VerifiedDidBindingRepository::upsert
 //! [`prune_expired`]: VerifiedDidBindingRepository::prune_expired
 
 use arkret_canonical::Timestamp;
@@ -148,15 +143,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         row: VerifiedDidBindingRow,
         now: Timestamp,
     ) -> Result<(), Self::Error> {
-        // Lazy prune, same pattern as the DPoP replay window: the table stays
-        // bounded without a background job, and correctness does not depend on
-        // this having run (reads filter on `expires_at` anyway).
-        diesel::delete(
-            verified_did_bindings::table.filter(verified_did_bindings::expires_at.lt(now)),
-        )
-        .execute(self.conn)
-        .await?;
-
         let record = InsertableVerifiedDidBinding {
             did: row.key.did,
             trust_domain: row.key.trust_domain,
@@ -253,10 +239,18 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     }
 
     #[tracing::instrument(name = "db.verified_did_binding.prune_expired", skip_all, err)]
-    async fn prune_expired(&mut self, now: Timestamp) -> Result<usize, Self::Error> {
-        Ok(diesel::delete(
-            verified_did_bindings::table.filter(verified_did_bindings::expires_at.lt(now)),
+    async fn prune_expired(&mut self, now: Timestamp, limit: u32) -> Result<usize, Self::Error> {
+        // ctid is used only within this statement, while the selected rows
+        // are locked. Busy rows can be revisited by a later sweep.
+        Ok(diesel::sql_query(
+            "DELETE FROM verified_did_bindings WHERE ctid IN (
+                SELECT ctid FROM verified_did_bindings
+                WHERE expires_at < $1 ORDER BY expires_at
+                LIMIT $2 FOR UPDATE SKIP LOCKED
+            )",
         )
+        .bind::<diesel::sql_types::Timestamptz, _>(now)
+        .bind::<diesel::sql_types::BigInt, _>(i64::from(limit))
         .execute(self.conn)
         .await?)
     }
@@ -394,7 +388,7 @@ mod tests {
         );
         assert!(
             repo.verified_did_binding()
-                .prune_expired(later)
+                .prune_expired(later, 1)
                 .await
                 .unwrap()
                 >= 1
