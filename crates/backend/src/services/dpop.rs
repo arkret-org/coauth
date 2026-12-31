@@ -32,7 +32,9 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use arkret_canonical::Timestamp;
-use arkret_signatures::dpop::{DpopVerificationRequest, VerifiedDpopProof, verify_dpop_proof};
+use arkret_signatures::dpop::{
+    DPOP_IAT_WINDOW, DpopVerificationRequest, VerifiedDpopProof, verify_dpop_proof,
+};
 use async_trait::async_trait;
 use coauth_data::{NewDpopJtiReplay, RepositoryAccess as _, RepositoryFactory as _};
 use coauth_jose::jwk::PublicJsonWebKey;
@@ -40,16 +42,6 @@ use coauth_storage_postgres::PgRepositoryFactory;
 use jiff::SignedDuration;
 use thiserror::Error;
 use tokio::sync::Mutex;
-
-/// Accepted proof freshness (`ak.dpop.freshness.v1`) and future-clock leeway
-/// derived from the generated `Dpop` scenario clock tier.
-const MAX_PROOF_AGE: SignedDuration = SignedDuration::from_secs(30);
-const MAX_FUTURE_SKEW: SignedDuration = SignedDuration::from_millis(
-    arkret_identifiers::clock_tier_descriptor(
-        arkret_identifiers::ProtocolTimeToleranceScenario::Dpop.clock_tier(),
-    )
-    .max_future_skew_ms,
-);
 
 /// Inclusive upper bound of the already verified proof's existing iat window.
 /// This is host-local timing evidence, never a token or a caller assertion.
@@ -59,7 +51,7 @@ pub(crate) fn verified_proof_valid_through(
     // DPoP compares integer seconds. The final accepted second includes
     // every subsecond instant, even after a blocking admission step.
     Timestamp::from_parts(proof.claims.iat, 999_999_999)
-        .and_then(|issued| issued.checked_add(MAX_PROOF_AGE))
+        .and_then(|issued| issued.checked_add(DPOP_IAT_WINDOW))
         .ok_or_else(|| arkret_signatures::dpop::DpopVerificationError::IssuedAtOutOfRange.into())
 }
 
@@ -70,8 +62,8 @@ pub(crate) fn require_proof_fresh_at(
     now: Timestamp,
 ) -> Result<(), DpopError> {
     let valid_from = Timestamp::from_parts(valid_through.as_second(), 0)
-        .and_then(|last_second| last_second.checked_sub(MAX_PROOF_AGE))
-        .and_then(|issued| issued.checked_sub(MAX_FUTURE_SKEW))
+        .and_then(|last_second| last_second.checked_sub(DPOP_IAT_WINDOW))
+        .and_then(|issued| issued.checked_sub(DPOP_IAT_WINDOW))
         .ok_or(arkret_signatures::dpop::DpopVerificationError::IssuedAtOutOfRange)?;
     if now < valid_from || now > valid_through {
         return Err(arkret_signatures::dpop::DpopVerificationError::IssuedAtOutOfRange.into());
@@ -348,8 +340,8 @@ impl DpopVerifier {
             htu,
             access_token,
             now,
-            max_age: MAX_PROOF_AGE,
-            max_future_skew: MAX_FUTURE_SKEW,
+            max_age: DPOP_IAT_WINDOW,
+            max_future_skew: DPOP_IAT_WINDOW,
             expected_nonce: None,
         })?)
     }
@@ -541,19 +533,19 @@ mod tests {
         let through = verified_proof_valid_through(&verified).unwrap();
         assert_eq!(
             through,
-            issued + MAX_PROOF_AGE + SignedDuration::from_nanos(999_999_999)
+            issued + SignedDuration::from_secs(30) + SignedDuration::from_nanos(999_999_999)
         );
         for now in [
-            issued - MAX_FUTURE_SKEW,
+            issued - DPOP_IAT_WINDOW,
             issued,
-            issued + MAX_PROOF_AGE,
+            issued + DPOP_IAT_WINDOW,
             through,
         ] {
             require_proof_fresh_at(through, now).unwrap();
             DpopVerifier::verify_without_replay(&proof, "POST", &claims.htu, now, None).unwrap();
         }
         for now in [
-            issued - MAX_FUTURE_SKEW - SignedDuration::from_nanos(1),
+            issued - DPOP_IAT_WINDOW - SignedDuration::from_nanos(1),
             through + SignedDuration::from_nanos(1),
         ] {
             assert!(require_proof_fresh_at(through, now).is_err());

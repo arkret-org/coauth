@@ -28,7 +28,6 @@ use crate::handlers::admin::v1::accounts::risk_action::native_approval::verify_n
 use crate::handlers::common::DepotExt;
 use crate::services::station_trust::owning_station_id_for;
 
-const MAX_APPROVAL_FUTURE_SKEW_SECONDS: i64 = 30;
 const MAX_APPROVAL_AGE_SECONDS: i64 = 300;
 const APPROVAL_REPLAY_RETENTION_SECONDS: i64 = 360;
 
@@ -80,7 +79,8 @@ fn validate_approval_timestamp_and_nonce<'a>(
                 "approval_nonce_required: approval_proof requires non-empty approval_nonce",
             )
         })?;
-    if approved_at > now + SignedDuration::from_secs(MAX_APPROVAL_FUTURE_SKEW_SECONDS)
+    if !arkret_identifiers::ProtocolTimeToleranceScenario::ApprovalApprovedAt
+        .accepts_at(approved_at, now)
         || now - approved_at > SignedDuration::from_secs(MAX_APPROVAL_AGE_SECONDS)
     {
         return Err(AppError::bad_request(
@@ -278,10 +278,18 @@ mod tests {
         assert!(
             validate_approval_timestamp_and_nonce(
                 now,
-                Some(now + SignedDuration::from_secs(MAX_APPROVAL_FUTURE_SKEW_SECONDS + 1)),
+                Some(now + SignedDuration::from_millis(30_001)),
                 Some("n"),
             )
             .is_err()
+        );
+        assert!(
+            validate_approval_timestamp_and_nonce(
+                now,
+                Some(now + SignedDuration::from_secs(30)),
+                Some("n")
+            )
+            .is_ok()
         );
         let (ts, nonce) = validate_approval_timestamp_and_nonce(
             now,

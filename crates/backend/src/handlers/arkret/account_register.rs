@@ -1234,6 +1234,37 @@ fn duplicate_conflict(message: impl Into<String>) -> ArkretRouteError {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn founding_generation_respects_the_signed_immediate_issuance_bound() {
+        use arkret_test_kit::pcr_genesis::{HumanPcrFixtureInput, HumanPcrOriginalsFixture};
+        let issued = arkret_canonical::Timestamp::from_parts(1_800_000_000, 0).unwrap();
+        let fixture = HumanPcrOriginalsFixture::webvh(HumanPcrFixtureInput {
+            station_id: &arkret_wire::DidCoreId::new("ak:did_core:web:station.example").unwrap(),
+            endpoint: &"https://station.example/".parse().unwrap(),
+            root_seed: [11; 32],
+            next_root_seed: [12; 32],
+            device_seed: [13; 32],
+            device_hpke_private_key: [14; 32],
+            device_id: arkret_wire::DeviceId::new("ak:device:0196419b-0000-7000-8000-000000000001")
+                .unwrap(),
+            genesis_salt: arkret_wire::GenesisSalt::new(
+                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            )
+            .unwrap(),
+            created_at: issued,
+        })
+        .unwrap();
+        for (ahead, accepted) in [(0, true), (30_000, true), (30_001, false)] {
+            let result = super::verify_founding_generation(
+                &fixture.unit.events[1],
+                &fixture.anchor,
+                &fixture.account,
+                issued - jiff::SignedDuration::from_millis(ahead),
+            );
+            assert_eq!(result.is_ok(), accepted, "offset {ahead}: {result:?}");
+        }
+    }
+
     #[tokio::test]
     async fn registration_transport_failure_is_retryable_without_disclosing_the_peer() {
         use salvo::prelude::{Response, Scribe as _};
@@ -1347,7 +1378,9 @@ fn verify_founding_generation(
             .map(String::as_str)
             .eq(p.algorithms.iter().map(|v| v.as_str()))
         || cert.issued_at != p.not_before
-        || cert.issued_at > at
+        || !arkret_wire::ProtocolTimeToleranceScenario::GenerationCert
+            .accepts_at(cert.issued_at, at)
+        || (p.not_before > at && p.not_before != event.created_at)
         || proof.method != EndpointAuthorityMethod::DidRoot
         || proof.signer_kids.len() != 1
         || proof.signatures.len() != 1
