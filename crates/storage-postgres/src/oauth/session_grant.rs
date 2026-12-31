@@ -768,7 +768,6 @@ async fn load_grant_by_protocol_id(
         .optional()?
         .map(|row| row.open(protection))
         .transpose()
-        .map_err(Into::into)
 }
 
 async fn load_grant_by_protocol_id_for_update(
@@ -787,7 +786,6 @@ async fn load_grant_by_protocol_id_for_update(
         .optional()?
         .map(|row| row.open(protection))
         .transpose()
-        .map_err(Into::into)
 }
 
 fn validate_exact_outcome(outcome: SessionGrantExactOutcome<'_>) -> Result<(), DatabaseError> {
@@ -1082,9 +1080,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 .await
                 .optional()?
         };
-        row.map(|row| row.open(self.protection))
-            .transpose()
-            .map_err(Into::into)
+        row.map(|row| row.open(self.protection)).transpose()
     }
 
     async fn lock_operation(
@@ -1710,9 +1706,7 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
             .await
             .optional()?;
 
-        row.map(|row| row.open(self.protection))
-            .transpose()
-            .map_err(Into::into)
+        row.map(|row| row.open(self.protection)).transpose()
     }
 
     #[tracing::instrument(name = "db.oauth_session_grant.lookup_by_grant_id", skip_all, err)]
@@ -1762,7 +1756,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         pagination
             .process(edges)
             .try_map(|row| row.open(self.protection))
-            .map_err(Into::into)
     }
 
     #[tracing::instrument(name = "db.oauth_session_grant.revoke", skip_all, err)]

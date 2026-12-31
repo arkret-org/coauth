@@ -144,7 +144,6 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
                 RecoveryCompletionGrantIssuance::try_from(row).map_err(DatabaseError::from)
             })
             .transpose()
-            .map_err(Into::into)
     }
 
     #[tracing::instrument(name = "db.recovery_completion.insert_issuance", skip_all, err)]

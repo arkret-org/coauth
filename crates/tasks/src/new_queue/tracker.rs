@@ -360,12 +360,12 @@ impl JobTracker {
                 Ok(JobCompletion::Completed) => {
                     repo.queue_job()
                         .mark_as_completed(clock, context.id)
-                        .await?
+                        .await?;
                 }
                 Ok(JobCompletion::ContinueImmediately) => {
                     repo.queue_job()
                         .release_for_continuation(context.id, context.worker_id)
-                        .await?
+                        .await?;
                 }
                 Err(reason) => {
                     repo.queue_job()

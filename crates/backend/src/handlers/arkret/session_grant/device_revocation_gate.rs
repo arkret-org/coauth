@@ -254,7 +254,7 @@ pub(crate) async fn acquire_private_current_endpoint_auth_bundle(
         .map_err(map_peer_gate_error)?;
     bundle
         .validate_shape()
-        .map_err(|error| gate_protocol_error(&error.to_string()))?;
+        .map_err(|error| gate_protocol_error(error.to_string()))?;
     if &bundle.account_id != account_id || !bundle.capability_certificates.is_empty() {
         return Err(gate_protocol_error(
             "origin Station returned an unbound or non-root current_endpoint_auth_bundle",

@@ -23,8 +23,8 @@ struct HolderQuotaWindows {
     hour_oldest: Option<Timestamp>,
 }
 
-impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Sync>
-    PgAccountHandoffRepository<'c, P>
+impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Sync>
+    PgAccountHandoffRepository<'_, P>
 {
     pub(super) async fn lock_lease_quota(
         &mut self,

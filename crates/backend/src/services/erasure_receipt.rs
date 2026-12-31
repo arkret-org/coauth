@@ -58,9 +58,9 @@ async fn enrolled_history(
             .map_err(unavailable)?;
         let pinned = effective_audience_shared(target).as_ref() == Some(signer);
         if !pinned
-            && !enrollment
+            && enrollment
                 .as_ref()
-                .is_some_and(|row| &row.service_id == signer)
+                .is_none_or(|row| &row.service_id != signer)
         {
             continue;
         }

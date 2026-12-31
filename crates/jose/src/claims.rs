@@ -262,8 +262,7 @@ impl TimeOptions {
     pub fn new(when: arkret_canonical::Timestamp) -> Self {
         Self {
             when,
-            leeway: Some(jiff::SignedDuration::from_secs(DEFAULT_LEEWAY_SECS))
-                .expect("5-minute leeway is always representable"),
+            leeway: jiff::SignedDuration::from_secs(DEFAULT_LEEWAY_SECS),
         }
     }
 

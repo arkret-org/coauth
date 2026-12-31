@@ -57,7 +57,7 @@ pub async fn account_register_endpoint(
     depot: &Depot,
 ) -> Result<Json<AccountRegisterResponseBody>, ArkretRouteError> {
     let mut phase = RegistrationPhase::new();
-    let result = register(req, depot, &mut phase).await;
+    let result = Box::pin(register(req, depot, &mut phase)).await;
     phase.record(if result.is_ok() { "ok" } else { "error" });
     result
 }
@@ -470,7 +470,7 @@ async fn register(
                 let mut repo = depot.repo().await?;
                 if !repo
                     .account_handoff()
-                    .mark_did_published(&context, &outcome, head, &registration_did_evidence, now)
+                    .mark_did_published(&context, outcome, head, &registration_did_evidence, now)
                     .await?
                 {
                     repo.cancel().await.ok();
@@ -871,7 +871,7 @@ async fn register(
         devices: Vec::new(),
         primary_handle_claim: None,
         primary_handle_claim_ref: None,
-        handle_claim_digests: Default::default(),
+        handle_claim_digests: arkret_canonical::OptionalField::default(),
         profile: None,
         registration_audit: None,
         binding_receipt: receipt,
@@ -1376,7 +1376,7 @@ fn verify_founding_generation(
             .anchor_algorithms
             .iter()
             .map(String::as_str)
-            .eq(p.algorithms.iter().map(|v| v.as_str()))
+            .eq(p.algorithms.iter().map(arkret_wire::NonEmptyString::as_str))
         || cert.issued_at != p.not_before
         || !arkret_wire::ProtocolTimeToleranceScenario::GenerationCert
             .accepts_at(cert.issued_at, at)

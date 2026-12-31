@@ -87,7 +87,7 @@ impl PgRepositoryFactory {
     pub fn new(pool: Pool<AsyncPgConnection>) -> Self {
         Self {
             pool,
-            protection: Default::default(),
+            protection: crate::session_grant_protection::GrantProtection::default(),
         }
     }
 
@@ -184,7 +184,7 @@ impl PgRepository {
     pub fn new(conn: PooledConnection<AsyncPgConnection>) -> Self {
         Self {
             conn: crate::pool::PgConnection::Transaction(Some(Box::new(conn))),
-            protection: Default::default(),
+            protection: crate::session_grant_protection::GrantProtection::default(),
             transaction_open: false,
         }
     }
@@ -194,7 +194,7 @@ impl PgRepository {
     pub fn from_pool(pool: Pool<AsyncPgConnection>) -> Self {
         Self {
             conn: crate::pool::PgConnection::Queries(horme::Db::new(pool)),
-            protection: Default::default(),
+            protection: crate::session_grant_protection::GrantProtection::default(),
             transaction_open: false,
         }
     }

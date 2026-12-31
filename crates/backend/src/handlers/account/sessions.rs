@@ -167,7 +167,7 @@ async fn session_requester(
             user,
         )
         .await?;
-        if !principal.is_some_and(|id| id.as_str() == expected) {
+        if principal.is_none_or(|id| id.as_str() != expected) {
             return Err(RouteError::Unauthorized);
         }
     }

@@ -48,6 +48,7 @@ pub async fn get_latest(req: &mut Request, depot: &Depot) -> JsonResult<SingleOu
     Ok(Json(SingleOutcome::new_canonical(entry.into())))
 }
 
+#[cfg(feature = "openapi")]
 fn data_example() -> serde_json::Value {
     serde_json::json!({
         "hello": "world",

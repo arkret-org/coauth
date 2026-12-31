@@ -8,7 +8,6 @@ use std::fmt::Write as _;
 use std::process::ExitCode;
 
 use anyhow::{Context as _, bail};
-use arkret_canonical::Timestamp;
 use camino::Utf8PathBuf;
 use clap::Parser;
 use coauth_backend::util::{site_config_from_config, templates_from_config};

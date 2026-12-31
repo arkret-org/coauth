@@ -61,11 +61,11 @@ struct RevocationApprovalTranscript<'a> {
     nonce: &'a str,
 }
 
-fn validate_approval_timestamp_and_nonce<'a>(
+fn validate_approval_timestamp_and_nonce(
     now: Timestamp,
     approval_approved_at: Option<Timestamp>,
-    approval_nonce: Option<&'a str>,
-) -> Result<(Timestamp, &'a str), AppError> {
+    approval_nonce: Option<&str>,
+) -> Result<(Timestamp, &str), AppError> {
     let approved_at = approval_approved_at.ok_or_else(|| {
         AppError::bad_request(
             "approval_approved_at_required: approval_proof requires approval_approved_at",

@@ -86,7 +86,7 @@ pub async fn remove_account_did(
 ) -> JsonResult<AccountDidBindingsOutcome> {
     let body: RemoveAccountDidBindingRequestBody =
         if req.payload().await.map_err(AppError::internal)?.is_empty() {
-            Default::default()
+            RemoveAccountDidBindingRequestBody::default()
         } else {
             req.parse_json()
                 .await

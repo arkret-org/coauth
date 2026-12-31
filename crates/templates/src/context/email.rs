@@ -6,7 +6,6 @@ use std::net::{IpAddr, Ipv4Addr};
 use coauth_data::{
     BrowserSession, User, UserEmailAuthenticationCode, UserRecoverySession, UserRegistration,
 };
-use jiff::SignedDuration;
 use rand_core::RngCore as Rng;
 use serde::Serialize;
 

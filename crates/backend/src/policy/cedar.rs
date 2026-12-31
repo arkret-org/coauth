@@ -245,7 +245,7 @@ impl CedarEvaluator {
         };
 
         for key in &self.dynamic_data_requirements.required_keys {
-            if !data_obj.get(key).is_some_and(|value| !value.is_null()) {
+            if data_obj.get(key).is_none_or(serde_json::Value::is_null) {
                 tracing::error!(
                     action = action_name,
                     missing_key = %key,

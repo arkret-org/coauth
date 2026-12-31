@@ -16,7 +16,7 @@ pub fn format_last_active(datetime: &str) -> String {
             return crate::translations::t_count("ui-hours-ago", hours as u64);
         }
         if (duration.as_hours() / 24) < 90 {
-            let days = (duration.as_hours() / 24);
+            let days = duration.as_hours() / 24;
             return crate::translations::t_count("ui-days-ago", days as u64);
         }
         return crate::translations::t("ui-inactive-90-days");

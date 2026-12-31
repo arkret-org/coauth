@@ -33,9 +33,9 @@ pub(super) async fn approve(
         }
         require_pairing_credentials_current(&authenticated, crate::handlers::make_clock().now())?;
         if admission.state == DevicePairingAdmissionState::Completed {
-            return Ok(admission
+            return admission
                 .terminal_outcome_bytes
-                .ok_or_else(pairing_temporarily_unavailable)?);
+                .ok_or_else(pairing_temporarily_unavailable);
         }
         let outcome = resume_device_pairing_admission(admission, depot, now).await?;
         require_pairing_credentials_current(&authenticated, crate::handlers::make_clock().now())?;

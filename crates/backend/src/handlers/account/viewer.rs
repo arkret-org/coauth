@@ -184,9 +184,9 @@ pub async fn get_viewer(
                 arkret::published_principal_id_for_user(&mut repo, &arkret_config, user).await?;
 
             if let Some(expected) = req.query::<String>("principal_id")
-                && !principal_id
+                && principal_id
                     .as_ref()
-                    .is_some_and(|id| id.as_str() == expected)
+                    .is_none_or(|id| id.as_str() != expected)
             {
                 return Err(RouteError::Unauthorized);
             }

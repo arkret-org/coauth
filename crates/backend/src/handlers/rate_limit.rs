@@ -334,10 +334,10 @@ impl FailureShard {
     }
 
     fn insert(&mut self, account: Ulid, entry: FailedLoginState, window: Duration) {
-        if let Some(old) = self.accounts.insert(account, entry) {
-            if let Some(deadline) = Self::deadline(old, window) {
-                self.expirations.remove(&(deadline, account));
-            }
+        if let Some(old) = self.accounts.insert(account, entry)
+            && let Some(deadline) = Self::deadline(old, window)
+        {
+            self.expirations.remove(&(deadline, account));
         }
         if let Some(deadline) = Self::deadline(entry, window) {
             self.expirations.insert((deadline, account));

@@ -188,7 +188,7 @@ impl<'a> PeerProtocolClient<'a> {
                         "http_signature",
                         401,
                         problem,
-                        &Default::default(),
+                        &std::collections::BTreeMap::default(),
                         attempts,
                     ),
                     Some(arkret_wire::recovery::Recovery::Once(

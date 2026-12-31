@@ -96,14 +96,12 @@ impl RunnableJob for AccountStatusPublicationJob {
                     "issuer ledger cannot satisfy receiver predecessor gap"
                 )));
             }
-            let mut expected = required;
-            for predecessor in missing {
+            for (expected, predecessor) in (required..).zip(missing) {
                 if predecessor.status_sequence != expected || expected >= record.status_sequence
                     || predecessor.account_id != record.account_id
                     || predecessor.account_authority_id != record.account_authority_id {
                     return Err(JobError::fail(anyhow::anyhow!("issuer ledger returned an unrelated or noncontiguous predecessor")));
                 }
-                expected += 1;
                 let body = arkret_models_kernel::account_lifecycle::AccountStatusPublicationRequestBody {
                     record: predecessor.clone(),
                 };

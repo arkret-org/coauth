@@ -842,7 +842,7 @@ pub async fn read_account_erasure(
                 return Err(ArkretRouteError::NotFound);
             }
             let request = coauth_principal::PrincipalErasureReceiptRequest::new(
-                destination.to_owned(),
+                destination.clone(),
                 record_id,
                 account.to_string(),
                 account.principal_id.clone(),

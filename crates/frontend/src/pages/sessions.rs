@@ -170,7 +170,7 @@ pub fn list(scope: &Scope, browser: bool) -> View {
                             .on_press(move || {
                                 pagination.revise(|page| {
                                     page.before.pop();
-                                })
+                                });
                             }),
                     ),
                     Box::new(

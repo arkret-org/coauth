@@ -566,14 +566,8 @@ impl ConfigurationSection for ArkretConfig {
         &self,
         _figment: &figment::Figment,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-        let min_ttl = Some(jiff::SignedDuration::from_secs(
-            SESSION_GRANT_TTL_MIN_SECONDS,
-        ))
-        .unwrap();
-        let max_ttl = Some(jiff::SignedDuration::from_secs(
-            SESSION_GRANT_TTL_MAX_SECONDS,
-        ))
-        .unwrap();
+        let min_ttl = jiff::SignedDuration::from_secs(SESSION_GRANT_TTL_MIN_SECONDS);
+        let max_ttl = jiff::SignedDuration::from_secs(SESSION_GRANT_TTL_MAX_SECONDS);
         if self.session_grant_ttl < min_ttl || self.session_grant_ttl > max_ttl {
             return Err(std::io::Error::other(
                 "arkret.session_grant_ttl must be between 60 and 86400 seconds",

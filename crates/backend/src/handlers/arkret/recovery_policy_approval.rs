@@ -115,7 +115,7 @@ pub async fn issue_recovery_policy_approval(
         .user()
         .lookup_for_gate(browser.user.id)
         .await?
-        .filter(|user| user.is_valid())
+        .filter(coauth_data::User::is_valid)
         .ok_or_else(authentication_required)?;
     let binding = repo
         .principal_did()

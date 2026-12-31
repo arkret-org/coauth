@@ -71,7 +71,6 @@ coauth-messaging = { workspace = true }
 coauth-oauth-types = { workspace = true }
 coauth-principal = { workspace = true }
 coauth-storage-postgres = { workspace = true }
-coauth-tasks = { workspace = true }
 coauth-templates = { workspace = true }
 cookie = { workspace = true }
 deadpool = { workspace = true }
@@ -157,6 +156,7 @@ anyhow = { workspace = true }
 vergen-gitcl = { workspace = true }
 
 [dev-dependencies]
+coauth-tasks = { workspace = true }
 serde-saphyr = { workspace = true }
 arkret-test-kit = { path = "../../../arkret-rust-sdk/crates/test-kit" }
 arkret-crypto = { path = "../../../arkret-rust-sdk/crates/crypto", features = ["identity-root"] }

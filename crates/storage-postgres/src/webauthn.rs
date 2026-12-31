@@ -184,7 +184,7 @@ impl PasskeyStore {
     }
 
     /// Record a new expiring ceremony.
-    pub async fn insert_ceremony<S: serde::Serialize>(
+    pub async fn insert_ceremony<S: serde::Serialize + Sync>(
         &self,
         account_id: Ulid,
         kind: &str,

@@ -201,7 +201,7 @@ impl PgWebauthnService {
             .collect()
     }
 
-    async fn insert_ceremony<S: serde::Serialize>(
+    async fn insert_ceremony<S: serde::Serialize + Sync>(
         &self,
         account_id: Ulid,
         kind: &str,

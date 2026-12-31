@@ -76,9 +76,9 @@ pub async fn load_oauth_session_detail(
         .await?
         .ok_or(AccountSessionError::NotFound)?;
 
-    if !requester
+    if requester
         .user()
-        .is_some_and(|user| Some(user.id) == session.user_id)
+        .is_none_or(|user| Some(user.id) != session.user_id)
     {
         return Err(AccountSessionError::Unauthorized);
     }
@@ -255,9 +255,9 @@ pub async fn end_oauth_session(
         .await?
         .ok_or(AccountSessionError::NotFound)?;
 
-    if !requester
+    if requester
         .user()
-        .is_some_and(|user| Some(user.id) == session.user_id)
+        .is_none_or(|user| Some(user.id) != session.user_id)
     {
         return Err(AccountSessionError::Unauthorized);
     }
@@ -348,9 +348,9 @@ pub async fn set_oauth_session_human_name(
         .await?
         .ok_or(AccountSessionError::NotFound)?;
 
-    if !requester
+    if requester
         .user()
-        .is_some_and(|user| Some(user.id) == session.user_id)
+        .is_none_or(|user| Some(user.id) != session.user_id)
     {
         return Err(AccountSessionError::Unauthorized);
     }

@@ -77,7 +77,7 @@ impl<'c, P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> +
     pub fn new(conn: &'c mut P) -> Self {
         Self {
             conn,
-            protection: Default::default(),
+            protection: crate::session_grant_protection::GrantProtection::default(),
         }
     }
 
@@ -1056,10 +1056,10 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
         .get_result::<AdvisoryLockRow>(self.conn)
         .await
         .optional()?;
-        if locked.is_some() {
-            if let Some(record) = self.get_device_pairing_stage(&id).await? {
-                return Ok(PairingClaimLookup::Replay(Box::new(record)));
-            }
+        if locked.is_some()
+            && let Some(record) = self.get_device_pairing_stage(&id).await?
+        {
+            return Ok(PairingClaimLookup::Replay(Box::new(record)));
         }
         Ok(PairingClaimLookup::Unavailable)
     }

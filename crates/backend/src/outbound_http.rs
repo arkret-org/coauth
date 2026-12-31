@@ -402,7 +402,7 @@ fn reqwest_client_builder(
     guard.apply_to_client_builder(base_client_builder(require_pq_hybrid_tls))
 }
 
-fn load_root_cert_store_from_pem(path: &std::path::Path, pem: &[u8]) -> rustls::RootCertStore {
+fn load_root_cert_store_from_pem(path: &std::ffi::OsStr, pem: &[u8]) -> rustls::RootCertStore {
     use rustls::pki_types::pem::PemObject as _;
 
     let mut roots = rustls::RootCertStore::empty();
@@ -411,13 +411,13 @@ fn load_root_cert_store_from_pem(path: &std::path::Path, pem: &[u8]) -> rustls::
         let cert = cert.unwrap_or_else(|error| {
             panic!(
                 "SSL_CERT_FILE {} contains invalid PEM certificate: {error}",
-                path.display()
+                path.to_string_lossy()
             )
         });
         roots.add(cert).unwrap_or_else(|error| {
             panic!(
                 "SSL_CERT_FILE {} contains invalid X.509 certificate: {error}",
-                path.display()
+                path.to_string_lossy()
             )
         });
         loaded += 1;
@@ -425,7 +425,7 @@ fn load_root_cert_store_from_pem(path: &std::path::Path, pem: &[u8]) -> rustls::
     assert!(
         loaded > 0,
         "SSL_CERT_FILE {} must contain at least one valid PEM certificate",
-        path.display()
+        path.to_string_lossy()
     );
     roots
 }
@@ -439,7 +439,7 @@ fn base_client_builder(require_pq_hybrid_tls: bool) -> reqwest::ClientBuilder {
             )
         });
         if require_pq_hybrid_tls {
-            let roots = load_root_cert_store_from_pem(path.as_ref(), &pem);
+            let roots = load_root_cert_store_from_pem(&path, &pem);
             let tls_config = arkret_http_client::pq_hybrid_rustls_client_config_with_roots(roots)
                 .expect("failed to create PQ-hybrid TLS config with SSL_CERT_FILE roots");
             reqwest::Client::builder().use_preconfigured_tls(tls_config)

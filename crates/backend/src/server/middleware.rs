@@ -181,7 +181,7 @@ pub(crate) async fn arkret_operation_binding_middleware(
         use crate::handlers::arkret;
         if let Err(reason) = http_selector::check(
             operation,
-            req.headers().keys().map(|name| name.as_str()),
+            req.headers().keys().map(http::HeaderName::as_str),
             req.queries().iter_all().any(|(name, _)| name == "presign"),
             false,
         ) {

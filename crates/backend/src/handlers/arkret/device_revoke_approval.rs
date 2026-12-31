@@ -30,7 +30,7 @@ fn sign_device_revoke_approval(
     let preimage = approval.signing_bytes().map_err(|e| e.to_string())?;
     let sig = signing_key.sign(&preimage);
     approval.signature = Base64UrlString::new(arkret_canonical::base64url_encode(sig.to_bytes()))
-        .map_err(|error| error.to_string())?;
+        .map_err(std::borrow::ToOwned::to_owned)?;
     approval
         .validate_structural()
         .map_err(|error| error.to_string())?;
@@ -147,7 +147,7 @@ pub async fn issue_device_revoke_approval(
         .user()
         .lookup_for_gate(browser.user.id)
         .await?
-        .filter(|user| user.is_valid())
+        .filter(coauth_data::User::is_valid)
         .ok_or_else(authentication_required)?;
     let binding = repo
         .principal_did()
