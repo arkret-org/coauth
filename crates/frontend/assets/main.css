@@ -1465,12 +1465,26 @@ body:has(.dialog-overlay) .display-preferences {
 
 /* ─── Login / Register / Recovery pages ────────────────────── */
 
+/* Balance the space around the form while keeping the footer in flow. */
+.layout-container:has(.login-page) {
+    display: grid;
+    grid-template-rows: 1fr auto 1fr;
+    min-height: 100dvh;
+    gap: 0;
+}
+
+.layout-container:has(.login-page) > :first-child {
+    grid-row: 2;
+}
+
+.layout-container:has(.login-page) > .layout-footer-region {
+    grid-row: 3;
+}
+
 .login-page {
     display: flex;
     justify-content: center;
-    align-items: flex-start;
     padding: var(--space-12x) var(--space-4x);
-    min-height: 50vh;
 }
 
 .login-container {
