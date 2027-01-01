@@ -160,8 +160,8 @@ diesel-async = { version = "0.9", features = [
 diesel_migrations = "2.3"
 pq-sys = { version = "0.7.5", features = ["bundled"] }
 digest = "0.10.7"
-glory = { version = "=0.14.2", default-features = false }
-sapid = { version = "=0.14.0", default-features = false }
+glory = { version = "=0.15.0", default-features = false }
+sapid = { version = "=0.15.1", default-features = false }
 dotenvy = "0.15.7"
 ecdsa = { version = "0.17.1", features = ["algorithm"] }
 # JOSE and Arkret protocol proofs share the maintained Ed25519 generation.
