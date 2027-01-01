@@ -31,10 +31,7 @@ clients:
 database:
   uri: postgresql://postgres:root@localhost/coauth_dev
   max_connections: 10
-  min_connections: 0
   connect_timeout: 30
-  idle_timeout: 600
-  max_lifetime: 1800
 # email:
 #   from: '"coauth" <coauth@arkret.org>'
 #   reply_to: '"coauth" <coauth@arkret.org>'

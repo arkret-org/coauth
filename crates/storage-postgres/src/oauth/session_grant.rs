@@ -1935,23 +1935,20 @@ impl<P: horme::GetConnection<Connection = diesel_async::AsyncPgConnection> + Syn
     ) -> Result<(usize, Option<Timestamp>), Self::Error> {
         let res: SessionGrantCleanupResult = diesel::sql_query(
             r"
-                WITH to_delete AS (
+                WITH protected AS MATERIALIZED (
+                    SELECT unnest(ARRAY[target_session_grant_id, result_grant_id] || affected_grant_ids) AS grant_id
+                    FROM oauth_session_grant_operations
+                    WHERE retained_until >= $2 AND state <> 'evicted'
+                ), to_delete AS (
                     SELECT id, expires_at
                     FROM oauth_session_grants
                     WHERE ($1::timestamptz IS NULL OR expires_at >= $1)
                       AND expires_at < $2
                       AND NOT EXISTS (
-                          SELECT 1
-                          FROM oauth_session_grant_operations AS replay
-                          WHERE replay.retained_until >= $2
-                            AND replay.state <> 'evicted'
-                            AND (
-                                replay.target_session_grant_id = oauth_session_grants.grant_id
-                                OR replay.result_grant_id = oauth_session_grants.grant_id
-                              OR oauth_session_grants.grant_id = ANY(replay.affected_grant_ids)
-                            )
+                          SELECT 1 FROM protected
+                          WHERE protected.grant_id = oauth_session_grants.grant_id
                       )
-                    ORDER BY expires_at ASC
+                    ORDER BY expires_at, id
                     LIMIT $3
                     FOR UPDATE
                 ),
@@ -1981,5 +1978,7 @@ struct SessionGrantCleanupResult {
     last_ts: Option<Timestamp>,
 }
 
+#[cfg(test)]
+mod cleanup_tests;
 #[cfg(test)]
 mod opaque_record_tests;

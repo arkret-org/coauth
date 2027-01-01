@@ -26,8 +26,6 @@ database:
   uri: postgresql://coauth:你的密码@localhost/coauth
   # 可选：最大连接数
   max_connections: 10
-  # 可选：最小空闲连接数
-  min_connections: 0
   # 可选：连接超时时间
   connect_timeout: 30
 ```

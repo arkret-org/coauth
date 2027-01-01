@@ -117,14 +117,23 @@ async fn test_diesel_pool_recycles_connections_back_to_a_clean_session() {
     let config = DatabaseConfig {
         uri: Some(database_url),
         max_connections: NonZeroU32::new(1).unwrap(),
+        connect_timeout: std::time::Duration::from_secs(7),
         ..Default::default()
     };
     let pool = diesel_pool_from_config(&config).await.unwrap();
+    assert_eq!(pool.status().max_size, 1);
+    assert_eq!(pool.timeouts().wait, Some(config.connect_timeout));
+    assert_eq!(pool.timeouts().create, Some(config.connect_timeout));
     let row_id = Uuid::now_v7();
     let table_name = format!("codex_pool_cleanup_test_{}", Uuid::now_v7().simple());
 
     {
         let mut conn = pool.get().await.unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), pool.get())
+                .await
+                .is_err()
+        );
         let drop_table_sql = format!("DROP TABLE IF EXISTS {table_name}");
         sql_query(&drop_table_sql)
             .execute(&mut *conn)

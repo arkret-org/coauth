@@ -34,10 +34,7 @@ database:
   # postgresql://<user>:<password>@<host>/<db>
   uri: ${COAUTH_DATABASE_URI}
   max_connections: 10
-  min_connections: 0
   connect_timeout: 30
-  idle_timeout: 600
-  max_lifetime: 1800
 email:
   from: '"coauth" <noreply@example.org>'
   reply_to: '"coauth" <noreply@example.org>'

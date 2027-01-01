@@ -113,6 +113,10 @@ pub async fn setup_test_pool() -> Option<TestDatabase> {
     setup_test_pool_with_max_size(5).await
 }
 
+fn allow_local_postgres_skip(value: Option<&str>, ci: bool) -> bool {
+    !ci && value == Some("1")
+}
+
 /// Lease the same isolated test database with a pool constructed at the
 /// requested capacity. A later resize of an unused pool can retain permits.
 pub async fn setup_test_pool_with_max_size(max_size: usize) -> Option<TestDatabase> {
@@ -120,10 +124,13 @@ pub async fn setup_test_pool_with_max_size(max_size: usize) -> Option<TestDataba
         Ok(database_url) => database_url,
         Err(_) => {
             assert!(
-                std::env::var_os("COAUTH_SKIP_POSTGRES_TESTS").is_some(),
+                allow_local_postgres_skip(
+                    std::env::var("COAUTH_SKIP_POSTGRES_TESTS").ok().as_deref(),
+                    std::env::var_os("CI").is_some(),
+                ),
                 "DATABASE_URL is unset, so this case cannot exercise anything. Point it at a \
                  scratch database (`just db-migrate` against it first), or set \
-                 COAUTH_SKIP_POSTGRES_TESTS=1 to accept that every Postgres-backed case is \
+                 COAUTH_SKIP_POSTGRES_TESTS=1 outside CI to accept that every Postgres-backed case is \
                  skipped."
             );
             eprintln!(
@@ -287,6 +294,15 @@ async fn verify_schema_fingerprint(connection: &mut AsyncPgConnection, database_
 #[cfg(test)]
 mod reset_target_tests {
     use super::resettable_test_database_name;
+
+    #[test]
+    fn skip_requires_explicit_local_opt_in() {
+        assert!(super::allow_local_postgres_skip(Some("1"), false));
+        for value in [None, Some(""), Some("0"), Some("true"), Some(" 1")] {
+            assert!(!super::allow_local_postgres_skip(value, false));
+        }
+        assert!(!super::allow_local_postgres_skip(Some("1"), true));
+    }
 
     #[test]
     fn reset_only_accepts_explicit_test_database_names() {

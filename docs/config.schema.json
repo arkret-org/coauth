@@ -85,10 +85,7 @@
       "default": {
         "uri": "postgresql://",
         "max_connections": 10,
-        "min_connections": 0,
-        "connect_timeout": 30,
-        "idle_timeout": 600,
-        "max_lifetime": 1800
+        "connect_timeout": 30
       },
       "allOf": [
         {
@@ -1235,38 +1232,15 @@
           "minimum": 1,
           "default": 10
         },
-        "min_connections": {
-          "description": "Lower bound on pool connections (kept warm)",
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 0,
-          "default": 0
-        },
         "connect_timeout": {
           "description": "Per-connection establishment timeout (seconds)",
           "type": "integer",
           "format": "uint64",
           "minimum": 0,
           "default": 30
-        },
-        "idle_timeout": {
-          "description": "Recycle idle connections after this many seconds",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "uint64",
-          "minimum": 0,
-          "default": 600
-        },
-        "max_lifetime": {
-          "description": "Hard upper bound on connection age (seconds)",
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 0,
-          "default": 1800
         }
-      }
+      },
+      "additionalProperties": false
     },
     "Hostname": {
       "type": "string",
@@ -4217,10 +4191,7 @@
             },
             "backend": {
               "type": "string",
-              "enum": [
-                "s3",
-                "s3-compatible"
-              ]
+              "const": "s3"
             }
           },
           "required": [

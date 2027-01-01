@@ -60,7 +60,6 @@ PostgreSQL 连接配置。
 ```yaml
 database:
   uri: postgresql://coauth:password@localhost/coauth
-  min_connections: 0
   max_connections: 10
   connect_timeout: 30
 ```
@@ -323,4 +322,4 @@ storage:
   backend: fs
 ```
 
-使用 S3 兼容对象存储时，将 `storage.backend` 设为 `s3` 或 `s3-compatible`，并填写 `storage.bucket`。Coauth 序列化配置时会统一写为 `s3`。
+使用 S3 兼容对象存储时，将 `storage.backend` 设为 `s3`，并填写 `storage.bucket`。

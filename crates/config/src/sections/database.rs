@@ -15,9 +15,6 @@ use crate::schema;
 
 const DEFAULT_MAX_CONNS: u32 = 10;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 30;
-const DEFAULT_IDLE_TIMEOUT_SECS: u64 = 10 * 60;
-const DEFAULT_MAX_LIFETIME_SECS: u64 = 30 * 60;
-
 #[allow(clippy::unnecessary_wraps)]
 fn fallback_uri() -> Option<String> {
     Some("postgresql://".to_owned())
@@ -29,16 +26,6 @@ fn pool_max_connections() -> NonZeroU32 {
 
 fn pool_connect_timeout() -> Duration {
     Duration::from_secs(DEFAULT_CONNECT_TIMEOUT_SECS)
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn pool_idle_timeout() -> Option<Duration> {
-    Some(Duration::from_secs(DEFAULT_IDLE_TIMEOUT_SECS))
-}
-
-#[allow(clippy::unnecessary_wraps)]
-fn pool_max_lifetime() -> Option<Duration> {
-    Some(Duration::from_secs(DEFAULT_MAX_LIFETIME_SECS))
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +57,7 @@ pub enum PgSslMode {
 /// PostgreSQL connection and pool settings
 #[serde_as]
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct DatabaseConfig {
     // -- Connection target (URI *or* split fields) --
     /// Full connection URI. Mutually exclusive with `host`/`port`/`socket`/
@@ -143,27 +131,11 @@ pub struct DatabaseConfig {
     #[serde(default = "pool_max_connections")]
     pub max_connections: NonZeroU32,
 
-    /// Lower bound on pool connections (kept warm)
-    #[serde(default)]
-    pub min_connections: u32,
-
     /// Per-connection establishment timeout (seconds)
     #[schemars(with = "u64")]
     #[serde(default = "pool_connect_timeout")]
     #[serde_as(as = "serde_with::DurationSeconds<u64>")]
     pub connect_timeout: Duration,
-
-    /// Recycle idle connections after this many seconds
-    #[schemars(with = "Option<u64>")]
-    #[serde(default = "pool_idle_timeout", skip_serializing_if = "Option::is_none")]
-    #[serde_as(as = "Option<serde_with::DurationSeconds<u64>>")]
-    pub idle_timeout: Option<Duration>,
-
-    /// Hard upper bound on connection age (seconds)
-    #[schemars(with = "u64")]
-    #[serde(default = "pool_max_lifetime", skip_serializing_if = "Option::is_none")]
-    #[serde_as(as = "Option<serde_with::DurationSeconds<u64>>")]
-    pub max_lifetime: Option<Duration>,
 }
 
 impl Default for DatabaseConfig {
@@ -184,10 +156,7 @@ impl Default for DatabaseConfig {
             ssl_key: None,
             ssl_key_file: None,
             max_connections: pool_max_connections(),
-            min_connections: 0,
             connect_timeout: pool_connect_timeout(),
-            idle_timeout: pool_idle_timeout(),
-            max_lifetime: pool_max_lifetime(),
         }
     }
 }
@@ -292,6 +261,26 @@ mod tests {
     use serde_saphyr::figment::Yaml;
 
     use super::*;
+
+    #[test]
+    fn pool_options_reject_unsupported_settings() {
+        for key in ["min_connections", "idle_timeout", "max_lifetime"] {
+            let yaml = format!("database:\n  {key}: 1");
+            let err = Figment::new()
+                .merge(Yaml::string(&yaml))
+                .extract_inner::<DatabaseConfig>("database")
+                .unwrap_err();
+            assert!(err.to_string().contains(key), "{err}");
+        }
+        let config = Figment::new()
+            .merge(Yaml::string(
+                "database:\n  max_connections: 4\n  connect_timeout: 7",
+            ))
+            .extract_inner::<DatabaseConfig>("database")
+            .unwrap();
+        assert_eq!(config.max_connections.get(), 4);
+        assert_eq!(config.connect_timeout, Duration::from_secs(7));
+    }
 
     #[test]
     fn load_config() {

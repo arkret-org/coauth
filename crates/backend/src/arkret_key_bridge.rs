@@ -68,79 +68,93 @@ pub fn sdk_verifying_key_from_jose_verifying_key(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, io};
-
-    use camino::{Utf8Path, Utf8PathBuf};
-
     use super::*;
 
-    /// Floor for the source-tree scan below. `crates/backend/src` held 251
-    /// `.rs` files when this guard was written; the floor exists so that a
-    /// directory move, a renamed crate root, or a broken relative path makes
-    /// the guard fail loudly instead of passing over an empty scan.
-    const MINIMUM_SCANNED_SOURCES: usize = 200;
-
-    fn rust_sources(root: &Utf8Path, out: &mut Vec<Utf8PathBuf>) -> io::Result<()> {
-        for entry in root.read_dir_utf8()? {
-            let path = entry?.into_path();
-            if path.is_dir() {
-                rust_sources(&path, out)?;
-            } else if path.extension() == Some("rs") {
-                out.push(path);
+    fn canonical_dalek_dependency(metadata: &serde_json::Value) -> bool {
+        let Some(backend) = metadata["packages"]
+            .as_array()
+            .and_then(|packages| packages.iter().find(|p| p["name"] == "coauth-backend"))
+        else {
+            return false;
+        };
+        if !backend["targets"].as_array().is_some_and(|targets| {
+            targets.iter().any(|target| {
+                target["name"] == "coauth_backend" && target["kind"] == serde_json::json!(["lib"])
+            })
+        }) {
+            return false;
+        }
+        let Some(dependencies) = backend["dependencies"].as_array() else {
+            return false;
+        };
+        let mut found = false;
+        for dep in dependencies {
+            let Some(name) = dep["name"].as_str() else {
+                return false;
+            };
+            if dep["rename"].as_str().unwrap_or(name).replace('-', "_") == "ed25519_dalek_3" {
+                return false;
+            }
+            if name == "ed25519-dalek" {
+                if !dep["rename"].is_null()
+                    || dep["source"] != "registry+https://github.com/rust-lang/crates.io-index"
+                {
+                    return false;
+                }
+                found |= dep["kind"].is_null();
             }
         }
-        Ok(())
+        found
     }
 
     #[test]
     fn legacy_ed25519_alias_is_absent() {
-        // Assembled at runtime so this file is not itself a literal match, the
-        // same self-exclusion the workspace's other source-scan guards take.
-        let needle = ["ed25519_dalek", "_3"].concat();
-        let src_root = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let bridge = Utf8Path::new(file!())
-            .file_name()
-            .expect("guard file has a name")
-            .to_owned();
-
-        let mut sources = Vec::new();
-        rust_sources(&src_root, &mut sources).expect("walk crate sources");
-
-        // Scan-surface self-check: an empty or truncated scan must fail, not
-        // pass. Both halves matter - the count catches a wrong root, and the
-        // anchor catches a scan that reached a tree without this module in it.
+        let output = std::process::Command::new(env!("CARGO"))
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .args([
+                "metadata",
+                "--format-version",
+                "1",
+                "--no-deps",
+                "--offline",
+                "--locked",
+            ])
+            .output()
+            .unwrap();
         assert!(
-            sources.len() >= MINIMUM_SCANNED_SOURCES,
-            "guard scanned only {} Rust sources under {}; expected at least \
-             {MINIMUM_SCANNED_SOURCES}. The scan surface moved - fix the root \
-             before trusting this test",
-            sources.len(),
-            src_root,
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
         );
-        assert!(
-            sources
-                .iter()
-                .any(|path| path.file_name() == Some(bridge.as_str())),
-            "guard did not scan its own module ({bridge}) under {src_root}; the \
-             scan surface is not the tree this guard is meant to cover",
-        );
+        let metadata: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert!(canonical_dalek_dependency(&metadata));
+    }
 
-        let mut violations = Vec::new();
-        for path in &sources {
-            if path.file_name() == Some(bridge.as_str()) {
-                continue;
-            }
-            let source = fs::read_to_string(path).expect("read Rust source");
-            if source.contains(&needle) {
-                violations.push(path.to_string());
-            }
+    #[test]
+    fn dependency_guard_checks_declared_target_and_package_identity() {
+        let manifest = serde_json::json!({"packages": [{
+            "name": "coauth-backend",
+            "description": "ed25519_dalek_3",
+            "targets": [{"kind":["lib"], "name":"coauth_backend","src_path":"nested/arkret_key_bridge.rs"}],
+            "dependencies": [{"name":"ed25519-dalek", "source":"registry+https://github.com/rust-lang/crates.io-index"}]
+        }]});
+        assert!(canonical_dalek_dependency(&manifest));
+        for field in ["targets", "dependencies"] {
+            let mut broken = manifest.clone();
+            broken["packages"][0][field] = serde_json::json!([]);
+            assert!(!canonical_dalek_dependency(&broken));
         }
-
-        assert!(
-            violations.is_empty(),
-            "the retired Ed25519 dependency alias must not appear:\n{}",
-            violations.join("\n"),
-        );
+        for (field, value) in [
+            ("rename", "ed25519-dalek-3"),
+            ("source", "path+file:///other"),
+        ] {
+            let mut broken = manifest.clone();
+            broken["packages"][0]["dependencies"][0][field] = value.into();
+            assert!(!canonical_dalek_dependency(&broken));
+        }
+        assert!(!canonical_dalek_dependency(
+            &serde_json::json!({"packages":[]})
+        ));
     }
 
     #[test]

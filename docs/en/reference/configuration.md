@@ -62,7 +62,6 @@ PostgreSQL connection settings.
 ```yaml
 database:
   uri: postgresql://coauth:password@localhost/coauth
-  min_connections: 0
   max_connections: 10
   connect_timeout: 30
 ```
@@ -347,4 +346,4 @@ storage:
   backend: fs
 ```
 
-For S3-compatible storage, set `storage.backend` to `s3` or `s3-compatible` and specify `storage.bucket`. Coauth writes both forms as `s3` when serializing the configuration.
+For S3-compatible storage, set `storage.backend` to `s3` and specify `storage.bucket`.

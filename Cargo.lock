@@ -1894,7 +1894,6 @@ dependencies = [
  "coauth-data",
  "coauth-i18n",
  "coauth-messaging",
- "coauth-oauth-types",
  "coauth-principal",
  "coauth-storage-postgres",
  "coauth-templates",

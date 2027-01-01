@@ -20,7 +20,6 @@ jiff = { workspace = true }
 coauth-data = { workspace = true }
 coauth-i18n = { workspace = true }
 coauth-messaging = { workspace = true }
-coauth-oauth-types = { workspace = true }
 coauth-principal = { workspace = true }
 coauth-storage-postgres = { workspace = true }
 coauth-templates = { workspace = true }
