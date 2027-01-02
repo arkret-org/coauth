@@ -74,13 +74,12 @@ pub async fn add_account(
         return Err(AppError::conflict("User already exists"));
     }
 
-    // Ask the Station if the username is available
-    let station_available = station
-        .is_handle_available(&parameters.handle)
-        .await
-        .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?;
-
-    if !station_available {
+    if !station.uses_local_user_directory()
+        && !station
+            .is_handle_available(&parameters.handle)
+            .await
+            .map_err(|error| AppError::internal(std::io::Error::other(error.to_string())))?
+    {
         if !parameters.skip_station_check {
             return Err(AppError::conflict("Username is reserved by the Station"));
         }

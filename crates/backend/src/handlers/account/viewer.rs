@@ -485,7 +485,9 @@ mod tests {
     #[tokio::test]
     async fn viewer_supports_unbound_account_without_publishing_principal() {
         setup();
-        let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
+        let Some(pool) =
+            coauth_storage_postgres::test_utils::setup_test_pool_with_max_size(1).await
+        else {
             return;
         };
         let state = TestState::from_pool_with_station(pool.clone())
@@ -503,6 +505,18 @@ mod tests {
             .add(&mut rng, &state.clock, username.clone())
             .await
             .unwrap();
+        let user = repo
+            .user()
+            .update_profile(
+                &state.clock,
+                user,
+                coauth_data::UserProfilePatch {
+                    display_name: Some(Some("Alice".to_owned())),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
         let session = repo
             .browser_session()
             .add(&mut rng, &state.clock, &user, None)
@@ -512,13 +526,22 @@ mod tests {
 
         let cookies = CookieHelper::new();
         cookies.import(state.cookie_jar().set_session(&session));
-        let response = state
-            .request(cookies.with_cookies(Request::get("/_coauth/self/viewer").empty()))
-            .await;
+        // A second checkout would stall until its timeout, then silently
+        // fall back to the local display name.
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            state.request(cookies.with_cookies(Request::get("/_coauth/self/viewer").empty())),
+        )
+        .await
+        .expect("the viewer must not wait for another connection");
         response.assert_status(StatusCode::OK);
         let body: coauth_account_types::ViewerOutcome = response.json();
         let viewer = body.viewer.as_user().unwrap();
         assert_eq!(viewer.username, username);
+        assert_eq!(
+            viewer.principal.as_ref().unwrap().display_name.as_deref(),
+            Some("Alice")
+        );
         assert!(viewer.principal_id.is_none());
         assert_eq!(viewer.browser_sessions.as_ref().unwrap().total_count, 1);
 

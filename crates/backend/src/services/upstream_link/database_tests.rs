@@ -3,7 +3,7 @@ use coauth_data::upstream_oauth::UpstreamOAuthProviderParams;
 use coauth_data::{RepositoryFactory as _, SystemClock};
 use coauth_iana::jose::JsonWebSignatureAlg;
 use coauth_oauth_types::scope::{OPENID, Scope};
-use coauth_storage_postgres::test_utils::{TestDatabase, setup_test_pool};
+use coauth_storage_postgres::test_utils::{TestDatabase, setup_test_pool_with_max_size};
 use hyper::{Request, StatusCode};
 use rand_core::SeedableRng as _;
 
@@ -23,8 +23,12 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
+        Self::with_pool_size(5).await
+    }
+
+    async fn with_pool_size(size: usize) -> Self {
         setup();
-        let database = setup_test_pool()
+        let database = setup_test_pool_with_max_size(size)
             .await
             .expect("isolated PostgreSQL required");
         let mut state = TestState::from_pool(database.clone()).await.unwrap();
@@ -137,6 +141,58 @@ impl Fixture {
         ));
         cookies
     }
+}
+
+#[tokio::test]
+async fn upstream_handle_checks_use_the_registration_transaction() {
+    let fixture = Fixture::with_pool_size(1).await;
+    let state = &fixture.state;
+    let mut repo = state.repository().await.unwrap();
+    let mut policy = state.policy_factory.instantiate().await.unwrap();
+    let provider = repo
+        .upstream_oauth_provider()
+        .lookup(fixture.link.provider_id)
+        .await
+        .unwrap()
+        .unwrap();
+    let station = state.station_admin.as_ref();
+    let suggested = pre_check_handle(
+        &mut repo,
+        state.clock.as_ref(),
+        station,
+        &mut policy,
+        &provider,
+        &fixture.link,
+        Some("candidate".to_owned()),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(suggested, HandlePreCheckResult::Available(Some(name)) if name == "candidate")
+    );
+
+    for (username, expected) in [("candidate", None), ("linkuser", Some("exists"))] {
+        let errors = validate_registration_action(
+            &mut repo,
+            station,
+            &mut policy,
+            &state.site_config,
+            RegistrationValidationInput {
+                ip_address: None,
+                user_agent: None,
+                username,
+                email: None,
+                accept_terms: true,
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(errors.handle.as_deref(), expected);
+    }
+    repo.cancel().await.unwrap();
 }
 
 #[tokio::test]

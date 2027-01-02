@@ -214,8 +214,9 @@ pub trait ConnectorAdmin: Send + Sync {
     /// does not exist.
     async fn query_user(&self, handle: &str) -> Result<ConnectorAccountProfile, anyhow::Error>;
 
-    /// Whether handle availability is exactly the registration repository's
-    /// local user lookup. Independent directories must keep their own check.
+    /// Whether both handle availability and account profiles come from
+    /// Coauth's local users table. Independent directories must keep their
+    /// own lookups, even when they use the same account domain.
     fn uses_local_user_directory(&self) -> bool {
         false
     }
