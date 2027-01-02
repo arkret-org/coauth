@@ -655,6 +655,88 @@ mod tests {
     }
 
     #[test]
+    fn every_home_boundary_must_be_accounted_for_before_paging_completed_status() {
+        use ErasureStorageBoundary::*;
+        use arkret_models_kernel::governance::erasure::account_erasure_receipt_id;
+        use ed25519_dalek::{Signer, SigningKey};
+
+        let stored = stored();
+        let home = &stored.issuer_id;
+        let seal = home_seal(&stored, 0);
+        let manifest = [
+            AccountPrivateStore,
+            BlobStore,
+            CanonicalLogMinimization,
+            DeviceSecretStore,
+            MediaDerivatives,
+            ProjectionStore,
+            PushRoutes,
+            SearchIndex,
+            ServiceDefined,
+        ];
+        let key = SigningKey::from_bytes(&[7; 32]);
+        let rows = manifest.map(|boundary| {
+            let mut row = local_receipt(&stored, &seal);
+            row.receipt_id =
+                account_erasure_receipt_id(home, &seal.manifest.account_status_record_id, boundary);
+            row.applicable_storage_boundaries = manifest.to_vec();
+            row.scope.as_mut().unwrap().storage_boundary = boundary;
+            let proof = key.sign(&row.canonical_proof_input().unwrap());
+            row.proofs[0].signature = B64::encode_string(&proof.to_bytes());
+            row
+        });
+        let read = |cursor, receipts| {
+            page(
+                &stored,
+                cursor,
+                ErasureState::ErasurePending,
+                Some(seal.clone()),
+                verified_receipt_winners(receipts, home, home).unwrap(),
+                at(3),
+                &ArkretConfig {
+                    erasure_status_page_items: std::num::NonZeroUsize::new(2),
+                    ..Default::default()
+                },
+            )
+        };
+        // The first page can be identical while an unseen slot changes.
+        // Replaying the private receipt cannot fill any of those slots.
+        for missing in 0..rows.len() {
+            let mut partial = rows.to_vec();
+            partial.remove(missing);
+            partial.push(partial[0].clone());
+            let (first, handle) = read(None, partial).unwrap();
+            assert_eq!(first.erasure_state, ErasureState::ErasurePending);
+            assert_eq!(first.total_receipt_count, 8);
+            let token = decode(first.next_cursor.as_ref().unwrap().as_str(), at(3)).unwrap();
+            let cursor = resolve(&stored, &token, handle).unwrap();
+            reason(
+                read(Some(cursor), rows.to_vec()).err().unwrap(),
+                StatusCode::CONFLICT,
+                "cursor_expired",
+            );
+        }
+
+        let mut pages = Vec::new();
+        let mut cursor = None;
+        for _ in 0..5 {
+            let (body, handle) = read(cursor.take(), rows.iter().rev().cloned().collect()).unwrap();
+            assert_eq!(body.erasure_state, ErasureState::Completed);
+            assert_eq!(body.total_receipt_count, 9);
+            if let Some(token) = &body.next_cursor {
+                let token = decode(token.as_str(), at(3)).unwrap();
+                cursor = Some(resolve(&stored, &token, handle).unwrap());
+            }
+            pages.push(body);
+        }
+        assert!(cursor.is_none());
+        let joined = AccountErasureStatusResponseBody::assemble(pages).unwrap();
+        assert_eq!(joined.receipts, rows);
+        let coverage = joined.validate_coverage(home).unwrap();
+        assert!(coverage.feedback_complete && coverage.erasure_complete);
+    }
+
+    #[test]
     fn erasure_deadline_and_late_winners_govern_the_full_holder_cut() {
         use ErasureAttemptOutcome::{
             BlockedByLegalHold, Completed, NoApplicableBoundaries, PartiallyCompleted,
