@@ -61,7 +61,7 @@ revision_for() {
 revision="${3:-}"
 if [[ -z "$revision" && "$repo" == arkret-rust-sdk && "${GITHUB_REF_TYPE:-}" == tag ]]; then
   # Use the same immutable SDK for native binaries and container images.
-  revision=ee06a07ed8a95a7ca7b2f3ddaed90ed1ba20a599
+  revision=9ad7ecc28ba05408bbbe0018d53973424190dbc7
 fi
 revision="${revision:-$(revision_for "$repo")}"
 checkout_exact "$repo" "$dest" "$revision"
