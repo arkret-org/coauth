@@ -52,6 +52,112 @@ async fn test_repo() -> Option<(
 }
 
 #[tokio::test]
+async fn registration_checks_finish_with_all_three_pool_connections_in_use() {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use coauth_data::Clock as _;
+    use coauth_storage_postgres::{PgRepositoryFactory, test_utils::setup_test_pool_with_max_size};
+    use futures_util::future::join_all;
+
+    use super::finish::check_registration_finish_eligibility as check;
+    use crate::services::principal_facade::DbConnectorAdmin;
+
+    crate::handlers::test_utils::setup();
+    let Some(pool) = setup_test_pool_with_max_size(3).await else {
+        return;
+    };
+    let factory = PgRepositoryFactory::new(pool.clone());
+    let station = Arc::new(DbConnectorAdmin::new(
+        "auth.example.com",
+        factory.clone().boxed(),
+        coauth_config::ArkretConfig::default(),
+        crate::reqwest_client(),
+    ));
+    let clock = MockClock::default();
+
+    // Hold every transaction before checking any handle. A second checkout
+    // inside the local connector would have to wait for itself.
+    let mut transactions = Vec::new();
+    for _ in 0..3 {
+        transactions.push(factory.create().await.unwrap());
+    }
+    let checks = transactions.iter_mut().enumerate().map(|(i, repo)| {
+        let station = &station;
+        let clock = &clock;
+        async move {
+            let mut registration = sample_registration(clock.now());
+            registration.localpart = format!("candidate-{i}");
+            check(repo, clock, station, &registration, None)
+                .await
+                .unwrap();
+
+            let mut rng = ChaChaRng::seed_from_u64(i as u64);
+            repo.user()
+                .add(&mut rng, clock, registration.localpart.clone())
+                .await
+                .unwrap();
+            assert!(matches!(
+                check(repo, clock, station, &registration, None).await,
+                Err(CheckRegistrationFinishEligibilityError::HandleTaken)
+            ));
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(2), join_all(checks))
+        .await
+        .expect("handle checks must not borrow an additional pool connection");
+    for repo in transactions {
+        repo.cancel().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn independent_directory_can_reject_a_locally_available_handle() {
+    use coauth_data::Clock as _;
+    use coauth_principal::{ConnectorAccountProfile, ConnectorAdmin};
+
+    struct IndependentDirectory;
+
+    #[async_trait::async_trait]
+    impl ConnectorAdmin for IndependentDirectory {
+        fn account_id(&self) -> &str {
+            "auth.example.com"
+        }
+
+        async fn verify_token(&self, _: &str) -> anyhow::Result<bool> {
+            unreachable!()
+        }
+
+        async fn query_user(&self, _: &str) -> anyhow::Result<ConnectorAccountProfile> {
+            unreachable!()
+        }
+
+        async fn is_handle_available(&self, handle: &str) -> anyhow::Result<bool> {
+            assert_eq!(handle, "alice");
+            Ok(false)
+        }
+    }
+
+    let Some((_database, mut repo)) = test_repo().await else {
+        return;
+    };
+    let clock = MockClock::default();
+    let result = finish::check_registration_finish_eligibility(
+        &mut repo,
+        &clock,
+        &IndependentDirectory,
+        &sample_registration(clock.now()),
+        None,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(CheckRegistrationFinishEligibilityError::HandleNotAvailable)
+    ));
+    repo.cancel().await.unwrap();
+}
+
+#[tokio::test]
 async fn prepare_admin_bootstrap_requires_exact_token_to_grant_admin() {
     let Some((_database, mut repo)) = test_repo().await else {
         return;
