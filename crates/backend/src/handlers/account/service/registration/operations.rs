@@ -142,7 +142,9 @@ pub async fn begin_password_registration(
                 request.handle = prepared;
                 if repo.user().exists(&request.handle).await? {
                     issues.push(BeginPasswordRegistrationIssue::HandleExists);
-                } else {
+                } else if !station.uses_local_user_directory() {
+                    // The local facade would repeat the same users lookup on
+                    // a second connection while this transaction owns one.
                     match station.is_handle_available(&request.handle).await {
                         Ok(false) => issues.push(BeginPasswordRegistrationIssue::HandleExists),
                         Ok(true) => {}

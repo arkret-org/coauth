@@ -150,6 +150,10 @@ impl ConnectorAdmin for DbConnectorAdmin {
         })
     }
 
+    fn uses_local_user_directory(&self) -> bool {
+        true
+    }
+
     async fn is_handle_available(&self, handle: &str) -> Result<bool, anyhow::Error> {
         let mut repo = self
             .repository_factory

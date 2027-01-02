@@ -214,6 +214,15 @@ pub trait ConnectorAdmin: Send + Sync {
     /// does not exist.
     async fn query_user(&self, handle: &str) -> Result<ConnectorAccountProfile, anyhow::Error>;
 
+    /// Whether both handle availability and account profiles come from
+    /// Coauth's local users table. Independent directories must keep their
+    /// own lookups, even when they use the same account domain.
+    /// This only avoids a second local pool checkout. It does not authorize
+    /// bypassing reserved-handle checks in a remote Station directory.
+    fn uses_local_user_directory(&self) -> bool {
+        false
+    }
+
     /// Check whether a given handle is available in the downstream principal
     /// system.
     ///
@@ -297,6 +306,10 @@ where
 
     async fn query_user(&self, handle: &str) -> Result<ConnectorAccountProfile, anyhow::Error> {
         self.as_admin().query_user(handle).await
+    }
+
+    fn uses_local_user_directory(&self) -> bool {
+        self.as_admin().uses_local_user_directory()
     }
 
     async fn is_handle_available(&self, handle: &str) -> Result<bool, anyhow::Error> {

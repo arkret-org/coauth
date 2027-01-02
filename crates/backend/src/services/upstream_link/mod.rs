@@ -832,13 +832,12 @@ async fn pre_check_handle(
         });
     }
 
-    // Check Station availability
-    let is_available = station
-        .is_handle_available(&username)
-        .await
-        .map_err(UpstreamLinkWorkflowError::station)?;
-
-    if !is_available {
+    if !station.uses_local_user_directory()
+        && !station
+            .is_handle_available(&username)
+            .await
+            .map_err(UpstreamLinkWorkflowError::station)?
+    {
         if !forced_or_required {
             tracing::warn!(
                 upstream_oauth_provider.id = %provider.id,
@@ -1025,10 +1024,11 @@ async fn validate_registration_action(
         field_errors.handle = Some("required".to_owned());
     } else {
         let already_exists = repo.user().exists(username).await?
-            || !station
-                .is_handle_available(username)
-                .await
-                .map_err(UpstreamLinkWorkflowError::station)?;
+            || (!station.uses_local_user_directory()
+                && !station
+                    .is_handle_available(username)
+                    .await
+                    .map_err(UpstreamLinkWorkflowError::station)?);
         if already_exists {
             field_errors.handle = Some("exists".to_owned());
         }

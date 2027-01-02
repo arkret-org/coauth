@@ -92,9 +92,15 @@ pub async fn load_viewer_profile(
     user: &User,
 ) -> Result<ViewerProfile, UserProfileServiceError> {
     let principal_address = station.principal_address(&user.localpart);
-    let principal_display_name = match station.query_user(&user.localpart).await {
-        Ok(info) => info.displayname.or_else(|| user.display_name.clone()),
-        Err(_) => user.display_name.clone(),
+    let principal_display_name = if station.uses_local_user_directory() {
+        user.display_name.clone()
+    } else {
+        station
+            .query_user(&user.localpart)
+            .await
+            .ok()
+            .and_then(|info| info.displayname)
+            .or_else(|| user.display_name.clone())
     };
 
     let mut emails = repo.user_email().all(user).await?;

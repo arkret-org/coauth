@@ -31,6 +31,11 @@ pub async fn check_registration_finish_eligibility(
         return Err(CheckRegistrationFinishEligibilityError::HandleTaken);
     }
 
+    // The transaction already checked the local directory. The unique
+    // constraint on insert still decides concurrent claims for this handle.
+    if station.uses_local_user_directory() {
+        return Ok(());
+    }
     match station.is_handle_available(&registration.localpart).await {
         Ok(true) => Ok(()),
         Ok(false) => Err(CheckRegistrationFinishEligibilityError::HandleNotAvailable),

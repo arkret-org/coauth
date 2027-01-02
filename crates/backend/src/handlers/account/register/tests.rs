@@ -8,6 +8,33 @@ use crate::handlers::test_utils::{
 };
 
 #[tokio::test]
+async fn three_parallel_registrations_share_three_connections() {
+    setup();
+    let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool_with_max_size(3).await
+    else {
+        return;
+    };
+    let state = TestState::from_pool(pool.clone()).await.unwrap();
+    let requests = (0..3).map(|index| {
+        let handle = format!("parallel-{index}");
+        state.request(
+            Request::post("/_coauth/account/auth/register").json(serde_json::json!({
+                "handle": handle,
+                "email": format!("{handle}@example.com"),
+                "password": "1amTester!2026LongEnough",
+                "password_confirm": "1amTester!2026LongEnough",
+            })),
+        )
+    });
+    for response in futures_util::future::join_all(requests).await {
+        response.assert_status(StatusCode::OK);
+        let outcome: coauth_account_types::RegisterOutcome = response.json();
+        assert_eq!(outcome.status, "success");
+        assert_eq!(outcome.next_step.as_deref(), Some("verify_email"));
+    }
+}
+
+#[tokio::test]
 async fn registration_steps_enforce_cookie_ownership_and_mask_pending_email() {
     setup();
     let Some(pool) = coauth_storage_postgres::test_utils::setup_test_pool().await else {
