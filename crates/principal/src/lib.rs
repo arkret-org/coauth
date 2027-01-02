@@ -217,6 +217,8 @@ pub trait ConnectorAdmin: Send + Sync {
     /// Whether both handle availability and account profiles come from
     /// Coauth's local users table. Independent directories must keep their
     /// own lookups, even when they use the same account domain.
+    /// This only avoids a second local pool checkout. It does not authorize
+    /// bypassing reserved-handle checks in a remote Station directory.
     fn uses_local_user_directory(&self) -> bool {
         false
     }

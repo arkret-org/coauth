@@ -25,6 +25,8 @@ fn get_registry(depot: &Depot) -> Option<ConnectorRegistry> {
 pub async fn handler(req: &mut Request, depot: &Depot) -> JsonResult<ConnectorHealthReport> {
     // Finish the admin authorization transaction before a provider borrows
     // a connection for its own probe.
+    // Token and user lookups are read-only. Session activity is recorded
+    // by the independent activity tracker outside this repository.
     extract_call_context(req, depot)
         .await?
         .repo
